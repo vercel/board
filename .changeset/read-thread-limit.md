@@ -2,4 +2,4 @@
 '@vercel/board': patch
 ---
 
-`vb read <id>` refuses `--limit` (and `-n`) with exit 2, as it does `--before`, instead of ignoring it and printing the whole thread: `--limit` counts threads, and one thread is read whole.
+`vb read <id> --limit N` reads the thread's newest N replies, or with `--after` the first N after it, instead of ignoring `--limit` and printing the whole thread. The board already took `limit` on a thread read; the CLI now passes it.
