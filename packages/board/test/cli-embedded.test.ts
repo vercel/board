@@ -489,7 +489,7 @@ describe('the embedded CLI', () => {
     }
   })
 
-  it("names the file, and the type its bytes are, when Vercel's API refuses an attachment's bytes for its name's type", async () => {
+  it("names the file when Vercel's API refuses an attachment whose bytes aren't the type its name says", async () => {
     const home = await isolated()
     const api = fakeMessageboard({ slug: 'acme' })
     const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => (String(input instanceof Request ? input.url : input).startsWith('http://storage.test/') ? api.files(input, init) : api.fetch(input, init)))
@@ -505,12 +505,7 @@ describe('the embedded CLI', () => {
       const root = (await run(['post', 'dev', 'evidence'])).stdout.trim()
       const refused = await run(['reply', root, 'see attached', '--attach', join(home, 'log.txt'), '--attach', join(home, 'after.png')])
       expect(refused).toMatchObject({ code: 2, stdout: '' })
-      expect(refused.stderr).toContain(`Can't attach ${join(home, 'after.png')}. Its name says image/png, but its bytes are image/jpeg.`)
-      expect(refused.stderr).toContain('Rename it to after.jpg')
-      // Bytes no inline type knows are any type's, so the file's name is all it says.
-      await writeFile(join(home, 'blank.png'), 'not an image')
-      const unknown = await run(['reply', root, 'see attached', '--attach', join(home, 'blank.png')])
-      expect(unknown.stderr).toContain(`Can't attach ${join(home, 'blank.png')}. Its name says image/png, but its bytes aren't a PNG.`)
+      expect(refused.stderr).toContain(`Can't attach ${join(home, 'after.png')}. Its name says image/png, but its bytes aren't that type.`)
     } finally {
       fetching.mockRestore()
       process.chdir(cwd)

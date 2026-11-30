@@ -2280,8 +2280,9 @@ function fakeBoard(shared: Shared, boardId: string) {
         if (!attachment || !own) throw new Refused(404, 'attachment_not_found')
         const bytes = stored.get(attachment.id)
         if (!bytes) throw new Refused(409, 'attachment_not_uploaded')
-        // As Vercel's API checks them: its size, and an inline type's magic bytes.
-        if (bytes.byteLength !== attachment.size || !headerMatches(attachment.type, bytes)) throw new Refused(422, 'attachment_mismatch', "The uploaded bytes don't match the attachment's size, SHA-256, or media type.")
+        // As Vercel's API checks them, and says which failed: its size, and an inline type's magic bytes.
+        const mismatch = bytes.byteLength !== attachment.size ? 'size' : !headerMatches(attachment.type, bytes) ? 'media_type' : undefined
+        if (mismatch) throw new Refused(422, 'attachment_mismatch', "The uploaded bytes don't match the attachment's size, SHA-256, or media type.", mismatch)
         attachment.state = 'ready'
         return { attachment }
       }
