@@ -1,5 +1,5 @@
 import type { Protocol } from '../api/protocol.ts'
-import { CHANNELS_LIMIT_DEFAULT, CHANNELS_LIMIT_MAX, EVENTS_LAST_MAX, LEASE_DEFAULT_S, RegisterBody, THREADS_LIMIT_DEFAULT, type ActorView, type BoardEventView, type ChannelView, type Discovery, type FollowView, type GrantView, type SourceEvent, type InboxChange, type InboxItemView, type ManagedSyncView, type MessageView, type RegistrationView, type ScheduleView, type SchemaView, type TaskClaim, type TaskView, type ThreadSummaryView } from '../api/routes.ts'
+import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, CHANNELS_LIMIT_MAX, EVENTS_LAST_MAX, LEASE_DEFAULT_S, RegisterBody, THREADS_LIMIT_DEFAULT, type ActorView, type BoardEventView, type ChannelView, type Discovery, type FollowView, type GrantView, type SourceEvent, type InboxChange, type InboxItemView, type ManagedSyncView, type MessageView, type RegistrationView, type ScheduleView, type SchemaView, type TaskClaim, type TaskView, type ThreadSummaryView } from '../api/routes.ts'
 import { duration, refusalCode, type ProfileOption } from '../client/client.ts'
 import { sha256 } from '../client/ids.ts'
 import { IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, RemoteWatcherId, TASK_LABEL, type Attachment, type Author, type Labels, type TaskState } from '../contract/schemas.ts'
@@ -7,6 +7,7 @@ import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { blocksIn } from '../contract/blocks.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
 import { mentionsIn, mentionTerm, meTerms, replaceMentions, type MentionMatch } from '../contract/mentions.ts'
+import { actorsPage } from './actors-page.ts'
 import { actorParts, importedHandle, isProfileName, platformProfile, underPrincipal, type Via } from '../contract/profiles.ts'
 import { VERSION } from '../version.ts'
 import { compileAccess, parseCan, parsePattern, PERMISSIONS, type AccessSummary, type Permission } from './access.ts'
@@ -4234,7 +4235,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const { created } = await ensureChannel(whoOf(caller), path)
       return { channel: { path }, created }
     },
-    async actors(caller, { id: only }, signal) {
+    async actors(caller, { id: only, prefix, after, limit = ACTORS_LIMIT_DEFAULT }, signal) {
       const who = whoOf(caller)
       // A few by ID, asked for with everyone else named in this turn, or kept from a read that named them: never the
       // whole list, a request a page of it, for them. An API that doesn't answer by ID gives its list, kept to them.
@@ -4266,7 +4267,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
           verified: true as const,
         }
       })
-      return { actors: listed, cursor: cursorOf({ t: Date.now(), feeds: {} }) }
+      // The API lists its actors whole: a page of them, by handle, is cut from that list here, until it pages by prefix itself.
+      const page = actorsPage(listed, { prefix, after, limit, named: wanted !== null })
+      return { actors: page.actors, cursor: cursorOf({ t: Date.now(), feeds: {} }), next: page.next }
     },
     async channelMessages(caller, query, signal) {
       const who = whoOf(caller)
