@@ -1,5 +1,5 @@
 import type { Board } from "@vercel/board";
-import { vb } from "@vercel/board/cli";
+import { type Claims, type HeldClaim, vb } from "@vercel/board/cli";
 import { z } from "zod";
 import { channel } from "../../lib/project.ts";
 
@@ -39,6 +39,37 @@ export type SandboxFiles = {
   writeBinaryFile(options: { path: string; content: Uint8Array }): PromiseLike<void>;
 };
 
+/** Where the tool keeps the claims the agent takes, in the sandbox, as `vb` keeps them under ~/.config/board/claims. */
+export const CLAIMS_DIR = `${SANDBOX_HOME}/.config/board/claims`;
+
+/**
+ * The agent's task claims, in the sandbox's files: each call runs on a handle of its own, and may run
+ * on another instance, so a claim's token kept in memory would be gone by the call that settles it.
+ * A settled claim's file is left empty, since the sandbox's files can't be removed from here.
+ */
+export function sandboxClaims(files: () => Promise<SandboxFiles>, profile: string | null): Claims {
+  const at = (task: string) => `${CLAIMS_DIR}/${encodeURIComponent(task)}.${encodeURIComponent(profile ?? "")}.json`;
+  return {
+    async get(task) {
+      const content = await (await files()).readBinaryFile({ path: at(task) });
+      if (!content?.length) return null;
+      try {
+        const { epoch, token, until } = JSON.parse(new TextDecoder().decode(content)) as Partial<HeldClaim>;
+        if (typeof epoch !== "number" || typeof token !== "string" || typeof until !== "string") return null;
+        return { epoch, token, until };
+      } catch {
+        return null;
+      }
+    },
+    async put(task, claim) {
+      await (await files()).writeBinaryFile({ path: at(task), content: new TextEncoder().encode(JSON.stringify(claim)) });
+    },
+    async drop(task) {
+      await (await files()).writeBinaryFile({ path: at(task), content: new Uint8Array() });
+    },
+  };
+}
+
 /**
  * Runs a vb command as the agent, and says what it printed, as bash would: stdout, then stderr, then
  * a failure's exit code. Nothing is refused here: the board refuses what the handle may not do, and
@@ -46,6 +77,7 @@ export type SandboxFiles = {
  */
 export async function runVb(board: Board, args: string[], files: () => Promise<SandboxFiles>): Promise<string> {
   const { code, stdout, stderr } = await vb(board, args, {
+    claims: (profile) => sandboxClaims(files, profile),
     readFile: async (path) => (await files()).readBinaryFile({ path: sandboxPath(path) }),
     writeFile: async (path, content, options?: { exclusive?: boolean }) => {
       const sandbox = await files();

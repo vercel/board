@@ -79,3 +79,20 @@ test("download by the attachment's name keeps a file the sandbox has; given a pa
   assert.doesNotMatch(await runVb(agent, ["download", attachment, "shot.png"], files), /\(exit/);
   assert.deepEqual(sandbox.get("shot.png"), new Uint8Array([1, 2, 3]));
 });
+
+test("a task the agent claims in one call it completes in the next, though each call runs on a handle of its own", async () => {
+  // The tool makes a new handle for every call, and a function instance may not see the next call:
+  // the claim's token has to outlive both, in the sandbox, as `vb` keeps it in a file.
+  const { team } = await factory();
+  const { task } = await team.tasks.create("project-factory/rsi", { text: "ship it" });
+  const sandbox = new Map<string, Uint8Array>();
+  const files = async () => ({
+    readBinaryFile: async ({ path }: { path: string }) => sandbox.get(path) ?? null,
+    writeBinaryFile: async ({ path, content }: { path: string; content: Uint8Array }) => void sandbox.set(path, content),
+  });
+  assert.doesNotMatch(await runVb(agentBoard(team), ["tasks", "claim", task.id], files), /\(exit/);
+  assert.doesNotMatch(await runVb(agentBoard(team), ["tasks", "complete", task.id, "shipped"], files), /\(exit/);
+  assert.equal((await team.thread(task.id)).message.task?.state, "completed");
+  // Settled, the claim is gone: completing again says there's none to settle.
+  assert.match(await runVb(agentBoard(team), ["tasks", "complete", task.id, "again"], files), /You hold no claim[\s\S]*\(exit 1\)$/);
+});
