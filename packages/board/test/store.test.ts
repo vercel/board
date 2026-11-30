@@ -522,6 +522,8 @@ describe('the inspector store', () => {
     const daily = { after: '', at: '', every: '1d' }
     expect(laterTiming({ ...daily, times: '2' })).toEqual({ every: '1d', times: 2 })
     expect(laterTiming({ ...daily, times: '0' })).toEqual({ every: '1d', times: 0 })
+    // Reopened, the form shows the count it has, 0 included, so setting it again sends it again.
+    expect(laterTiming(laterFields({ every: '1d', times: 0 }))).toEqual({ every: '1d', times: 0 })
     expect(laterTiming({ ...daily, times: '-2' })).toEqual({ every: '1d', times: -2 })
     expect(laterTiming({ ...daily, times: '2.5' })).toEqual({ every: '1d', times: 2.5 })
     expect(laterTiming({ ...daily, times: '' })).toEqual({ every: '1d' })

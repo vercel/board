@@ -135,7 +135,7 @@ export function laterFields(timing: ScheduleTiming | null): { after: string; at:
     after: timing?.in ?? '',
     at: timing?.at !== undefined && timing.in === undefined ? localInput(timing.at) : '',
     every: timing?.every ?? '',
-    times: timing?.times ? String(timing.times) : '',
+    times: timing?.times !== undefined ? String(timing.times) : '',
   }
 }
 
