@@ -16,13 +16,7 @@ const MAX_DELAY = 2 ** 31 - 1
  * long-running servers, never serverless functions, which stop between requests.
  */
 /** The local scheduler, which `stop()` stops: its timers cleared, nothing pending. */
-export type LocalScheduler = A2Scheduler & { stop(): void }
-
-/** The local schedulers made in this process, whose timers a restart drops. */
-const local = new WeakSet<A2Scheduler>()
-
-/** Whether `scheduler`'s timers live in this process, so whoever opens the log next arms them again. */
-export const inProcess = (scheduler: A2Scheduler | undefined): boolean => scheduler !== undefined && local.has(scheduler)
+export type LocalScheduler = A2Scheduler & { stop(): void; readonly inProcess: true }
 
 export function localScheduler(): LocalScheduler {
   let servers: readonly DrainableServer[] = []
@@ -39,7 +33,9 @@ export function localScheduler(): LocalScheduler {
     else await deliverSchedulerClear(server, task)
   }
 
-  const scheduler: LocalScheduler = {
+  return {
+    // Its timers die with the process: whoever starts next arms every pending one again.
+    inProcess: true,
     async schedule(task) {
       // Once stopped, what's asked for stays in the log: whoever opens it next catches up.
       if (stopped) return
@@ -74,6 +70,4 @@ export function localScheduler(): LocalScheduler {
       return async () => new Response(null, { status: 204 })
     },
   }
-  local.add(scheduler)
-  return scheduler
 }
