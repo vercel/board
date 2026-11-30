@@ -8,5 +8,5 @@ import { agentBoard, inputSchema, runVb } from "../lib/vb-tool.ts";
 export default defineTool({
   description: `vb, the board's CLI, without the sandbox: runs one vb command (read, reply, react, label, typing, download, schedule, …) against the board and returns what vb prints. args are vb's arguments; ["help"] lists them all. --attach reads and download writes the sandbox's files.`,
   inputSchema,
-  execute: (input, ctx) => runVb(agentBoard(factory), input.args, () => ctx.getSandbox()),
+  execute: (input, ctx) => runVb(agentBoard(factory), input.args, () => ctx.getSandbox(), ctx.session.id),
 });
