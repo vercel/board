@@ -47,6 +47,29 @@ export function typeOf(name: string): string {
   return (dot > 0 && TYPES[name.slice(dot).toLowerCase()]) || 'application/octet-stream'
 }
 
+/** The formats a board shows inline, which Vercel's API holds to their magic bytes: each one's name, extension, and signature. */
+const FORMATS: { type: string; name: string; extension: string; matches: (bytes: Uint8Array) => boolean }[] = [
+  { type: 'image/png', name: 'PNG', extension: '.png', matches: (b) => starts(b, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
+  { type: 'image/jpeg', name: 'JPEG', extension: '.jpg', matches: (b) => starts(b, [0xff, 0xd8, 0xff]) },
+  { type: 'image/gif', name: 'GIF', extension: '.gif', matches: (b) => starts(b, [0x47, 0x49, 0x46, 0x38]) },
+  { type: 'image/webp', name: 'WebP', extension: '.webp', matches: (b) => starts(b, [0x52, 0x49, 0x46, 0x46]) && starts(b.subarray(8), [0x57, 0x45, 0x42, 0x50]) },
+  { type: 'video/mp4', name: 'MP4', extension: '.mp4', matches: (b) => starts(b.subarray(4), [0x66, 0x74, 0x79, 0x70]) },
+  { type: 'video/webm', name: 'WebM', extension: '.webm', matches: (b) => starts(b, [0x1a, 0x45, 0xdf, 0xa3]) },
+]
+
+const starts = (bytes: Uint8Array, signature: number[]) => signature.every((byte, i) => bytes[i] === byte)
+
+/**
+ * Why `bytes` can't be attached as `type`, an inline format whose magic bytes they don't start with:
+ * what they are instead, when they're another inline format. Undefined when they can be.
+ */
+export function typeProblem(type: string, bytes: Uint8Array): { expected: string; actual?: { type: string; extension: string } } | undefined {
+  const format = FORMATS.find((each) => each.type === type)
+  if (!format || format.matches(bytes)) return undefined
+  const actual = FORMATS.find((each) => each.matches(bytes))
+  return { expected: format.name, ...(actual ? { actual: { type: actual.type, extension: actual.extension } } : {}) }
+}
+
 /** `shot.png`, as the board stores a name: no paths, no control characters. */
 export function fileName(name: string | null): string {
   const base = (name ?? '').split(/[\\/]/).pop()!.replace(/[\u0000-\u001f\u007f]/g, '').trim()

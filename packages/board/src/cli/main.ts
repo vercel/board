@@ -15,6 +15,7 @@ import { board as boardAt, type Board } from '../server/index.ts'
 import { isBoardName } from '../server/board.ts'
 import { apiThreadRoot, isApiMessageId } from '../server/backend-vercel.ts'
 import { normalizeEmoji } from '../contract/emoji.ts'
+import { typeOf, typeProblem } from '../contract/files.ts'
 import { ATTACHMENTS_PER_MESSAGE_MAX, DIRECT_UPLOAD_BYTES_MAX, MESSAGE_TEXT_MAX, type Attachment, AttachmentId } from '../contract/schemas.ts'
 import { VERSION } from '../version.ts'
 import { conformance } from '../conformance/index.ts'
@@ -640,8 +641,37 @@ async function attachments(board: ReturnType<typeof client>): Promise<Attachment
     files.push({ path, data })
   }
   const uploaded: Attachment[] = []
-  for (const { path, data } of files) uploaded.push(await board.upload({ data: new Uint8Array(data), name: basename(path) }))
+  for (const { path, data } of files) {
+    const name = basename(path)
+    try {
+      uploaded.push(await board.upload({ data: new Uint8Array(data), name }))
+    } catch (error) {
+      throw (error instanceof BoardError && error.code === 'attachment_mismatch' && mismatched(path, data)) || error
+    }
+  }
   return uploaded
+}
+
+/** What's wrong with a file a board refused as not what it uploaded: bytes that aren't the format its name says. */
+function mismatched(path: string, data: Uint8Array): Failed | undefined {
+  const name = basename(path)
+  const type = typeOf(name)
+  const problem = typeProblem(type, data)
+  if (!problem) return undefined
+  const stem = name.lastIndexOf('.') > 0 ? name.slice(0, name.lastIndexOf('.')) : name
+  if (problem.actual)
+    return new Failed({
+      class: 'usage',
+      reason: 'attachment_type_mismatch',
+      message: `Can't attach ${path}. Its name says ${type}, but its bytes are ${problem.actual.type}.`,
+      next: [{ instruction: `Rename it to ${stem}${problem.actual.extension}, and attach that` }],
+    })
+  return new Failed({
+    class: 'usage',
+    reason: 'attachment_type_mismatch',
+    message: `Can't attach ${path}. Its name says ${type}, but its bytes aren't a ${problem.expected}.`,
+    next: [{ instruction: "Give it the extension of what it holds, or save it as a real " + problem.expected }],
+  })
 }
 
 /**
