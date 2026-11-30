@@ -2223,14 +2223,15 @@ async function createPlan(target: string, text: string | undefined, path: string
   if (text !== undefined) throw usage("Text is one task's: with --file, each task in the file has its own.")
   // What the file holds comes first: one task's text in it means these options are that task's, on stdin.
   const parsed = await planSource(path)
-  const own = (['label', 'needs', 'for', 'claim', 'lease', 'no-sync'] as const).find((name) => (flags as Record<string, unknown>)[name] !== undefined && (flags as Record<string, unknown>)[name] !== false)
+  const own = (['label', 'needs', 'for', 'claim', 'lease'] as const).find((name) => (flags as Record<string, unknown>)[name] !== undefined && (flags as Record<string, unknown>)[name] !== false)
   if (own !== undefined) {
     const key = PLAN_KEY_OF_FLAG[own]
     if (key === undefined) throw usage(`--${own} is one task's: with --file, each task in the file has its own.`)
     throw usage(`--${own} is one task's: with --file, set ${key} on each task in the file.`)
   }
   const board = client()
-  const tasks = await planFrom(parsed, path, board)
+  // --no-sync is each task's that doesn't say: one with its own noSync keeps it.
+  const tasks = (await planFrom(parsed, path, board)).map((task) => (flags['no-sync'] && task.noSync === undefined ? { ...task, noSync: true } : task))
   // Each root is a message: the longest says what a backend's refusal of one's text means, as for a task made alone.
   sentLength = Math.max(0, ...tasks.map((task) => (typeof task.text === 'string' ? task.text.length : 0)))
   const key = flags['idempotency-key'] ?? crypto.randomUUID()
@@ -2267,11 +2268,10 @@ async function createPlan(target: string, text: string | undefined, path: string
 const PLAN_KEYS = ['key', 'text', 'labels', 'needs', 'for', 'noSync', 'attachments']
 
 /** The key of a plan's task that says what a task's own option does, as the error naming it shows it. */
-const PLAN_KEY_OF_FLAG: Partial<Record<'label' | 'needs' | 'for' | 'claim' | 'lease' | 'no-sync', string>> = {
+const PLAN_KEY_OF_FLAG: Partial<Record<'label' | 'needs' | 'for' | 'claim' | 'lease', string>> = {
   label: '"labels": {…}',
   needs: '"needs": […]',
   for: '"for": "…"',
-  'no-sync': '"noSync": true',
 }
 
 /** The help page that says what a plan holds. */
