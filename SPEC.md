@@ -4479,8 +4479,33 @@ and names `vb sources <word> events`.
   The board's own code writes as `board:client`, and each `as(profile)` there
   is a principal of its own: nothing is under `board:client`, and a message
   kept on the board reaches none of them.
-- **`vercel()`** answers every inbox method 501 `not_supported` until Vercel's
-  API keeps inboxes, and then maps them onto it.
+- **`vercel()`** maps them onto Vercel's API, which keeps a team board's
+  inboxes: a message is named in the route's path
+  (`…/me/inbox/items/<message>`), and a follow by what it follows
+  (`…/follows/channels`, `…/follows/threads/<message>`). It differs from a
+  local board where its storage does:
+  - **Access is decided as a message arrives,** by the board's grants for the
+    reader its ID names: a person, a deployment, or an app. An arrival its
+    reader may not read then is dropped, not held, so a grant made later
+    brings nothing back. Each read still hides what its caller can't read now.
+  - **A CI run or another OIDC workload has no inbox:** its grants match
+    claims only its token carries, which nothing has between its requests.
+  - **Followed threads list by when they were followed,** the newest first,
+    not by last activity, and a reader may ask to follow any number.
+  - **A timer ends a snooze,** where a local board leaves it to whoever
+    reads next: the item is back, and told as `woke`, about when its time
+    comes, with no one reading.
+  - **An inbox keeps its changes for 30 days:** a cursor older than that gets
+    410 `cursor_expired`, and its reader lists the inbox again.
+  - **The API holds a read of an inbox's events for 25 seconds:** a longer
+    `wait` asks again from where each read stopped.
+  - **`unread` counts the whole inbox,** where a local board counts what the
+    caller may read: a caller narrowed with `x-board-can` gets the count of
+    its profile's inbox, the items it can't list among them.
+  - **A principal's inboxes take 1,500 messages a minute between them,** its
+    own and its profiles'. Past that a message is written to none of them,
+    and each takes what it missed from the board's feed when it's next read:
+    a list, or a read of its events, which a wait makes every 25 seconds.
 - **`http()`** passes them to the board it uses, as every method.
 - **A backend that keeps no inboxes** answers 501 `no_inbox`, which the kit
   reports as not kept here.
