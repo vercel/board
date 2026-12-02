@@ -94,7 +94,7 @@ export function MenuEmojiRow({ emojis, onPick }: { emojis: string[]; onPick: (na
   return (
     <div className="emoji-row">
       {emojis.map((name) => (
-        <MenuItemPart key={name} className="item emoji" title={`:${name}:`} onSelect={() => onPick(name)}>
+        <MenuItemPart key={name} className="item emoji" title={`:${name}:`} onSelect={() => void onPick(name)}>
           {displayEmoji(name)}
         </MenuItemPart>
       ))}
