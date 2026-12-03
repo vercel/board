@@ -359,6 +359,18 @@ describe('the embedded CLI', () => {
     try {
       const app = createApp({ appName: 'vercel board' })
       const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
+      // A sync is of a channel that's there, and none is made for one: it says so, with the command that makes it.
+      const nowhere = await run('sync', 'alerts', 'slack/vercel:#alerts')
+      expect([nowhere.code === 0, nowhere.stdout]).toEqual([false, ''])
+      expect(nowhere.stderr).toContain("Couldn't find channel alerts.")
+      expect(nowhere.stderr).toContain('channels create alerts')
+      expect(api.requests.filter((request) => request.startsWith('POST ') && (request.includes('/channels') || request.includes('/syncs')))).toEqual([])
+      expect((await run('channels', 'create', 'alerts')).code).toBe(0)
+      // A name mistyped gets no channel either, and is told the one it may have meant.
+      const typo = await run('sync', 'alrets', 'slack/vercel:#alerts')
+      expect([typo.code === 0, typo.stdout]).toEqual([false, ''])
+      expect(typo.stderr).toContain("Couldn't find channel alrets. Did you mean alerts?")
+      expect(api.requests.filter((request) => request.startsWith('POST ') && request.includes('/syncs'))).toEqual([])
       const asked = await run('sync', 'alerts', 'slack/vercel:#alerts', '--workspace', 'acme-corp')
       const [, id] = /^(syn_\w+)  alerts  slack\/vercel:#alerts  pending: waiting for the channel to agree\. Run this there: \/vercel board sync accept \1\n$/.exec(asked.stdout) ?? []
       expect([asked.code, asked.stderr, typeof id]).toEqual([0, '', 'string'])
@@ -400,6 +412,7 @@ describe('the embedded CLI', () => {
     try {
       const app = createApp({ appName: 'vercel board' })
       const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
+      for (const channel of ['alerts', 'ops/alerts']) expect((await run('channels', 'create', channel)).code).toBe(0)
       const made = await run('sync', 'alerts', 'slack/vercel:#alerts')
       const [, id] = /^(syn_\w+)  alerts  slack\/vercel:#alerts  pending: waiting for the channel to agree\. Run this there: \/vercel board sync accept \1\n$/.exec(made.stdout) ?? []
       expect([made.code, made.stderr, typeof id]).toEqual([0, '', 'string'])

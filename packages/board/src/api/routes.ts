@@ -860,7 +860,6 @@ export type UpdateGrantInput = { add?: readonly PrincipalInput[]; remove?: reado
 export type SchemaInput = z.input<typeof SchemaBody>
 export type SchedulesQueryOutput = z.output<typeof SchedulesQuery>
 
-/** A scheduled message. It posts as `by`, its creator; each message it posts carries `schedule: { id, n }`. */
 /** A sync the board runs itself, as its board's people read it. */
 export type ManagedSyncView = {
   id: string
@@ -885,6 +884,7 @@ export type ManagedSyncView = {
   createdAt: string
 }
 
+/** A scheduled message. It posts as `by`, its creator; each message it posts carries `schedule: { id, n }`. */
 export type ScheduleView = {
   id: string
   channel: string

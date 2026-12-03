@@ -17,8 +17,9 @@ vb syncs                              # what the board runs, and its state
 vb sync remove syn_9c2f7b             # stop one: what it brought in stays
 ```
 
-It takes `sync` in the channel, which for a person is `manage`. A board keeps at
-most 100 of them. Only Vercel's board runs syncs itself: `local()` and a
+It takes `sync` in the channel, which for a person is `manage`. The channel has
+to be there already: a sync makes none, so a name mistyped is refused. A board
+keeps at most 100 of them. Only Vercel's board runs syncs itself: `local()` and a
 backend of your own answer 501 `no_managed_sync`.
 
 ## A Slack channel

@@ -2098,6 +2098,11 @@ describe('vercel()', () => {
   it("makes, lists, and removes the syncs Vercel's API runs itself, each by its channel's name", async () => {
     const api = fakeMessageboard()
     const team = handleOn(api)
+    // A sync is of a channel that's there, and none is made for one: a name mistyped, or a sync the API refuses, leaves no channel behind.
+    await expect(team.createSync({ channel: 'alrets', source: 'slack', slack: { app: 'slack/vercel', channel: '#alerts' } })).rejects.toMatchObject({ status: 404, code: 'channel_not_found' })
+    expect(api.requests.filter((request) => request.startsWith('POST ') && (request.includes('/channels') || request.includes('/syncs')))).toEqual([])
+    await team.post('alerts', 'the channel is there')
+    await team.post('ops/alerts', 'and so is this one')
     // The Slack channel by its name: the sync is answered with its ID, and its workspace's.
     const made = await team.createSync({ channel: 'alerts', source: 'slack', slack: { app: 'slack/vercel', channel: '#alerts' } })
     expect(made).toEqual({
@@ -2113,6 +2118,11 @@ describe('vercel()', () => {
     const other = await team.createSync({ channel: 'ops/alerts', source: 'slack', slack: { app: 'slack/vercel', channel: '#ops-alerts' } })
     expect((await team.syncs()).map((sync) => [sync.id, sync.channel])).toEqual([[made.id, 'alerts'], [other.id, 'ops/alerts']])
     expect((await team.syncs({ channel: 'alerts' })).map((sync) => sync.id)).toEqual([made.id])
+    // One whose channel the API no longer lists is shown by the channel's ID, and hides no other sync.
+    const kept = api.managedSyncs.get(other.id)!
+    api.managedSyncs.set(other.id, { ...kept, channelId: 'chn_gone' })
+    expect((await team.syncs()).map((sync) => [sync.id, sync.channel])).toEqual([[made.id, 'alerts'], [other.id, 'chn_gone']])
+    api.managedSyncs.set(other.id, kept)
     // A channel that isn't there has none, and asks the API for none.
     expect(await team.syncs({ channel: 'nowhere' })).toEqual([])
     expect(await team.removeSync(made.id)).toMatchObject({ id: made.id, channel: 'alerts' })
@@ -2123,6 +2133,8 @@ describe('vercel()', () => {
   it('mirrors a Slack channel once someone there agrees, and says what state each sync is in, and why', async () => {
     const api = fakeMessageboard()
     const team = handleOn(api)
+    await team.post('alerts', 'the channel is there')
+    await team.post('support', 'and so is this one')
     const mirror = await team.createSync({ channel: 'alerts', source: 'slack', slack: { app: 'slack/vercel', channel: '#alerts' } })
     // Asked for from outside the Slack channel: nothing syncs until the channel says yes.
     expect(mirror).toMatchObject({

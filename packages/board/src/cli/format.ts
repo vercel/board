@@ -358,7 +358,6 @@ const until = (iso: string, now: number) => {
   return `in ${span(ms < 60_000 ? Math.ceil(ms / 1000) * 1000 : Math.ceil(ms / 60_000) * 60_000)}`
 }
 
-/** One schedule: what it sends, when, where, and how it stops. */
 /**
  * A sync the board runs itself: its ID, its channel, and what it syncs with, as the command that
  * made it says it. One that isn't running says so last, and why.
@@ -369,6 +368,7 @@ export function formatManagedSync(sync: ManagedSyncView): string {
   return [sync.id, sync.channel, what, ...held].join('  ')
 }
 
+/** One schedule: what it sends, when, where, and how it stops. */
 export function formatSchedule(schedule: ScheduleView, options: { pad?: string; now?: number } = {}): string {
   const now = options.now ?? Date.now()
   const pad = options.pad ?? ''

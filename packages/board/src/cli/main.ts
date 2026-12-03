@@ -2103,11 +2103,25 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         const channel = first
         if (!mirrored)
           throw usage(`${args[1]} isn't something a board syncs a channel with: slack/vercel:#channel. To sync a thread, name a message in it.`, { reason: 'invalid_arguments' })
-        const made = await client().createSync({
-          channel,
-          source: 'slack',
-          slack: { app: mirrored[1]!, channel: mirrored[2]!, ...(flags.workspace ? { workspace: flags.workspace } : {}) },
-        })
+        const board = client()
+        const made = await board
+          .createSync({
+            channel,
+            source: 'slack',
+            slack: { app: mirrored[1]!, channel: mirrored[2]!, ...(flags.workspace ? { workspace: flags.workspace } : {}) },
+          })
+          .catch(async (error: unknown) => {
+            // A sync is of a channel that's there, and no channel is made for one: a name mistyped says which it may have meant.
+            if (!(error instanceof BoardError) || error.code !== 'channel_not_found') throw error
+            const guess = closestChannel(channel, (await everyChannel(board)).map((c) => c.path))
+            throw new Failed({
+              class: 'not_found',
+              reason: 'channel_not_found',
+              message: `Couldn't find channel ${channel}.${guess ? ` Did you mean ${guess}?` : ''}`,
+              details: ["A sync is of a channel that's there: none is made for it."],
+              next: [{ instruction: 'Make the channel', argv: [...cli(), 'channels', 'create', channel] }],
+            })
+          })
         // One that waits on its source, as a Slack channel that has yet to agree, says so in place of `syncing`.
         if (flags.json) return result({ sync: made, outcome: made.state === 'active' ? 'synced' : made.state }), 0
         return out(made.state === 'active' ? `syncing ${formatManagedSync(made)}` : formatManagedSync(made)), 0

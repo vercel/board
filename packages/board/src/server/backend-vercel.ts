@@ -2812,11 +2812,19 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     })
   }
 
-  /** This deployment's own: what its config's watchers run as. */
-  /** A sync the API runs, as board shows it: its channel by name. */
+  /**
+   * A sync the API runs, as board shows it: its channel by name. One whose channel the API no longer
+   * lists is shown with the channel's ID, so it hides no other sync of the list.
+   */
   const managedSyncView = async (who: Who, sync: ApiManagedSync): Promise<ManagedSyncView> => ({
     id: sync.id,
-    channel: (await channelById(who, sync.channelId)).name,
+    channel: await channelById(who, sync.channelId).then(
+      (channel) => channel.name,
+      (error: unknown) => {
+        if (error instanceof HttpError && error.code === 'remote_error') return sync.channelId
+        throw error
+      },
+    ),
     source: sync.source,
     ...(sync.slack ? { slack: { app: sync.slack.app, workspace: sync.slack.workspaceId, channel: sync.slack.channelId, ...(sync.slack.name ? { name: sync.slack.name } : {}) } } : {}),
     state: sync.state,
@@ -2825,6 +2833,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     createdAt: iso(sync.createdAt),
   })
 
+  /** This deployment's own: what its config's watchers run as. */
   const deployment: Who = { profile: null }
   /** This board's config's watchers, which run here when the API wakes it. */
   let tails: Record<string, WatcherSpec> = {}
@@ -3706,10 +3715,14 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     },
     async createSync(caller, input, signal) {
       const who = whoOf(caller)
+      // A sync is of a channel that's there. One made here would stay behind a sync the API refuses, and a name
+      // mistyped would get a channel of its own.
+      const channel = await channelNamed(who, input.channel)
+      if (!channel) throw notFound(`channel not found: ${input.channel}`, 'channel_not_found')
       const { sync } = await api<{ sync: ApiManagedSync }>(who, 'POST', await onBoard(who, '/syncs'), {
         body: {
           operationId: operationId(),
-          channelId: (await channelToPost(who, input.channel)).id,
+          channelId: channel.id,
           source: input.source,
           ...(input.slack ? { slack: input.slack } : {}),
         },
