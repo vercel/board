@@ -279,6 +279,17 @@ describe("sandboxPolicy() on Vercel's board", () => {
     expect(beside).toHaveLength(1)
   })
 
+  it("with restOfHost pass, refuses aliases of the same board before later credential rules", async () => {
+    const api = fakeMessageboard()
+    const pong = board({ backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_pong:production'), files: api.files }) })
+    const policy = await pong.as('fixer').sandboxPolicy({ token: 'project:prj_pong:production', restOfHost: 'pass' })
+    policy.allow.localhost!.push({ transform: [{ headers: { authorization: 'Bearer project:prj_pong:production' } }] })
+    const network = sandboxNetwork(policy, api.fetch)
+    const paths = ['/v1/messageboard/boards/General/watchers', '/v1/messageboard/boards/%62rd_test/watchers', '/v2/messageboard/boards/General/tasks', '/v2/messageboard/boards/%62rd_test/tasks']
+    const statuses = await Promise.all(paths.map(async (path) => (await network.fetch(`${API}${path}?teamId=team_test`)).status))
+    expect(statuses).toEqual(paths.map(() => 403))
+  })
+
   it("lets through a read that names its channel by name, and a message asked for with its channel, where the API takes them", async () => {
     const api = fakeMessageboard({ channelNames: true })
     const pong = board({ backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_pong:production'), files: api.files }) })
