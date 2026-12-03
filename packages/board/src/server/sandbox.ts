@@ -129,6 +129,21 @@ const pathPattern = (path: string) => escaped(path.replace(/\/+$/, ''))
 /** `value` in any case, as a router that ignores case reads it: a regular expression without flags, as RE2 and JavaScript both take it. */
 const caseless = (value: string) => [...value].map((char) => (/[a-z]/i.test(char) ? `[${char.toLowerCase()}${char.toUpperCase()}]` : escaped(char))).join('')
 
+/** A character as a router that ignores case and decodes percent-encoding reads it: either case, or either one percent-encoded. */
+const loose = (char: string) => {
+  const forms = [...new Set([char.toLowerCase(), char.toUpperCase()])]
+  const encoded = forms.map((form) => `%${[...form.charCodeAt(0).toString(16).padStart(2, '0')].map((digit) => (/[a-f]/.test(digit) ? `[${digit}${digit.toUpperCase()}]` : digit)).join('')}`)
+  return `(?:${[...forms.map(escaped), ...encoded].join('|')})`
+}
+
+/** A path as a router that ignores case, decodes percent-encoding, and collapses slashes reads it: what a refusal matches, so no spelling of the path slips past it. */
+const loosePath = (path: string) =>
+  path
+    .split('/')
+    .filter(Boolean)
+    .map((segment) => `/+${[...segment].map(loose).join('')}`)
+    .join('')
+
 /** A path segment, percent-encoded as clients write them; the first rule refuses a dot segment and an encoded slash or dot. */
 const SEGMENT = "(?:[A-Za-z0-9_.@~:+=,!$&'*-]|%[0-9A-Fa-f]{2})+"
 
@@ -163,7 +178,6 @@ const refused = (why: string) => ({ response: { statusCode: 403, body: JSON.stri
 export function boardPolicy(reach: SandboxReach, { restOfHost }: Pick<SandboxPolicyOptions, 'restOfHost'> = {}): SandboxPolicy {
   const url = new URL(reach.url)
   const prefix = pathPattern(url.pathname)
-  const under = (reach.under ?? []).map(({ path }) => pathPattern(path))
   const query = [...url.searchParams].map(([key, value]) => ({ key: { exact: key }, value: { exact: value } }))
   const scoped = (match: SandboxMatch): SandboxMatch => (query.length > 0 ? { ...match, queryString: query } : match)
   const transform = [{ headers: { ...reach.headers } }]
@@ -181,7 +195,7 @@ export function boardPolicy(reach: SandboxReach, { restOfHost }: Pick<SandboxPol
         // Named apart for its answer, in any case, as a router that ignores case would read one.
         { match: { path: { regex: `^${prefix}/(?:${WITHHELD.map(caseless).join('|')})(?:/|$)` } }, ...refused("not a route this sandbox's policy hands it") },
         // A board at its host's root has no rest: every path is under it.
-        restOfHost === 'pass' ? { match: { path: { regex: `^(?:${[prefix, ...under].join('|')})(?:/|$)` } }, ...refused("not this board's") } : refused("not this board's"),
+        restOfHost === 'pass' ? { match: { path: { regex: `^(?:${[url.pathname, ...(reach.under ?? []).map(({ path }) => path)].map(loosePath).join('|')})(?:/|$)` } }, ...refused("not this board's") } : refused("not this board's"),
       ],
     },
     env: { BOARD_URL: reach.url, BOARD_TOKEN: SANDBOX_TOKEN },

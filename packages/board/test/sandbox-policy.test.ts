@@ -285,7 +285,19 @@ describe("sandboxPolicy() on Vercel's board", () => {
     const policy = await pong.as('fixer').sandboxPolicy({ token: 'project:prj_pong:production', restOfHost: 'pass' })
     policy.allow.localhost!.push({ transform: [{ headers: { authorization: 'Bearer project:prj_pong:production' } }] })
     const network = sandboxNetwork(policy, api.fetch)
-    const paths = ['/v1/messageboard/boards/General/watchers', '/v1/messageboard/boards/%62rd_test/watchers', '/v2/messageboard/boards/General/tasks', '/v2/messageboard/boards/%62rd_test/tasks']
+    const paths = [
+      '/v1/messageboard/boards/General/watchers',
+      '/v1/messageboard/boards/%62rd_test/watchers',
+      '/v2/messageboard/boards/General/tasks',
+      '/v2/messageboard/boards/%62rd_test/tasks',
+      // Another case, repeated slashes, and percent-encoding anywhere in the board's path, as a router that reads them as it would.
+      '/V1/messageboard/boards/brd_test/watchers',
+      '/v1/MessageBoard/Boards/BRD_TEST/watchers',
+      '//v1/messageboard/boards/brd_test/watchers',
+      '/v1//messageboard///boards/brd_test/watchers',
+      '/v1/m%65ssageboard/boards/brd_test/watchers',
+      '/v2/messageboard/%42oards/brd_test/tasks',
+    ]
     const statuses = await Promise.all(paths.map(async (path) => (await network.fetch(`${API}${path}?teamId=team_test`)).status))
     expect(statuses).toEqual(paths.map(() => 403))
   })
