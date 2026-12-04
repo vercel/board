@@ -79,7 +79,10 @@ describe('board({ api })', () => {
     // With no api, the token goes with the request, to Vercel's API.
     await expect(nodeBoard({ team: 'acme', name: 'incidents', ensure: false }).post('ops', 'from a script')).rejects.toThrow()
     expect([reached[0], brought[0]]).toEqual(['POST https://api.vercel.com/v1/messageboard/boards/incidents/threads?slug=acme', 'Bearer a-token-for-vercels-api'])
-    // With one, the request brings none: the route adds its own, and that's who posts.
+    // Vercel's API by its own address is the same as none.
+    await expect(nodeBoard({ team: 'acme', name: 'incidents', ensure: false, api: 'https://api.vercel.com/' }).post('ops', 'from a script')).rejects.toThrow()
+    expect([reached.at(-1), brought.at(-1)]).toEqual(['POST https://api.vercel.com/v1/messageboard/boards/incidents/threads?slug=acme', 'Bearer a-token-for-vercels-api'])
+    // With a route, the request brings none: the route adds its own, and that's who posts.
     const sent = reached.length
     expect((await nodeBoard({ team: 'acme', name: 'incidents', ensure: false, api: `${APP}/api/vercel` }).post('ops', 'from a script')).by.principal).toBe('vercel:user:u_jb')
     expect(reached[sent]).toBe(`POST ${APP}/api/vercel/v1/messageboard/boards/incidents/threads?slug=acme`)
@@ -115,7 +118,8 @@ describe('board({ api })', () => {
     expect(() => board({ api: '/api/vercel', backend: local({ memory: true }) })).toThrow('leave api out')
     // A board on your machine, as `next dev` serves the route.
     expect(() => board({ team: 'acme', api: 'http://localhost:3000/api/vercel', fetch: route })).not.toThrow()
-    // Outside Node, with neither a fetch nor an api, nothing would add credentials.
+    // Outside Node, with neither a fetch nor a route, nothing would add credentials: Vercel's API by its own address is no route.
     expect(() => board({ team: 'acme' })).toThrow('pass a fetch')
+    expect(() => board({ team: 'acme', api: 'https://api.vercel.com' })).toThrow('pass a fetch')
   })
 })

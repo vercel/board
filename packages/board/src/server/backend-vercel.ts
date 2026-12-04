@@ -250,7 +250,8 @@ export type VercelOptions = {
   /**
    * Where requests for Vercel's API go, `https://api.vercel.com` by default: the API's address, or
    * a route that adds credentials and passes them on to it, by its https URL or, in a page, by its
-   * path in the page's own app (`/api/vercel`). Each request's path and query follow it.
+   * path in the page's own app (`/api/vercel`). Each request's path and query follow it. The API's
+   * own address is the same as none.
    */
   api?: string
   /**
@@ -751,6 +752,11 @@ const originOf = (origin: ApiMessage['origin']): Origin | null =>
 
 type Filters = Protocol['threads']['input']
 
+const VERCELS_API = 'https://api.vercel.com'
+
+/** Whether `api` is somewhere other than Vercel's own API: a route, which adds the credentials itself. */
+export const elsewhere = (api: string | undefined): boolean => api !== undefined && api.replace(/\/+$/, '') !== VERCELS_API
+
 /**
  * Where requests for Vercel's API go: the API's own address, or a route that passes them on to it,
  * by its URL or by its path in a page's own app. A path is read against the page when a request is
@@ -758,7 +764,7 @@ type Filters = Protocol['threads']['input']
  * request it made there would fail.
  */
 function addressOf(api: string | undefined): () => string {
-  const given = api ?? 'https://api.vercel.com'
+  const given = api ?? VERCELS_API
   if (/[?#]/.test(given)) throw new Error(`vercel: ${given} has a query or a fragment, and each request's path and query follow api: pass the address alone`)
   if (/^\/(?!\/)/.test(given)) {
     const path = given.replace(/\/+$/, '')
@@ -783,10 +789,10 @@ function addressOf(api: string | undefined): () => string {
  */
 export function createVercel(options: VercelOptions, environment: VercelEnvironment | null) {
   const origin = addressOf(options.api)
-  if (!options.fetch && !environment && options.api === undefined) throw new Error("vercel: pass a fetch that sends credentials, or an api that adds them: outside Node there's no environment to find them in")
+  if (!options.fetch && !environment && !elsewhere(options.api)) throw new Error("vercel: pass a fetch that sends credentials, or an api that adds them: outside Node there's no environment to find them in")
   // What answers at an `api` adds the credentials itself, so the plain fetch reaches it: the ones the
   // environment finds go to Vercel's own API and nowhere else.
-  const credentials = options.api === undefined ? environment : null
+  const credentials = elsewhere(options.api) ? null : environment
   const doFetch: typeof fetch = options.fetch ?? credentials?.fetch() ?? ((input, init) => fetch(input, init))
   const filesFetch: typeof fetch = options.files ?? fetch
   let binding: BoardBinding | null = null
@@ -4278,18 +4284,20 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       // By its ID: the sandbox's policy holds these paths for as long as it runs.
       const board = await boardById(who)
       const url = `${origin()}/v1/messageboard${board}?teamId=${encodeURIComponent(id)}`
+      // Under an `api` with a path, the API's other paths follow it too, as the board's URL does.
+      const base = new URL(origin()).pathname.replace(/\/+$/, '')
       const credential = credentials ? await credentials.sandbox(url, token) : token === undefined ? withoutToken(url) : { authorization: `Bearer ${token}` }
       return {
         url,
         headers: { ...credential, ...apiProfileHeaders(profile), 'x-board-can': can },
         routes: SANDBOX_ROUTES,
-        reads: ['/v1/messageboard/me'],
+        reads: [`${base}/v1/messageboard/me`],
         under: [
           // Its tasks are the same board's, at version 2 of the API.
-          { path: `/v2/messageboard${board}`, routes: SANDBOX_TASK_ROUTES },
+          { path: `${base}/v2/messageboard${board}`, routes: SANDBOX_TASK_ROUTES },
           // Board names and encoded IDs can address the same board outside its literal ID path.
-          { path: '/v1/messageboard/boards', routes: [] },
-          { path: '/v2/messageboard/boards', routes: [] },
+          { path: `${base}/v1/messageboard/boards`, routes: [] },
+          { path: `${base}/v2/messageboard/boards`, routes: [] },
         ],
       }
     },
