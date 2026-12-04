@@ -15,8 +15,9 @@ export const groupOf = (channel: string) => channel.slice(0, Math.max(0, channel
 /**
  * How many groups deep the tree goes. A path is whatever was typed: one with a thousand parts is a
  * path all the same, and a level for each part would be a tree as deep as someone chose to make it,
- * which whatever draws it has to survive. Past this many, a group is under the deepest one its path
- * starts with, and is called by all the rest of its path. Nothing is left out.
+ * which whatever draws it has to survive. Past this many, a group stays at the last level: it's
+ * under the group its first `DEEPEST - 1` parts name, and is called by all the rest of its path.
+ * Nothing is left out.
  */
 export const DEEPEST = 8
 
