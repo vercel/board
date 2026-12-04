@@ -1,8 +1,9 @@
-import { Check, ChevronsUpDown, Lock, PanelLeftClose, Plus, Settings } from 'lucide-react'
+import { Check, ChevronsUpDown, Lock, PanelLeftClose, Plus, Search, Settings } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { ChannelView, Me } from '../../api/routes.ts'
 import * as board from './board.ts'
 import { toast } from './chrome.ts'
+import { JUMP_KEYS } from './jump.tsx'
 import { Avatar } from './message.tsx'
 import { Link, navigate, type Route } from './nav.tsx'
 import { openTasks, type State } from './store.ts'
@@ -40,7 +41,7 @@ function useSeen(state: State, current: Route): Record<string, number> {
   return seen
 }
 
-export function Sidebar({ state, current, onCollapse }: { state: State; current: Route; onCollapse: () => void }) {
+export function Sidebar({ state, current, onCollapse, onJump }: { state: State; current: Route; onCollapse: () => void; onJump: () => void }) {
   const seen = useSeen(state, current)
   const groups = useMemo(() => {
     const out = new Map<string, ChannelView[]>()
@@ -62,9 +63,14 @@ export function Sidebar({ state, current, onCollapse }: { state: State; current:
           <span className="name">{where.name}</span>
           {where.at && <span className="at">{where.at}</span>}
         </span>
-        <button className="tool" title="hide the sidebar" onClick={onCollapse}>
-          <PanelLeftClose size={15} strokeWidth={1.75} />
-        </button>
+        <span className="brand-tools">
+          <button className="tool" title={`go to a channel (${JUMP_KEYS})`} onClick={onJump}>
+            <Search size={14} strokeWidth={1.75} />
+          </button>
+          <button className="tool" title="hide the sidebar" onClick={onCollapse}>
+            <PanelLeftClose size={15} strokeWidth={1.75} />
+          </button>
+        </span>
       </div>
       <div className="sidebar-scroll">
         <Link to="/" className="item" current={current.view === 'activity'}>
