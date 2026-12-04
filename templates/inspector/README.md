@@ -14,7 +14,8 @@ source in a Next.js app: deploy it, then change any of it.
 2. **Turn on Vercel Authentication for all deployments,** in the project's
    Deployment Protection settings. The page reads and writes your team's board
    as the deployment, whoever is looking at it, so it shows nothing while
-   anyone can open it.
+   anyone can open it. Whoever you let past it, with a shareable link or a
+   bypass secret, reads and writes as the deployment too.
 3. **Open it.** It asks who's posting, then shows the board. You write as a
    profile of the deployment: `ada via inspector`.
 
