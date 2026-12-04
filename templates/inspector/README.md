@@ -63,7 +63,8 @@ pnpm dev
 ```
 
 `vercel env pull` writes a token for the project's development environment,
-which the route uses. A board lets it in where a grant names that environment:
+which the route uses. With it, the board sees you, the person who pulled it,
+and lets you in where a grant names that environment:
 
 ```bash
 vercel board grants create --project inspector --environment development --can '*=read,post,react,label'
