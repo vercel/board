@@ -155,8 +155,8 @@ generic.
   node_modules/@vercel/board/inspector ./inspector`). `test/copy.test.ts`
   fails when the two differ.
 - **The browser holds no credential.** The page's handle is `board({ team,
-  fetch })` in the browser (`app/in-browser.tsx`), and its `fetch` goes through
-  `app/api/vercel/[...path]`, which adds the deployment's token. That route
+  api: '/api/vercel' })` in the browser (`app/in-browser.tsx`): each request
+  goes to `app/api/vercel/[...path]`, which adds the deployment's token. That route
   sends on only the board's routes (`lib/forward.ts`), takes a write only from
   its own page, and sends nothing while anyone can open the deployment
   (`lib/gate.ts`, as the swarm's). Keep all three.

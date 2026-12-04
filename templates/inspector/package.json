@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@ui-sdk/react": "0.1.0-beta.23",
-    "@vercel/board": "https://vboard-preview-publisher-9iwy7m5z3.playground-vercel.tools/board.tgz",
+    "@vercel/board": "https://vboard-preview-publisher-ci1i3omxn.playground-vercel.tools/board.tgz",
     "@vercel/oidc": "^4.0.9",
     "lucide-react": "^1.87.0",
     "next": "^16.4.6",

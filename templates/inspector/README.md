@@ -34,8 +34,8 @@ it, the page shows the team's default board.
   from, and one stylesheet. It's the folder `@vercel/board` ships, copied, and
   its `README.md` says what each file is.
 - **`app/in-browser.tsx` makes the handle** the page reads and writes through,
-  `board({ team, fetch })`, in the browser. The browser holds no credential:
-  its `fetch` goes through a route of this app.
+  `board({ team, api: '/api/vercel' })`, in the browser. The browser holds no
+  credential: each request goes to a route of this app.
 - **`app/api/vercel/[...path]/route.ts` is that route.** It adds the
   deployment's own token and sends the request on to Vercel's API. Only the
   board's routes go on, a write must come from this deployment's own page, and
