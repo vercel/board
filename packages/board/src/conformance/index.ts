@@ -2421,8 +2421,19 @@ const CHECKS: Check[] = [
         const unlinked = (await ctx.board.thread(gone.message!)).message
         same(unlinked.text, 'conformance: from someone the sync no longer knows', "the import's edit")
         same(unlinked.author?.person, undefined, "the author's person once an import of theirs names none")
+        // A change that brings no text says it as well: its author is who the sync says they are then.
+        for (const name of ['unfurled', 'deleted']) isRef((await post(name)).message, "an import's message")
+        await ctx.board.syncImport({ op: 'links', author: user('unfurled'), from: key, origin: origin('unfurled'), links: [] })
+        await ctx.board.syncImport({ op: 'delete', author: user('deleted'), from: key, origin: origin('deleted') })
+        const known = await ctx.board.actors()
+        for (const [name, change] of [['unfurled', 'links'], ['deleted', 'delete']] as const) {
+          // The platform user, or the importing principal's profile of them.
+          const actor = known.find(({ id }) => id === user(name).id || id.endsWith(`+${user(name).id}`))
+          check(actor !== undefined, `the actors list should have the platform user a ${change} import is by`)
+          same(actor?.person, undefined, `their person once a ${change} import of theirs names none`)
+        }
       } finally {
-        for (const name of ['linked', 'unlinked']) await ctx.board.syncImport({ op: 'delete', author: user(name), from: key, origin: origin(name) }).catch(() => {})
+        for (const name of ['linked', 'unlinked', 'unfurled', 'deleted']) await ctx.board.syncImport({ op: 'delete', author: user(name), from: key, origin: origin(name) }).catch(() => {})
         await ctx.board.register({ ...where, watch: {} }).catch(() => {})
       }
     },

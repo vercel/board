@@ -834,16 +834,22 @@ describe('the conformance kit', () => {
     const dropping = broken(testBoard({ scheduler: fakeQueue().scheduler }).fetch, { body: (text) => text.replace(/,"person":"[^"]*"/g, '') })
     expect(personCheck(await conformance(await clientOf(dropping)))).toMatchObject({ status: 'failed', detail: `the author's person, as the import said: expected "vercel:user:conformance", got undefined` })
     // A board that keeps who a user was once told to be: an import of theirs that names no one changes nothing.
-    const keeping = testBoard({ scheduler: fakeQueue().scheduler })
-    const told = new Map<string, string>()
-    const sticky: Fetch = async (request) => {
-      if (request.method !== 'POST' || !new URL(request.url).pathname.endsWith('/sync/imports')) return keeping.fetch(request)
-      const body = (await request.json()) as { author: { id: string; person?: string } }
-      if (body.author.person) told.set(body.author.id, body.author.person)
-      const person = told.get(body.author.id)
-      return keeping.fetch(new Request(request, { body: JSON.stringify({ ...body, author: { ...body.author, ...(person ? { person } : {}) } }) }))
+    // `only`: it keeps them through that kind of import alone, and hears every other.
+    const sticky = (only?: string): Fetch => {
+      const keeping = testBoard({ scheduler: fakeQueue().scheduler })
+      const told = new Map<string, string>()
+      return async (request) => {
+        if (request.method !== 'POST' || !new URL(request.url).pathname.endsWith('/sync/imports')) return keeping.fetch(request)
+        const body = (await request.json()) as { op: string; author: { id: string; person?: string } }
+        if (body.author.person) told.set(body.author.id, body.author.person)
+        const person = only === undefined || body.op === only ? told.get(body.author.id) : undefined
+        return keeping.fetch(new Request(request, { body: JSON.stringify({ ...body, author: { ...body.author, ...(person ? { person } : {}) } }) }))
+      }
     }
-    expect(personCheck(await conformance(await clientOf(sticky)))).toMatchObject({ status: 'failed', detail: `the author's person once an import of theirs names none: expected undefined, got "vercel:user:conformance"` })
+    expect(personCheck(await conformance(await clientOf(sticky())))).toMatchObject({ status: 'failed', detail: `the author's person once an import of theirs names none: expected undefined, got "vercel:user:conformance"` })
+    // A board that hears who a user is only from an import that brings text: a change to a message's links, or its delete, says nothing there.
+    for (const change of ['links', 'delete'])
+      expect(personCheck(await conformance(await clientOf(sticky(change))))).toMatchObject({ status: 'failed', detail: `their person once a ${change} import of theirs names none: expected undefined, got "vercel:user:conformance"` })
   })
 
   it('skips the @sync check for a token that syncs elsewhere, but not where the kit posts', async () => {
