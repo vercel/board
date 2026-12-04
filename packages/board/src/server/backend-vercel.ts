@@ -247,12 +247,17 @@ export type VercelOptions = {
    * the team's default board: each request names it in its path, so none asks for its ID first.
    */
   board?: string
-  /** Vercel's API, `https://api.vercel.com` by default. */
+  /**
+   * Where requests for Vercel's API go, `https://api.vercel.com` by default: the API's address, or
+   * a route that adds credentials and passes them on to it, by its https URL or, in a page, by its
+   * path in the page's own app (`/api/vercel`). Each request's path and query follow it.
+   */
   api?: string
   /**
    * How requests reach the API, with credentials it takes. In Node it defaults to a
    * deployment's OIDC token, `BOARD_TOKEN`, a GitHub Actions job's OIDC token, or your Vercel login, never `VERCEL_TOKEN`.
-   * Elsewhere, pass one that sends them.
+   * Elsewhere, pass one that sends them. With an `api`, which adds them itself, it defaults to the
+   * plain `fetch` everywhere: the credentials Node finds go nowhere but Vercel's own API.
    */
   fetch?: typeof fetch
   /** How files reach Vercel's storage, on URLs the API signs: `fetch` by default, never with credentials. */
@@ -747,16 +752,42 @@ const originOf = (origin: ApiMessage['origin']): Origin | null =>
 type Filters = Protocol['threads']['input']
 
 /**
+ * Where requests for Vercel's API go: the API's own address, or a route that passes them on to it,
+ * by its URL or by its path in a page's own app. A path is read against the page when a request is
+ * made, not before: a page that also renders on a server makes its handle there too, and only a
+ * request it made there would fail.
+ */
+function addressOf(api: string | undefined): () => string {
+  const given = api ?? 'https://api.vercel.com'
+  if (/[?#]/.test(given)) throw new Error(`vercel: ${given} has a query or a fragment, and each request's path and query follow api: pass the address alone`)
+  if (/^\/(?!\/)/.test(given)) {
+    const path = given.replace(/\/+$/, '')
+    return () => {
+      const page = (globalThis as { location?: { origin?: string } }).location?.origin
+      if (!page || page === 'null')
+        throw new HttpError(400, 'no_page', `api is ${given}, a path in a page's own app, and there's no page here.`, { hint: "Pass the route's URL, or make the request from the page.", origin: 'handle' })
+      return `${page}${path}`
+    }
+  }
+  const address = given.replace(/\/+$/, '')
+  if (!/^(https:\/\/[^/]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)(\/.*)?$/.test(address))
+    throw new Error(`vercel: ${address} isn't where Vercel's API is: pass an https URL, or in a page, a path in its own app`)
+  return () => address
+}
+
+/**
  * Vercel's board for your team, in Vercel's API: this deployment keeps nothing and reads and writes
  * it as itself, its people as themselves. Messages, threads, reactions, labels, a channel's
  * changes, schedules, tasks, files, watchers, and sync's records work: the API keeps sync's state, and
  * the platforms stay with board()'s sync.
  */
 export function createVercel(options: VercelOptions, environment: VercelEnvironment | null) {
-  const origin = (options.api ?? 'https://api.vercel.com').replace(/\/+$/, '')
-  if (!/^https:\/\/[^/]+$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) throw new Error(`vercel: ${origin} isn't Vercel's API: pass an https origin`)
-  if (!options.fetch && !environment) throw new Error("vercel: pass a fetch that sends credentials: outside Node there's no environment to find them in")
-  const doFetch: typeof fetch = options.fetch ?? environment!.fetch()
+  const origin = addressOf(options.api)
+  if (!options.fetch && !environment && options.api === undefined) throw new Error("vercel: pass a fetch that sends credentials, or an api that adds them: outside Node there's no environment to find them in")
+  // What answers at an `api` adds the credentials itself, so the plain fetch reaches it: the ones the
+  // environment finds go to Vercel's own API and nowhere else.
+  const credentials = options.api === undefined ? environment : null
+  const doFetch: typeof fetch = options.fetch ?? credentials?.fetch() ?? ((input, init) => fetch(input, init))
   const filesFetch: typeof fetch = options.files ?? fetch
   let binding: BoardBinding | null = null
   /** This board's own code's names, which a caller here never takes as its profile. */
@@ -804,7 +835,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
    */
   async function request<T>(who: Who, method: string, path: string, init: Init = {}): Promise<T> {
     // Everything is at version 1 of the API but its task routes, which are version 2.
-    const url = new URL(`${origin}/v${init.version ?? 1}/messageboard${path}`)
+    const url = new URL(`${origin()}/v${init.version ?? 1}/messageboard${path}`)
     const id = await teamId()
     // A team's ID, or its slug, as Vercel's API takes either.
     if (id) url.searchParams.set(id.startsWith('team_') ? 'teamId' : 'slug', id)
@@ -3271,8 +3302,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         version: VERSION,
         // With its team, so the URL alone finds it again: `--url` and `BOARD_URL` take it. By the board's
         // ID, which its read just gave; one nobody read is asked for it.
-        url: `${origin}/v1/messageboard${typeof found?.board.id === 'string' ? `/boards/${encodeURIComponent(found.board.id)}` : await boardById(who)}?teamId=${encodeURIComponent(id)}`,
-        audience: origin,
+        url: `${origin()}/v1/messageboard${typeof found?.board.id === 'string' ? `/boards/${encodeURIComponent(found.board.id)}` : await boardById(who)}?teamId=${encodeURIComponent(id)}`,
+        audience: origin(),
         team_id: id,
         project_id: null,
         ...(found?.board.name ? { name: found.board.name } : {}),
@@ -4246,8 +4277,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const id = team?.startsWith('team_') ? team : (await self(who)).teamId
       // By its ID: the sandbox's policy holds these paths for as long as it runs.
       const board = await boardById(who)
-      const url = `${origin}/v1/messageboard${board}?teamId=${encodeURIComponent(id)}`
-      const credential = environment ? await environment.sandbox(url, token) : token === undefined ? withoutToken(url) : { authorization: `Bearer ${token}` }
+      const url = `${origin()}/v1/messageboard${board}?teamId=${encodeURIComponent(id)}`
+      const credential = credentials ? await credentials.sandbox(url, token) : token === undefined ? withoutToken(url) : { authorization: `Bearer ${token}` }
       return {
         url,
         headers: { ...credential, ...apiProfileHeaders(profile), 'x-board-can': can },
