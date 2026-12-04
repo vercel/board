@@ -117,7 +117,10 @@ describe('a sync that says which person a platform user is', () => {
     const [message] = await read(julian, 'firehose')
     expect(message!.author).toMatchObject({ name: 'Ada' })
     expect(message!.author).not.toHaveProperty('person')
-    expect(failed.mock.calls.flat().join(' ')).toContain('the directory is down')
+    // The log says why, and not about whom: a platform user's ID stays out of it.
+    const logged = failed.mock.calls.flat().join(' ')
+    expect(logged).toContain('the directory is down')
+    expect(logged).not.toContain('U_ADA')
   })
 
   it("names no one a person the sync shaped as one of a principal's profiles, which no person is", async () => {
@@ -128,6 +131,7 @@ describe('a sync that says which person a platform user is', () => {
     await vi.waitFor(async () => expect(await read(julian, 'firehose')).toHaveLength(1))
     expect((await read(julian, 'firehose'))[0]!.author).not.toHaveProperty('person')
     expect(failed).toHaveBeenCalled()
+    expect(failed.mock.calls.flat().join(' ')).not.toContain('U_ADA')
   })
 
   it("tells the board's middleware who a platform user is, which can keep what no one of the board's wrote off it", async () => {

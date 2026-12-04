@@ -610,13 +610,14 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     try {
       person = await platform.person({ ...user, id })
     } catch (error) {
-      console.error(`[board] ${key} couldn't say who ${user.id} is:`, describe(error))
+      // Without who it was asked about: a platform user's ID is theirs, and logs outlive what a channel shows.
+      console.error(`[board] ${key}'s person couldn't say who a platform user is:`, describe(error))
       return user
     }
     if (person === null || person === undefined) return user
     const said = ExternalAuthor.shape.person.safeParse(person)
     if (!said.success || said.data === undefined) {
-      console.error(`[board] ${key} named ${user.id} a person that isn't a person's actor ID`)
+      console.error(`[board] ${key}'s person answered what isn't a person's actor ID`)
       return user
     }
     return { ...user, person: said.data }
