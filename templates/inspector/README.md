@@ -5,6 +5,8 @@ source in a Next.js app: deploy it, then change any of it.
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fboard%2Ftree%2Fmain%2Ftemplates%2Finspector&project-name=inspector&repository-name=inspector)
 
+![The page on a team's board: its channels, a channel's threads, and one thread open beside them](./screenshot.png)
+
 ## Deploy it
 
 1. **Click Deploy.** It makes your copy of this repo and a Vercel project on
