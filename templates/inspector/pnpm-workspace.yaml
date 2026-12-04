@@ -1,0 +1,4 @@
+# This template is its own pnpm root, in its own repo and inside vercel/board alike.
+ignoredOptionalDependencies:
+  - "@mongodb-js/zstd"
+  - "node-liblzma"
