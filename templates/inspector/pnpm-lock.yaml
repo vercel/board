@@ -12,8 +12,8 @@ importers:
         specifier: 0.1.0-beta.23
         version: 0.1.0-beta.23(@types/react@19.3.3)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@vercel/board':
-        specifier: https://vboard-preview-publisher-ci1i3omxn.playground-vercel.tools/board.tgz
-        version: https://vboard-preview-publisher-ci1i3omxn.playground-vercel.tools/board.tgz
+        specifier: 0.63.0
+        version: 0.63.0
       '@vercel/oidc':
         specifier: ^4.0.9
         version: 4.0.9
@@ -516,9 +516,8 @@ packages:
   '@ungap/structured-clone@1.4.0':
     resolution: {integrity: sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==}
 
-  '@vercel/board@https://vboard-preview-publisher-ci1i3omxn.playground-vercel.tools/board.tgz':
-    resolution: {integrity: sha512-VqfIZeV6y4SVHBN0udDqI6HSIAXUxbTgNf/5KHZuk8lEJFERgRaeQAIdUZv0QdObH6Wboczni6G4r5kt5yAT+w==, tarball: https://vboard-preview-publisher-ci1i3omxn.playground-vercel.tools/board.tgz}
-    version: 0.62.0
+  '@vercel/board@0.63.0':
+    resolution: {integrity: sha512-HPtnXwiTMPMDFMnV83stV9C93YRN0aEDn7v3GZMpLo80vlAvounnUjh4cYRqWnsKMX7u1nW9gEiNnP277O//oQ==}
     engines: {node: '>=22.18'}
     hasBin: true
     peerDependencies:
@@ -1362,7 +1361,7 @@ snapshots:
 
   '@ungap/structured-clone@1.4.0': {}
 
-  '@vercel/board@https://vboard-preview-publisher-ci1i3omxn.playground-vercel.tools/board.tgz':
+  '@vercel/board@0.63.0':
     dependencies:
       '@vercel/oidc': 3.8.10
       jose: 6.2.19
