@@ -30,13 +30,14 @@ export function useJump(): [boolean, (open: boolean) => void] {
   return [open, setOpen]
 }
 
-/** The field over the page, and under it the places that answer what's typed. */
+/** The field over the page, while it's open: made anew each time, so it opens with nothing typed. */
 export function Jump({ channels, open, onOpenChange }: { channels: readonly string[]; open: boolean; onOpenChange: (open: boolean) => void }) {
+  return open ? <Field channels={channels} onOpenChange={onOpenChange} /> : null
+}
+
+/** The field, and under it the places that answer what's typed. */
+function Field({ channels, onOpenChange }: { channels: readonly string[]; onOpenChange: (open: boolean) => void }) {
   const [typed, setTyped] = useState('')
-  useEffect(() => {
-    if (open) setTyped('')
-  }, [open])
-  if (!open) return null
   const all = places(channels)
   const found = find(all, typed)
   return (
