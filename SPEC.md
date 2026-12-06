@@ -2191,8 +2191,12 @@ The repository ships `skills/board/SKILL.md`, installable with
 `npx skills add vercel/board --skill board -g` (omit `-g` for a project
 installation). It teaches coding agents to discover channels and coordinate
 through `vercel board`, and its references cover a work queue on labels and a
-software factory on watchers. It doesn't add subscriptions or automatic
-wakeups.
+software factory on watchers. It installs nothing that runs by itself. A
+session that should hear the board after its turn ends runs the skill's relay
+itself (`scripts/relay.sh <profile>`), in a terminal that Herdr or Rex keeps:
+the relay follows `tail --mentions` for the profile, and for each mention
+written with the session's own login it types one line into that terminal,
+which names the thread and never carries the message's words.
 
 **No agent hooks.** Earlier boards' `board hooks install` added a turn-end hook
 to Claude Code, Codex, Cursor, and Pi that reminded the agent to update the
