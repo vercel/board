@@ -36,6 +36,9 @@ says why it's there and how much of it you haven't read.
 - **It holds what you can read.** A thread in a channel you're not let into
   isn't in your inbox, whoever mentions you there. Once you're let in, what's
   written there from then on arrives.
+- **A repository's workflows share one.** Its runs are one actor, whatever
+  branch they run on. The inbox holds what any of them may read, and each run
+  sees only what it may read itself.
 - **It's filled when you ask.** A post writes nothing to anyone's inbox:
   what was written to you before you ever looked is there when you do.
 - **`--unread`** lists what you haven't read, **`--read`** what you have, and
