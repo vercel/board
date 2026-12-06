@@ -227,7 +227,7 @@ function olderAt(value: string): number {
  * their own (add, remove, read, snooze, follow) they append themselves.
  */
 export function createInbox(options: { store?: A2Store | undefined }) {
-  let bound: { session: BoardSession; reads: BoardReads; accessNow: (principal: Known) => Promise<Access | null> } | null = null
+  let bound: { session: BoardSession; reads: BoardReads; accessNow: (principal: Known) => Promise<Access | null>; actorAccess: (principal: Known) => Promise<Access | null> } | null = null
   const board = () => {
     if (!bound) throw new Error('inboxes used before the board bound them')
     return bound
@@ -263,14 +263,26 @@ export function createInbox(options: { store?: A2Store | undefined }) {
   const head = async () => (await board().session.state(channelsReducer)).index
 
   /**
-   * What an inbox is filled by: its principal's access as the board has it now, whatever narrows
-   * this request, and whenever it began: one that waits may have begun before a grant, or before
-   * the end of one. Null once it may do nothing on the board, as a wait held past its principal's
-   * last grant. A narrowed caller's own reads hide what it can't read.
+   * What an inbox is filled by: what any token of its actor may read as the board has it now,
+   * whatever narrows this request, whichever of the actor's tokens it came with, and whenever it
+   * began. A repository's runs are one actor with one inbox, though a grant may give a run on one
+   * branch more than a run on another: a run that reads less takes in what the other may read, so
+   * it can't lose it for them, and is shown none of it. Null once none of them may do anything, as
+   * for a wait held past its actor's last grant.
    */
   async function accessOf(identity: Identity): Promise<Access | null> {
     const { id, kind, handle, facts } = identity.principal
-    return board().accessNow({ id, kind, handle, ...(facts ? { facts } : {}) })
+    return board().actorAccess({ id, kind, handle, ...(facts ? { facts } : {}) })
+  }
+
+  /**
+   * The caller with its access as the board has it now, narrowed as this request is: a wait is
+   * shown by what it may read when it looks, not when it began. Null once it may do nothing.
+   */
+  async function current(identity: Identity): Promise<Identity | null> {
+    const { id, kind, handle, facts, scope } = identity.principal
+    const access = await board().accessNow({ id, kind, handle, ...(facts ? { facts } : {}), ...(scope !== undefined ? { scope } : {}) })
+    return access === null ? null : { ...identity, principal: { ...identity.principal, access } }
   }
 
   /**
@@ -380,7 +392,7 @@ export function createInbox(options: { store?: A2Store | undefined }) {
         if (reasons.length === 0) continue
         // Where they can't read, it isn't theirs. Their access is read once a request, when something first could be.
         if (access === undefined) access = await accessOf(identity)
-        // Its principal may do nothing here any more: nothing is taken in for this request, and nothing passed over.
+        // No token of its actor may do anything here any more: nothing is taken in for this request, and nothing passed over.
         if (access === null) return
         if (!access.readable(payload.channel)) {
           passed = true
@@ -528,7 +540,7 @@ export function createInbox(options: { store?: A2Store | undefined }) {
 
   return {
     server,
-    bind(binding: { session: BoardSession; reads: BoardReads; accessNow: (principal: Known) => Promise<Access | null> }) {
+    bind(binding: { session: BoardSession; reads: BoardReads; accessNow: (principal: Known) => Promise<Access | null>; actorAccess: (principal: Known) => Promise<Access | null> }) {
       bound = binding
     },
 
@@ -580,8 +592,10 @@ export function createInbox(options: { store?: A2Store | undefined }) {
       if (asked === null) throw badRequest(`${query.after} isn't a cursor of this inbox`, 'invalid_cursor')
       let cursor = asked === undefined || asked > end ? end : asked
       const deadline = Date.now() + (query.wait ?? 0) * 1000
+      /** Who this is shown as: the caller as it came, and once it has waited, as the board has it then. */
+      let caller = identity
       const page = async () => {
-        const read = await changes(identity, cursor)
+        const read = await changes(caller, cursor)
         cursor = read.cursor
         return read
       }
@@ -598,8 +612,8 @@ export function createInbox(options: { store?: A2Store | undefined }) {
         const since = await page()
         if (since.events.length > 0 || since.full) return { events: since.events, cursor: ref(cursor) }
         for (;;) {
-          const { state } = await stateOf(identity)
-          const due = Math.min(...itemsOf(state, identity.principal.access).flatMap((item) => (item.snoozed === null ? [] : [item.snoozed])))
+          const { state } = await stateOf(caller)
+          const due = Math.min(...itemsOf(state, caller.principal.access).flatMap((item) => (item.snoozed === null ? [] : [item.snoozed])))
           const wait = Math.min(deadline, due) - Date.now()
           next ??= changed.next()
           posting ??= posted.next()
@@ -615,6 +629,10 @@ export function createInbox(options: { store?: A2Store | undefined }) {
             posting = null
             if (!signal.aborted) await takeIn(identity, signal)
           } else await wake(identity)
+          // It has waited: what it's shown goes by what it may read now. A grant of its own that ended meanwhile shows it nothing more.
+          const now = await current(identity)
+          if (now === null) return { events: [], cursor: ref(cursor) }
+          caller = now
           const read = await page()
           if (read.events.length > 0 || read.full || signal.aborted || Date.now() >= deadline) return { events: read.events, cursor: ref(cursor) }
         }

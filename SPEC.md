@@ -231,7 +231,10 @@ rejects an option on the call it doesn't belong to; nothing checks at runtime.
   answers those methods through; `accessNow(principal)`, board()'s policy for
   a principal the backend stored (a schedule's creator at each send, a
   registrant at each event and pull, the syncs discovery lists), null once
-  it may do nothing; `project()`, the board's Vercel project; `handle(caller)`,
+  it may do nothing; `actorAccess(principal)`, the same for every token of
+  the principal's actor at once, whatever a grant asks of one token (a
+  branch, a workflow, a claim beside `sub`), which a backend fills an inbox
+  by and never shows one by; `project()`, the board's Vercel project; `handle(caller)`,
   a handle through board(), as a verified caller (a schedule's creator, whose
   posts keep their IDs) or its own code, so what a backend writes for someone
   goes through the middleware; and `url()`, the board's own URL once it's
@@ -4345,16 +4348,25 @@ that holds:
   message off synced platforms, and says nothing of whose inbox it's for.
 - **What a reader can't read isn't theirs.** A request takes in a message
   only if its reader may read the message's channel then: by the board's
-  grants as they are, whatever narrows the request and whenever it began. One
-  they can't is passed over for good, out of their inbox and of everything it
-  answers, and nothing is kept of it: someone let into a channel later finds
-  what's written there from then on. It goes by when their inbox looks, not
-  by when the message was written, so a run kept out between two requests and
-  let back in misses nothing. A request whose principal may do nothing on the
-  board any more, as a wait held past its last grant, takes nothing in and
-  passes nothing over. An item shows only while its caller may still read its
-  thread's channel. Following a channel takes nothing and says
-  nothing of it: it answers the same for one that isn't there.
+  grants as they are, with any token of the reader's actor, whatever narrows
+  the request and whenever it began. One they can't is passed over for good,
+  out of their inbox and of everything it answers, and nothing is kept of it:
+  someone let into a channel later finds what's written there from then on.
+  It goes by when their inbox looks, not by when the message was written, so
+  a run kept out between two requests and let back in misses nothing. A
+  request whose actor may do nothing on the board any more, as a wait held
+  past its last grant, takes nothing in and passes nothing over. Following a
+  channel takes nothing and says nothing of it: it answers the same for one
+  that isn't there.
+- **An inbox is filled by its actor, and shown by the request.** A
+  repository's runs are one actor with one inbox, and so are an issuer's
+  tokens for one `sub`, though a grant may let a run on `main` read what a
+  run on another branch can't. An inbox takes in what any of them may read,
+  whichever asks, so a run that reads less loses nothing for one that reads
+  more. An item shows only while its caller may read its thread's channel, by
+  the caller's own grants as they are when it looks, a wait included. So the
+  run that reads less is shown nothing of the rest, though the inbox's cursor
+  moves for it.
 - **Nor does it move their cursor.** An inbox's cursor counts what's in it and
   what its reader did to it, and nothing else: a post where its caller can't
   read, followed or mentioning them, leaves it where it was.
@@ -4511,10 +4523,10 @@ and names `vb sources <word> events`.
   events at a time, and looks at each post once. One of the reader's own
   follows its thread and reads their item for it up to itself. Any other is
   theirs when it mentions them, when they follow its thread, or when a channel
-  they follow covers it. One whose channel the caller's principal may read now
-  moves into `reader:<actor>` (`item.arrived`), with the time it was written,
-  under an ID derived from the reader and the post, so two requests at once
-  add it once. One it may not is passed over, and nothing is kept of it.
+  they follow covers it. One whose channel any token of the reader's actor may
+  read now moves into `reader:<actor>` (`item.arrived`), with the time it was
+  written, under an ID derived from the reader and the post, so two requests
+  at once add it once. One none may is passed over, and nothing is kept of it.
   Then the request says how far it got (`log.taken`), with the follows its
   reader's posts and mentions began: of two requests that say so, the further
   stands. A stretch under 200 events with nothing of the reader's, and nothing
@@ -4523,17 +4535,19 @@ and names `vb sources <word> events`.
   waiting included. A follow, or its end, is written once the log has been
   gone through and its place said, so it holds for what's looked at after it.
   So a post that has answered is in an inbox as soon as its reader asks, and
-  what a caller can't read never touches the session their cursor counts.
-  Every request takes in what its principal may read by the board's grants as
-  they are then, whatever narrows it and whenever it began, and its own reads
-  hide what it can't. What a reader does (`item.added`, `item.removed`,
+  what no token of an actor may read never touches the session its cursor
+  counts. Every request takes in what any token of its actor may read by the
+  board's grants as they are then (the binding's `actorAccess`), whatever
+  narrows it and whenever it began, and its own reads hide what it can't.
+  What a reader does (`item.added`, `item.removed`,
   `item.read`, `item.unread`, `item.snoozed`, a follow, an unfollow) they
   append themselves. Nothing times a snooze: whoever reads next, or is waiting
   on the inbox's events, says it's over (`item.woke`). A wait on an inbox's
   events listens to the board's log as well as the reader's own session, and
-  takes in each post as it lands, and shows with the access its request began
-  with: what a grant made meanwhile lets in is taken in, and shows at its
-  reader's next request. A reader nothing was written for yet starts just
+  takes in each post as it lands, and shows it by what its caller may read
+  then (the binding's `accessNow`), narrowed as the request is: a grant made
+  meanwhile shows what it lets in, and one that ended shows nothing more. A
+  reader nothing was written for yet starts just
   before the first message they wrote or that names them, which the board's
   tables find, and where the tables are when there's neither: a made-up
   profile's request reads none of the log and writes nothing. The board's own
@@ -4602,10 +4616,10 @@ tests check.
   for longer misses what was written before that. And one that can't go
   through a long stretch in one request has no way yet to say a page is
   behind.
-- An inbox is one actor's, and what a request passes over is passed over for
-  every caller of that actor: of two runs of one workflow that different
-  grants let in, the one that reads less passes over what the other could
-  have read.
+- An inbox is one actor's, and so is its cursor: of two runs of a repository
+  that different grants let in, the one that reads less sees the cursor move
+  for items it isn't shown, and can tell that something arrived for the
+  repository, never what or where.
 - A deleted message still counts as unread until its item is read.
 - An edit that adds a mention reaches no one: only a post arrives.
 - A first request looks for where to start in messages as they read then, not

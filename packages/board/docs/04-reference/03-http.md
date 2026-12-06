@@ -626,11 +626,17 @@ to the first message they wrote or that names them.
   task's changes add nothing.
 - **A message kept on the board (`noSync`) arrives like any other.** `noSync`
   keeps it off synced platforms, and says nothing of whose inbox it's for.
-- **An item shows only where its reader may read.** A message written where
+- **An item shows only where its caller may read.** A message written where
   its reader can't read when their inbox looks at it isn't theirs: it's in no
   answer, moves no cursor of theirs, and stays out once they're let in. What a
   caller can't read is 404 `message_not_found` to add, read, snooze, remove,
   or follow.
+- **An inbox is filled by its actor, and shown by the request.** A
+  repository's runs are one actor with one inbox, and so are an issuer's
+  tokens for one `sub`. It takes in what any of them may read, whichever
+  asks, and each request is shown only what its own grants let it read then,
+  a wait included. A run that reads less than another is shown nothing of the
+  rest, though the inbox's cursor moves for it.
 - **Platform users have no inbox.**
 
 A server that answers this protocol itself reads who a text mentions as a
