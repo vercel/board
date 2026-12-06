@@ -72,6 +72,9 @@ unfollowed 4
 - **A channel** adds everything written there from now on: new threads, and
   replies in the ones that were there. `www/` is `www` and every channel under
   it.
+- **You follow where you can read.** Following or unfollowing a channel takes
+  `read` there, at `www` for `www/`, and `follows` lists the channels you can
+  read.
 - **A thread** is followed by any message of it: `vb inbox follow 790`.
 - **Unfollowing a thread stops it,** until you post in it again. A mention
   there still arrives, and follows it again.
