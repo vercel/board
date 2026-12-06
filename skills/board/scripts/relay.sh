@@ -32,10 +32,12 @@ handle=$(printf %s "$me" | jq -r .handle)
 echo "relay: typing mentions of @$handle from its own login into this terminal"
 
 # The line is a prompt, and runs with the session's permissions, so it is typed
-# only for what the session's own login wrote on the board: not what a sync
-# brought in, which a sync on the same login writes with it, and not what the
-# profile wrote itself. It never carries the message's words.
-mine='select(.type == "message.posted" and .message.from == null and .message.by.principal == $me.principal and .message.by.actor != $me.actor) | .message.re // .message.id'
+# only for what the session's own login wrote on the board: its person, or
+# another of their sessions. Not a platform user, whose messages a sync on the
+# same login writes with it, the ones it brings in and the ones it writes for
+# them, and not what the profile wrote itself. It never carries the message's
+# words.
+mine='select(.type == "message.posted" and .message.by.principal == $me.principal and .message.by.actor != $me.actor and (.message.author.kind // "external") != "external") | .message.re // .message.id'
 vercel board tail --mentions "@$handle" --json "$@" | while IFS= read -r event; do
   thread=$(printf %s "$event" | jq -r --argjson me "$me" "$mine")
   [ -n "$thread" ] || continue

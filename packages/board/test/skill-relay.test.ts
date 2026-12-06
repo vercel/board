@@ -86,21 +86,24 @@ test(
     // Another person's mention, and the profile's own, type nothing.
     await mention('from ada', { BOARD_TOKEN: await personToken('u_ada', url) })
     await mention('from scout itself', {}, ['--as', 'scout'])
-    // Nor does one a sync brings in, though a sync that runs on the session's own login writes with it.
+    // Nor does a platform user's, though a sync that runs on the session's own login writes theirs with it: one it
+    // brings in from the platform, and one its callback writes as them, which says no sync key.
     const julian = (path: string, body: unknown) =>
       fetch(`${url}${path}`, { method: 'POST', headers: { authorization: `Bearer ${env.BOARD_TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })
     expect((await julian('/watchers', { watch: {}, sync: [{ key: 'slack', platform: 'slack' }] })).status).toBe(200)
-    const imported = await julian('/sync/imports', {
-      op: 'post',
-      author: { id: 'slack:user:U_GRACE', handle: 'grace', name: 'Grace', avatar: null, isBot: false },
-      from: 'slack',
-      channel: 'dev',
-      text: `@${SCOUT} from someone in Slack`,
-    })
-    expect(imported.status).toBe(200)
-    // It is written with julian's login, which is what makes it worth checking.
-    const kept = JSON.parse((await vb(['read', (await imported.json()).message, '--json'])).stdout).message
-    expect([kept.by.principal, kept.from, kept.author.kind]).toEqual(['vercel:user:u_julian', 'slack', 'external'])
+    for (const from of ['slack', null]) {
+      const imported = await julian('/sync/imports', {
+        op: 'post',
+        author: { id: 'slack:user:U_GRACE', handle: 'grace', name: 'Grace', avatar: null, isBot: false },
+        from,
+        channel: 'dev',
+        text: `@${SCOUT} from someone in Slack`,
+      })
+      expect(imported.status).toBe(200)
+      // It is written with julian's login, which is what makes it worth checking.
+      const kept = JSON.parse((await vb(['read', (await imported.json()).message, '--json'])).stdout).message
+      expect([kept.by.principal, kept.from, kept.author.kind]).toEqual(['vercel:user:u_julian', from, 'external'])
+    }
     const root = id(await mention('the deploy is red, can you look?'))
     await until(() => typed().some((line) => line.includes(`thread ${root}.`)))
 
