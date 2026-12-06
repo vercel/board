@@ -272,6 +272,25 @@ describe('what reaches an inbox', () => {
     expect(await onMain.inbox.items()).toMatchObject({ cursor, unread: 1 })
   })
 
+  it('keeps in a repository’s inbox what a grant takes from one branch’s runs alone: the run that may read it finds it, whichever asks first', async () => {
+    for (const first of ['main', 'feature'] as const) {
+      const board = testBoard()
+      // Every run of acme/web reads ci/, and its runs on feature are kept out of ci/secret.
+      await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'ci/': ['read'] } })
+      await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web', branch: 'feature' }], can: { 'ci/secret': [] } })
+      const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+      const onMain = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+      const onFeature = createBoardClient({ url: BOARD_URL, token: await workflowToken({ ref: 'refs/heads/feature', workflow_ref: 'acme/web/.github/workflows/deploy.yml@refs/heads/feature' }), fetch, profile: null })
+      const { ada } = await people(board)
+      const me = (await onMain.me()).actor
+      await onMain.inbox.items()
+      const secret = await ada.post('ci/secret', `@[${me}] the deploy is red`)
+      if (first === 'feature') expect([first, (await onFeature.inbox.items()).items]).toEqual([first, []])
+      expect([first, await glance(onMain)]).toEqual([first, [{ thread: secret.id, message: null, reasons: ['mention'], unread: 1 }]])
+      expect([first, (await onFeature.inbox.items()).items]).toEqual([first, []])
+    }
+  })
+
   it('fills a subject’s one inbox by what any of its tokens may read, whatever other claim a grant asks of one', async () => {
     const board = testBoard()
     const sub = 'project_path:acme/api:ref_type:branch:ref:main'

@@ -231,8 +231,8 @@ rejects an option on the call it doesn't belong to; nothing checks at runtime.
   answers those methods through; `accessNow(principal)`, board()'s policy for
   a principal the backend stored (a schedule's creator at each send, a
   registrant at each event and pull, the syncs discovery lists), null once
-  it may do nothing; `actorAccess(principal)`, the same for every token of
-  the principal's actor at once, whatever a grant asks of one token (a
+  it may do nothing; `actorAccess(principal)`, what any token of the
+  principal's actor may do, added up, whatever a grant asks of one token (a
   branch, a workflow, a claim beside `sub`), which a backend fills an inbox
   by and never shows one by; `project()`, the board's Vercel project; `handle(caller)`,
   a handle through board(), as a verified caller (a schedule's creator, whose
@@ -4363,7 +4363,9 @@ that holds:
   tokens for one `sub`, though a grant may let a run on `main` read what a
   run on another branch can't. An inbox takes in what any of them may read,
   whichever asks, so a run that reads less loses nothing for one that reads
-  more. An item shows only while its caller may read its thread's channel, by
+  more: each kind of token is worked out as a caller is, and what they may
+  read is added up, so a grant that closes a channel to one branch's runs
+  closes it to no other's. An item shows only while its caller may read its thread's channel, by
   the caller's own grants as they are when it looks, a wait included. So the
   run that reads less is shown nothing of the rest, though the inbox's cursor
   moves for it.
@@ -4620,6 +4622,11 @@ tests check.
   that different grants let in, the one that reads less sees the cursor move
   for items it isn't shown, and can tell that something arrived for the
   repository, never what or where.
+- What an actor's tokens may read is added up a grant at a time: each grant
+  that asks more of a token than its actor is worked out with the grants
+  every token matches, and without the others that ask more. Where a token
+  of one always matches another that closes what the first opens, an inbox
+  takes in what no token may read. It's kept, and shown to no one.
 - A deleted message still counts as unread until its item is read.
 - An edit that adds a mention reaches no one: only a post arrives.
 - A first request looks for where to start in messages as they read then, not
