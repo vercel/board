@@ -34,8 +34,8 @@ says why it's there and how much of it you haven't read.
 - **Only a post arrives.** A reaction, a label, an edit, and a task's changes
   add nothing.
 - **It holds what you can read.** A thread in a channel you're not let into
-  isn't in your inbox, whoever mentions you there. Once you're let in, what
-  was written to you there arrives.
+  isn't in your inbox, whoever mentions you there. Once you're let in, what's
+  written there from then on arrives.
 - **It's filled when you ask.** A post writes nothing to anyone's inbox:
   what was written to you before you ever looked is there when you do.
 - **`--unread`** lists what you haven't read, **`--read`** what you have, and
