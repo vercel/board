@@ -265,11 +265,12 @@ export function createInbox(options: { store?: A2Store | undefined }) {
   /**
    * What an inbox is filled by: its principal's access as the board has it now, whatever narrows
    * this request, and whenever it began: one that waits may have begun before a grant, or before
-   * the end of one. A narrowed caller's own reads hide what it can't read.
+   * the end of one. Null once it may do nothing on the board, as a wait held past its principal's
+   * last grant. A narrowed caller's own reads hide what it can't read.
    */
-  async function accessOf(identity: Identity): Promise<Access> {
+  async function accessOf(identity: Identity): Promise<Access | null> {
     const { id, kind, handle, facts } = identity.principal
-    return (await board().accessNow({ id, kind, handle, ...(facts ? { facts } : {}) })) ?? identity.principal.access
+    return board().accessNow({ id, kind, handle, ...(facts ? { facts } : {}) })
   }
 
   /**
@@ -309,7 +310,7 @@ export function createInbox(options: { store?: A2Store | undefined }) {
     const me = identity.actor.id
     const mine = followingOf(me)
     const inbox = sessionOf(me)
-    let access: Access | undefined
+    let access: Access | null | undefined
     for (;;) {
       signal?.throwIfAborted()
       const end = await head()
@@ -378,7 +379,9 @@ export function createInbox(options: { store?: A2Store | undefined }) {
         )
         if (reasons.length === 0) continue
         // Where they can't read, it isn't theirs. Their access is read once a request, when something first could be.
-        access ??= await accessOf(identity)
+        if (access === undefined) access = await accessOf(identity)
+        // Its principal may do nothing here any more: nothing is taken in for this request, and nothing passed over.
+        if (access === null) return
         if (!access.readable(payload.channel)) {
           passed = true
           continue
