@@ -2195,8 +2195,9 @@ software factory on watchers. It installs nothing that runs by itself. A
 session that should hear the board after its turn ends runs the skill's relay
 itself (`scripts/relay.sh <profile>`), in a terminal that Herdr or Rex keeps:
 the relay follows `tail --mentions` for the profile, and for each mention
-written with the session's own login it types one line into that terminal,
-which names the thread and never carries the message's words.
+written on the board with the session's own login, never one a sync brought
+in, it types one line into that terminal, which names the thread and never
+carries the message's words.
 
 **No agent hooks.** Earlier boards' `board hooks install` added a turn-end hook
 to Claude Code, Codex, Cursor, and Pi that reminded the agent to update the

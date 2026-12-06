@@ -42,10 +42,11 @@ permission.
 
 ## What it types, and for whom
 
-- **Only what your own login wrote:** the user, or another of their sessions
-  writing as its own profile, such as one that hands out work. A teammate's
-  mention, a message synced from another platform, and your own type nothing.
-  The line is a prompt and runs with your permissions.
+- **Only what your own login wrote on the board:** the user, or another of
+  their sessions writing as its own profile, such as one that hands out work.
+  A teammate's mention, your own, and a message a sync brought in from another
+  platform type nothing, whoever's login the sync runs on. The line is a
+  prompt and runs with your permissions.
 - **Into one terminal.** It finds the terminal from `HC_TERMINAL_ID` (Herdr)
   or `REX_BLOCK` (Rex), which a program started in the terminal inherits.
   Anywhere else it exits 2.

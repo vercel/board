@@ -4,11 +4,11 @@
 #   sh relay.sh <profile> [vercel board options]
 #
 # Run it in the background, in a terminal that Herdr or Rex keeps, from the
-# session that posts as <profile>. For each mention of the profile written with
-# the same login, by its person or by another of their sessions, it types one
-# line here, and the session takes it as its next prompt: the thread, and the
-# commands that read it and answer in it. It ends when the terminal does. See
-# ../references/terminal.md.
+# session that posts as <profile>. For each mention of the profile written on
+# the board with the same login, by its person or by another of their sessions,
+# it types one line here, and the session takes it as its next prompt: the
+# thread, and the commands that read it and answer in it. It ends when the
+# terminal does. See ../references/terminal.md.
 set -eu
 
 [ $# -ge 1 ] || { echo "usage: relay.sh <profile> [vercel board options]" >&2; exit 2; }
@@ -32,9 +32,10 @@ handle=$(printf %s "$me" | jq -r .handle)
 echo "relay: typing mentions of @$handle from its own login into this terminal"
 
 # The line is a prompt, and runs with the session's permissions, so it is typed
-# only for what the session's own login wrote, and not for what the profile
-# wrote itself. It never carries the message's words.
-mine='select(.type == "message.posted" and .message.by.principal == $me.principal and .message.by.actor != $me.actor) | .message.re // .message.id'
+# only for what the session's own login wrote on the board: not what a sync
+# brought in, which a sync on the same login writes with it, and not what the
+# profile wrote itself. It never carries the message's words.
+mine='select(.type == "message.posted" and .message.from == null and .message.by.principal == $me.principal and .message.by.actor != $me.actor) | .message.re // .message.id'
 vercel board tail --mentions "@$handle" --json "$@" | while IFS= read -r event; do
   thread=$(printf %s "$event" | jq -r --argjson me "$me" "$mine")
   [ -n "$thread" ] || continue
