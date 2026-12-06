@@ -636,7 +636,8 @@ to the first message they wrote or that names them.
   tokens for one `sub`. It takes in what any of them may read, whichever
   asks, and each request is shown only what its own grants let it read then,
   a wait included. A run that reads less than another is shown nothing of the
-  rest, though the inbox's cursor moves for it.
+  rest, though the inbox's cursor moves for it. It neither sees nor changes a
+  follow of a channel it can't read: that's 403 to follow or unfollow.
 - **Platform users have no inbox.**
 
 A server that answers this protocol itself reads who a text mentions as a
@@ -656,14 +657,14 @@ mentionedActors('@[vercel:user:u_1] can you look? cc `@[vercel:user:u_2]`') // [
 | `POST /me/inbox/read { "id": "812" }` | reads it: all of it for its thread's root, up to that message for any other. With `"unread": true`, it's unread from that message on. It stays listed either way |
 | `POST /me/inbox/snooze { "id": "790", "until": "2026-11-27T12:00:00Z" }` | hides it until then, or until anything arrives in it. `"until": null` ends it. A time that has passed is 400 |
 | `POST /me/inbox/remove { "id": "833" }` | takes it out. Its thread stays followed, so what arrives next brings it back, unread |
-| `POST /me/inbox/follow { "channel": "dev" }` | follows a channel, or with `www/`, it and every channel under it: what's written there from now on arrives. `{ "thread": "790" }` follows a thread, by any message in it. Following takes no permission and says nothing of the channel |
-| `POST /me/inbox/unfollow` | the same body. A thread you posted in is followed until this |
+| `POST /me/inbox/follow { "channel": "dev" }` | follows a channel, or with `www/`, it and every channel under it: what's written there from now on arrives. `{ "thread": "790" }` follows a thread, by any message in it. Following a channel takes `read` there, at `www` for `www/`, and says nothing of whether it's there: one the caller can't read is 403 |
+| `POST /me/inbox/unfollow` | the same body. A thread you posted in is followed until this. A channel the caller can't read is 403, followed or not |
 
 An `id` names one item: a reply's own, when it was added by itself, and its
 thread's otherwise. A thread's first message is never an item by itself. One that names none of the caller's is 404
 `not_in_inbox` to read or snooze, and `removed: false` to remove.
 
-`GET /me/inbox/follows` answers every channel the caller follows, then their
+`GET /me/inbox/follows` answers every channel the caller follows and may read, then their
 threads, the one followed last first: `{ channel }` or `{ thread }`, each with
 `by` (`asked`, `posted`, or `mentioned`) and `at`, which for a thread posted
 in is the caller's newest post there. `limit` and `before` page the threads.

@@ -57,21 +57,26 @@ const WALK: Record<RouteName, Walk> = {
     { method: 'POST', path: '/me/inbox/read', body: { id: String(secret.reply), unread: true }, status: 404 },
   ],
   snoozeInboxItem: ({ secret }) => [{ method: 'POST', path: '/me/inbox/snooze', body: { id: String(secret.root), until: null }, status: 404 }],
-  // Following a channel answers the same whether it's there or not, and whether the caller reads it or not: it says nothing of it.
+  // A channel the request names is its to know: one it can't read is refused the same whether it's there or not, and says nothing of it.
   follow: ({ secret }) => [
-    { method: 'POST', path: '/me/inbox/follow', body: { channel: 'secret' }, status: 200 },
-    { method: 'POST', path: '/me/inbox/follow', body: { channel: 'secret/never-posted' }, status: 200 },
+    { method: 'POST', path: '/me/inbox/follow', body: { channel: 'secret' }, status: 403 },
+    { method: 'POST', path: '/me/inbox/follow', body: { channel: 'secret/never-posted' }, status: 403 },
     { method: 'POST', path: '/me/inbox/follow', body: { thread: String(secret.root) }, status: 404 },
   ],
-  unfollow: ({ secret }) => [{ method: 'POST', path: '/me/inbox/unfollow', body: { thread: String(secret.reply) }, status: 404 }],
-  // Its own follows, and no thread it can't read.
+  // The channel it followed while it was let in, and one it never followed: the same answer.
+  unfollow: ({ secret }) => [
+    { method: 'POST', path: '/me/inbox/unfollow', body: { thread: String(secret.reply) }, status: 404 },
+    { method: 'POST', path: '/me/inbox/unfollow', body: { channel: 'secret/was-open' }, status: 403 },
+    { method: 'POST', path: '/me/inbox/unfollow', body: { channel: 'secret' }, status: 403 },
+  ],
+  // Its own follows, and no channel or thread it can't read.
   follows: () => [
     {
       method: 'GET',
       path: '/me/inbox/follows',
       status: 200,
-      // The channels it asked for, here and above, and not the thread it posted in and asked for where it no longer reads.
-      check: (body) => expect(body.follows.map((follow: any) => follow.thread ?? follow.channel).sort()).toEqual(['secret', 'secret/', 'secret/never-posted']),
+      // Not the channel it followed, nor the threads it posted in and asked for, where it no longer reads.
+      check: (body) => expect(body.follows.map((follow: any) => follow.thread ?? follow.channel)).toEqual([]),
     },
   ],
   // Lists drop what the caller can't read.
@@ -321,12 +326,13 @@ async function setup() {
     }),
   )
   const file = ((await upload.json()) as { attachment: { id: string } }).attachment.id
-  // The walker follows the channel it can't read before anything is written there, and is mentioned in it: none of it may reach its inbox.
+  // The walker can't follow the channel it can't read, and is mentioned in it: none of it may reach its inbox.
   const outsider = caller(board.fetch, await workflowToken())
   const walker = (await outsider('GET', '/me')).body.actor
-  expect((await outsider('POST', '/me/inbox/follow', { channel: 'secret/' })).status).toBe(200)
-  // It was let into a channel once, where it has a thread it posted in, asked to follow, and snoozed, and an item for each: all out of sight once it's kept out.
+  expect((await outsider('POST', '/me/inbox/follow', { channel: 'secret/' })).status).toBe(403)
+  // It was let into a channel once, which it followed, where it has a thread it posted in, asked to follow, and snoozed, and an item for each: all out of sight once it's kept out.
   const once = (await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'secret/was-open': ['read', 'post'] } })).grant.id
+  expect((await outsider('POST', '/me/inbox/follow', { channel: 'secret/was-open' })).status).toBe(200)
   const was = (await keeper('POST', '/messages', { channel: 'secret/was-open', text: `hush, for a while @[${walker}]`, labels: { private: 'yes' } })).body.message.id
   expect((await outsider('POST', '/messages', { re: was, text: 'here' })).status).toBe(201)
   expect((await outsider('POST', '/me/inbox/follow', { thread: was })).status).toBe(200)
@@ -335,7 +341,7 @@ async function setup() {
   expect((await outsider('POST', '/me/inbox/snooze', { id: other, until: new Date(Date.now() + 3_600_000).toISOString() })).status).toBe(200)
   // One thread it posted in and asked for, and one it only asked for.
   expect((await outsider('POST', '/me/inbox/follow', { thread: other })).status).toBe(200)
-  expect((await outsider('GET', '/me/inbox/follows')).body.follows.map((follow: any) => follow.thread ?? follow.channel)).toEqual(['secret/', other, was])
+  expect((await outsider('GET', '/me/inbox/follows')).body.follows.map((follow: any) => follow.thread ?? follow.channel)).toEqual(['secret/was-open', other, was])
   const inbox = (await outsider('GET', '/me/inbox')).body.cursor
   expect((await board.revokeGrant(once)).revoked).toBe(true)
   const root = (await keeper('POST', '/messages', { channel: 'secret', text: `hush @keeper @[${walker}]`, labels: { private: 'yes' }, attachments: [file], id: 'secret-one' })).body.message.id

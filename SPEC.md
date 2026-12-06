@@ -4356,8 +4356,8 @@ that holds:
   a run kept out between two requests and let back in misses nothing. A
   request whose actor may do nothing on the board any more, as a wait held
   past its last grant, takes nothing in and passes nothing over. Following a
-  channel takes nothing and says nothing of it: it answers the same for one
-  that isn't there.
+  channel takes `read` there, at `www` for `www/`, and says nothing of it: it
+  answers the same for one that isn't there.
 - **An inbox is filled by its actor, and shown by the request.** A
   repository's runs are one actor with one inbox, and so are an issuer's
   tokens for one `sub`, though a grant may let a run on `main` read what a
@@ -4368,7 +4368,10 @@ that holds:
   closes it to no other's. An item shows only while its caller may read its thread's channel, by
   the caller's own grants as they are when it looks, a wait included. So the
   run that reads less is shown nothing of the rest, though the inbox's cursor
-  moves for it.
+  moves for it. A channel's follow is a request's to see, make, and end
+  where it may read the channel, and 403 where it can't, followed or not: a
+  run that reads less changes nothing of what another run of its repository
+  follows.
 - **Nor does it move their cursor.** An inbox's cursor counts what's in it and
   what its reader did to it, and nothing else: a post where its caller can't
   read, followed or mentioning them, leaves it where it was.
@@ -4474,9 +4477,9 @@ next: vb inbox --wait 1m --as claude --after 2
 | POST | `/me/inbox/remove` | `{ id }`. Answers `{ removed }`, false when there was no such item |
 | POST | `/me/inbox/read` | `{ id, unread? }`. Answers `{ item }` |
 | POST | `/me/inbox/snooze` | `{ id, until }`: an ISO time later than now, or null to end one. Answers `{ item }` |
-| POST | `/me/inbox/follow` | `{ channel }` (a channel, or `www/` for it and its subtree) or `{ thread }` (any message in it). Answers `{ follow }`, as it is when it was followed already |
-| POST | `/me/inbox/unfollow` | The same body. Answers `{ unfollowed }`, false when the caller didn't follow it |
-| GET | `/me/inbox/follows` | `{ follows, older }`: every channel, then the caller's threads, the one followed last first, a page at a time (`limit`, `before`). Each is `{ channel }` or `{ thread }`, with `by` (`asked`, `posted`, or `mentioned`) and `at`, for a thread posted in the caller's newest post there |
+| POST | `/me/inbox/follow` | `{ channel }` (a channel, or `www/` for it and its subtree) or `{ thread }` (any message in it). Answers `{ follow }`, as it is when it was followed already. A channel the caller can't read is 403 |
+| POST | `/me/inbox/unfollow` | The same body. Answers `{ unfollowed }`, false when the caller didn't follow it. A channel the caller can't read is 403, followed or not |
+| GET | `/me/inbox/follows` | `{ follows, older }`: every channel the caller may read, then the caller's threads, the one followed last first, a page at a time (`limit`, `before`). Each is `{ channel }` or `{ thread }`, with `by` (`asked`, `posted`, or `mentioned`) and `at`, for a thread posted in the caller's newest post there |
 
 An inbox's events are `{ type: 'inbox.item', cursor, change, item }`, for an
 item that's new or changed, as it is now, and `{ type: 'inbox.removed',
@@ -4497,7 +4500,8 @@ it. A write that
 changes nothing, reading what's read, is no event. Their cursors are the inbox's own: not
 the board's, and not another reader's.
 
-Errors: 404 `message_not_found` for a message the caller can't read, 404
+Errors: 404 `message_not_found` for a message the caller can't read, 403
+`forbidden` to follow or unfollow a channel it can't read, 404
 `not_in_inbox`, 400 `invalid_cursor`, and 501 `no_inbox` on a board that
 keeps none. Nothing limits what a reader follows: a follow costs only its
 reader's own requests.
