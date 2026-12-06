@@ -103,6 +103,43 @@ describe('grantAccess', () => {
     expect(grantAccess({ caller: { ...job, claims: { ...job.claims, sub: 'project_path:acme/other:ref_type:branch:ref:main' }, every: true }, grants: [production] })).toBeNull()
   })
 
+  it("adds up what each kind of an actor's tokens may do: a grant that takes a channel from one branch's runs takes it from no other's", () => {
+    // Every run reads ci/ and none ci/vault, runs on feature are kept out of ci/secret, and runs on main post too.
+    const anyRun: DecidingGrant = { principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'ci/': ['read'], 'ci/vault': [] } }
+    const noSecret: DecidingGrant = { principals: [{ kind: 'github', repository: 'acme/web', branch: 'feature' }], can: { 'ci/secret': [] } }
+    const onMain: DecidingGrant = { principals: [{ kind: 'github', repository: 'acme/web', branch: 'main' }], can: { 'ci/': ['read', 'post'] } }
+    const lobby: DecidingGrant = { principals: [{ kind: 'everyone' }], can: { lobby: ['read'] } }
+    const grants = [anyRun, noSecret, onMain, lobby]
+    const feature = { kind: 'github', repository: 'acme/web', ref: 'refs/heads/feature' } as const
+    const main = { kind: 'github', repository: 'acme/web', ref: 'refs/heads/main' } as const
+    const reads = (caller: GrantFacts['caller']) => ['ci/secret', 'ci/vault', 'ci/open', 'lobby'].filter((channel) => grantAccess({ caller, grants })?.caller.readable(channel))
+    expect(reads(feature)).toEqual(['ci/open', 'lobby'])
+    expect(reads(main)).toEqual(['ci/secret', 'ci/open', 'lobby'])
+    // Whichever run stands for all of them: ci/secret is read, as main's runs read it, and ci/vault isn't, as no run does.
+    expect(reads({ ...feature, every: true })).toEqual(['ci/secret', 'ci/open', 'lobby'])
+    expect(reads({ ...main, every: true })).toEqual(['ci/secret', 'ci/open', 'lobby'])
+    const every = grantAccess({ caller: { ...feature, every: true }, grants })
+    expect([every?.caller.can('post', 'ci/open'), every?.own.readable('ci/secret'), every?.own.readable('lobby')]).toEqual([true, true, false])
+    // Named by `everyone` alone, no run is let in. Named by a grant for main's runs too, those are, with what `everyone` reads.
+    expect(grantAccess({ caller: { ...feature, every: true }, grants: [lobby] })).toBeNull()
+    expect(grantAccess({ caller: { ...feature, every: true }, grants: [lobby, onMain] })?.caller.summary()).toEqual({ 'ci/': ['read', 'post'], lobby: ['read'] })
+
+    // A grant that names everyone, and main's runs closer: no run reads ci/secret by the first, and main's do by being named.
+    const closed: DecidingGrant = { principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'ci/secret': [] } }
+    const mainToo: DecidingGrant = { principals: [{ kind: 'everyone' }, { kind: 'github', repository: 'acme/web', branch: 'main' }], can: { 'ci/secret': ['read'] } }
+    const secret = (caller: GrantFacts['caller']) => grantAccess({ caller, grants: [closed, mainToo] })?.caller.readable('ci/secret')
+    expect([secret(feature), secret(main), secret({ ...feature, every: true })]).toEqual([false, true, true])
+
+    // The same for an issuer's tokens of one subject: what a grant takes from its staging tokens, it takes from no other.
+    const issuer = 'https://gitlab.com'
+    const sub = 'project_path:acme/api:ref_type:branch:ref:main'
+    const anyToken: DecidingGrant = { principals: [{ kind: 'oidc', issuer, claims: { sub } }], can: { 'ci/': ['read'] } }
+    const notStaging: DecidingGrant = { principals: [{ kind: 'oidc', issuer, claims: { sub, environment: 'staging' } }], can: { 'ci/secret': [] } }
+    const staging = { kind: 'oidc', issuer, claims: { sub, environment: 'staging' } } as const
+    const token = (caller: GrantFacts['caller']) => grantAccess({ caller, grants: [anyToken, notStaging] })?.caller.readable('ci/secret')
+    expect([token(staging), token({ ...staging, every: true })]).toEqual([false, true])
+  })
+
   it('lets an app capped by its scope, or narrowed where everyone reads, let no one in', () => {
     const app = { caller: { kind: 'app', clientId: 'cl_ship' }, teamApp: true } as const
     const manages: DecidingGrant = { principals: [{ kind: 'app', clientId: 'cl_ship' }], can: { '*': 'all' } }
