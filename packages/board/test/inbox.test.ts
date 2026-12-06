@@ -212,6 +212,26 @@ describe('what reaches an inbox', () => {
     expect(await glance(outsider)).toEqual([{ thread: secret.id, message: null, reasons: ['mention'], unread: 1 }])
   })
 
+  it('takes nothing in for a wait held past its caller’s last grant, and passes nothing over: let in again, they find it', async () => {
+    const board = testBoard()
+    const workflows = { principals: [{ kind: 'github' as const, repository: 'acme/web' }], can: { secret: ['read' as const] } }
+    const only = await board.createGrant(workflows)
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+    const outsider = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+    const { ada } = await people(board)
+    const me = (await outsider.me()).actor
+    const { cursor } = await outsider.inbox.items()
+    const held = outsider.inbox.poll({ after: cursor, wait: 1 })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // Its one grant ends while it waits: what's written to it after is told to no request it began before.
+    await board.revokeGrant(only.grant.id)
+    const secret = await ada.post('secret', `@[${me}] private`)
+    expect(await held).toEqual({ events: [], cursor })
+    // Nothing was passed over for it either: a run let in again finds it.
+    await board.createGrant(workflows)
+    expect(await glance(outsider)).toEqual([{ thread: secret.id, message: null, reasons: ['mention'], unread: 1 }])
+  })
+
   it('passes over what is written in a thread its reader follows while they can’t read it, and keeps the follow', async () => {
     const board = testBoard()
     // On the board either way, by one grant; in `secret` by another, which comes and goes.

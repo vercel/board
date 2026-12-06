@@ -4345,8 +4345,10 @@ that holds:
   answers, and nothing is kept of it: someone let into a channel later finds
   what's written there from then on. It goes by when their inbox looks, not
   by when the message was written, so a run kept out between two requests and
-  let back in misses nothing. An item shows only while its caller may still
-  read its thread's channel. Following a channel takes nothing and says
+  let back in misses nothing. A request whose principal may do nothing on the
+  board any more, as a wait held past its last grant, takes nothing in and
+  passes nothing over. An item shows only while its caller may still read its
+  thread's channel. Following a channel takes nothing and says
   nothing of it: it answers the same for one that isn't there.
 - **Nor does it move their cursor.** An inbox's cursor counts what's in it and
   what its reader did to it, and nothing else: a post where its caller can't
