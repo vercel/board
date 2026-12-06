@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBoardClient, type BoardClient } from '../src/client/client.ts'
 import { memory } from '../src/store/memory.ts'
-import { BOARD_URL, deploymentToken, localBoard, personToken, testBoard, workflowToken } from './harness.ts'
+import { BOARD_URL, deploymentToken, localBoard, OIDC_ISS, oidcToken, personToken, testBoard, workflowToken } from './harness.ts'
 
 type Team = Pick<ReturnType<typeof testBoard>, 'fetch'>
 
@@ -195,7 +195,7 @@ describe('what reaches an inbox', () => {
     expect((await outsider.inbox.poll({ after: cursor, wait: 1 })).events).toMatchObject([{ type: 'inbox.item', change: 'arrived', item: { thread: two.id, reasons: ['mention'], unread: 1 } }])
   })
 
-  it('takes in what is written where its reader was let in while they waited on their inbox', async () => {
+  it('takes in what is written where its reader was let in while they waited on their inbox, and tells the wait', async () => {
     const board = testBoard()
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
     const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
@@ -208,28 +208,108 @@ describe('what reaches an inbox', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { secret: ['read'] } })
     const secret = await ada.post('secret', `@[${me}] you're in`)
-    await held
+    expect((await held).events).toMatchObject([{ type: 'inbox.item', change: 'arrived', item: { thread: secret.id } }])
     expect(await glance(outsider)).toEqual([{ thread: secret.id, message: null, reasons: ['mention'], unread: 1 }])
   })
 
   it('takes nothing in for a wait held past its caller’s last grant, and passes nothing over: let in again, they find it', async () => {
+    // Let in again where it was written, then let in somewhere else first.
+    for (const elsewhere of [false, true]) {
+      const board = testBoard()
+      const workflows = { principals: [{ kind: 'github' as const, repository: 'acme/web' }], can: { secret: ['read' as const] } }
+      const only = await board.createGrant(workflows)
+      const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+      const outsider = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+      const { ada } = await people(board)
+      const me = (await outsider.me()).actor
+      const { cursor } = await outsider.inbox.items()
+      const held = outsider.inbox.poll({ after: cursor, wait: 1 })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      // Its one grant ends while it waits: what's written to it after is told to no request it began before.
+      await board.revokeGrant(only.grant.id)
+      const secret = await ada.post('secret', `@[${me}] private`)
+      expect(await held).toEqual({ events: [], cursor })
+      if (elsewhere) {
+        // Nothing was taken in for it while it could read nothing. Its inbox looks once it's let in elsewhere, and passes the message over then: let in where it was written after that, it isn't there.
+        await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
+        expect(await glance(outsider)).toEqual([])
+        await board.createGrant(workflows)
+        expect(await glance(outsider)).toEqual([])
+      } else {
+        // Nothing was passed over for it either: a run let in again finds it.
+        await board.createGrant(workflows)
+        expect(await glance(outsider)).toEqual([{ thread: secret.id, message: null, reasons: ['mention'], unread: 1 }])
+      }
+    }
+  })
+
+  it('fills a repository’s one inbox by what any of its runs may read: a run that reads less is shown none of it, and loses none of it for the run that may', async () => {
     const board = testBoard()
-    const workflows = { principals: [{ kind: 'github' as const, repository: 'acme/web' }], can: { secret: ['read' as const] } }
-    const only = await board.createGrant(workflows)
+    // Every run of acme/web reads `open`. Only its runs on main read `secret`, and none reads `vault`.
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web', branch: 'main' }], can: { secret: ['read'] } })
     const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
-    const outsider = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+    const onMain = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+    const onBranch = createBoardClient({ url: BOARD_URL, token: await workflowToken({ ref: 'refs/heads/feature', workflow_ref: 'acme/web/.github/workflows/deploy.yml@refs/heads/feature' }), fetch, profile: null })
     const { ada } = await people(board)
-    const me = (await outsider.me()).actor
-    const { cursor } = await outsider.inbox.items()
-    const held = outsider.inbox.poll({ after: cursor, wait: 1 })
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    // Its one grant ends while it waits: what's written to it after is told to no request it began before.
-    await board.revokeGrant(only.grant.id)
-    const secret = await ada.post('secret', `@[${me}] private`)
-    expect(await held).toEqual({ events: [], cursor })
-    // Nothing was passed over for it either: a run let in again finds it.
-    await board.createGrant(workflows)
-    expect(await glance(outsider)).toEqual([{ thread: secret.id, message: null, reasons: ['mention'], unread: 1 }])
+    const me = (await onMain.me()).actor
+    expect((await onBranch.me()).actor).toBe(me)
+    await onBranch.inbox.items()
+    // Named where only its runs on main read. The run on the branch asks first, and again after each message.
+    const secret = await ada.post('secret', `@[${me}] the deploy is red`)
+    expect((await onBranch.inbox.items()).items).toEqual([])
+    expect((await onBranch.inbox.follows()).follows).toEqual([])
+    await ada.reply(secret.id, 'and still is')
+    expect(await onBranch.inbox.items()).toMatchObject({ items: [], unread: 0 })
+    expect((await onBranch.inbox.poll({})).events).toEqual([])
+    // The run on main finds the mention, and the reply in the thread the mention followed for it.
+    expect(await glance(onMain)).toEqual([{ thread: secret.id, message: null, reasons: ['mention', 'thread'], unread: 2 }])
+    expect((await onMain.inbox.follows()).follows).toMatchObject([{ thread: secret.id, by: 'mentioned' }])
+    // What no run of the repository may read is nobody's: nothing arrives, and the inbox's cursor stays.
+    const { cursor } = await onMain.inbox.items()
+    await ada.post('vault', `@[${me}] not for any run`)
+    expect((await onBranch.inbox.items()).items).toEqual([])
+    expect(await onMain.inbox.items()).toMatchObject({ cursor, unread: 1 })
+  })
+
+  it('fills a subject’s one inbox by what any of its tokens may read, whatever other claim a grant asks of one', async () => {
+    const board = testBoard()
+    const sub = 'project_path:acme/api:ref_type:branch:ref:main'
+    await board.createGrant({ principals: [{ kind: 'oidc', issuer: OIDC_ISS, claims: { sub } }], can: { open: ['read'] } })
+    await board.createGrant({ principals: [{ kind: 'oidc', issuer: OIDC_ISS, claims: { sub, environment: 'production' } }], can: { secret: ['read'] } })
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+    const production = createBoardClient({ url: BOARD_URL, token: await oidcToken({ environment: 'production' }), fetch, profile: null })
+    const staging = createBoardClient({ url: BOARD_URL, token: await oidcToken({ environment: 'staging' }), fetch, profile: null })
+    const { ada } = await people(board)
+    const me = (await production.me()).actor
+    expect((await staging.me()).actor).toBe(me)
+    await staging.inbox.items()
+    const secret = await ada.post('secret', `@[${me}] the deploy is red`)
+    expect((await staging.inbox.items()).items).toEqual([])
+    expect(await glance(production)).toEqual([{ thread: secret.id, message: null, reasons: ['mention'], unread: 1 }])
+  })
+
+  it('shows a wait what its caller may read when it looks: a run whose own grant ended while it waited is shown nothing of what another run still reads', async () => {
+    // The waiting run keeps another grant, then none.
+    for (const another of [true, false]) {
+      const board = testBoard()
+      if (another) await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
+      const main = await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web', branch: 'main' }], can: { secret: ['read'] } })
+      await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web', branch: 'release' }], can: { secret: ['read'] } })
+      const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+      const onMain = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+      const onRelease = createBoardClient({ url: BOARD_URL, token: await workflowToken({ ref: 'refs/heads/release', workflow_ref: 'acme/web/.github/workflows/deploy.yml@refs/heads/release' }), fetch, profile: null })
+      const { ada } = await people(board)
+      const me = (await onMain.me()).actor
+      const { cursor } = await onMain.inbox.items()
+      const held = onMain.inbox.poll({ after: cursor, wait: 1 })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      // Main's runs lose `secret` while one waits. What's written there after is the repository's still, and not that run's to see.
+      await board.revokeGrant(main.grant.id)
+      const secret = await ada.post('secret', `@[${me}] private`)
+      expect([another, (await held).events]).toEqual([another, []])
+      expect(await glance(onRelease)).toEqual([{ thread: secret.id, message: null, reasons: ['mention'], unread: 1 }])
+    }
   })
 
   it('passes over what is written in a thread its reader follows while they can’t read it, and keeps the follow', async () => {
