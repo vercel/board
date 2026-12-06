@@ -21,22 +21,20 @@ const UNREAD_MAX = 1000
 /** How many events one read looks at: of a reader's session for what changed, and of the board's log for what's theirs. */
 const PAGE = 200
 
-/** A message that's a reader's, written where the request that looked at it couldn't read. */
-type SetAside = Extract<ReaderEvent, { type: 'log.taken' }>['payload']['aside'][number]
+/** A message that's a reader's: where it was written, and why it's theirs. */
+type Arrival = { thread: number; arrived: number; channel: string; reasons: InboxReason[]; at: number }
 
 /** Something its reader follows: since `when`, and `order` is where it stands among everything they followed, the index of its event in their `following` session. */
 type Followed = { when: number; order: number }
 
 /**
- * What decides what's one reader's: what they follow now, how far the board's log has been gone
- * through for them, and what was set aside on the way. A follow or its end is written only once
- * the log has been gone through to where it's asked, so what's looked at after goes by what's here.
+ * What decides what's one reader's: what they follow now, and how far the board's log has been
+ * gone through for them. A follow or its end is written only once the log has been gone through
+ * to where it's asked, so what's looked at after goes by what's here.
  */
 type FollowingState = {
   /** The board index the log has been gone through to: the next request starts after it. */
   taken: number
-  /** What's theirs and was written where no request of theirs could read yet, oldest first. */
-  aside: SetAside[]
   /** By channel, or `www/` for it and its subtree. */
   channels: Record<string, Followed>
   /** By the thread's root, with how it's followed: they posted in it (`posted` is their newest post there), asked to, or were mentioned in it, whichever came last. */
@@ -46,7 +44,7 @@ type FollowingState = {
 const followingReducer = reducer({
   contract: readersContract,
   name: 'board.following.v1',
-  initialState: { taken: 0, aside: [], channels: {}, threads: {} } as FollowingState,
+  initialState: { taken: 0, channels: {}, threads: {} } as FollowingState,
 }).fold((state, event) => {
   const said = new Date(event.createdAt).getTime()
   switch (event.type) {
@@ -65,15 +63,9 @@ const followingReducer = reducer({
     case 'thread.posted':
       setOwn(state.threads, String(event.payload.thread), { by: 'posted', posted: event.payload.at, when: event.payload.when, order: event.index })
       break
-    case 'log.taken': {
+    case 'log.taken':
       state.taken = Math.max(state.taken, event.payload.through)
-      if (event.payload.admitted.length > 0) {
-        const admitted = new Set(event.payload.admitted)
-        state.aside = state.aside.filter((post) => !admitted.has(post.arrived))
-      }
-      for (const post of event.payload.aside) if (!state.aside.some((kept) => kept.arrived === post.arrived)) state.aside.push(post)
       break
-    }
   }
   return state
 })
@@ -270,10 +262,14 @@ export function createInbox(options: { store?: A2Store | undefined }) {
   /** Where the board's log is now. */
   const head = async () => (await board().session.state(channelsReducer)).index
 
-  /** What an inbox is filled by: its principal's access now, whatever narrows this request. A narrowed caller's own reads hide what it can't read. */
+  /**
+   * What an inbox is filled by: its principal's access as the board has it now, whatever narrows
+   * this request, and whenever it began: one that waits may have begun before a grant, or before
+   * the end of one. A narrowed caller's own reads hide what it can't read.
+   */
   async function accessOf(identity: Identity): Promise<Access> {
     const { id, kind, handle, facts } = identity.principal
-    return identity.principal.scope === undefined ? identity.principal.access : ((await board().accessNow({ id, kind, handle, ...(facts ? { facts } : {}) })) ?? identity.principal.access)
+    return (await board().accessNow({ id, kind, handle, ...(facts ? { facts } : {}) })) ?? identity.principal.access
   }
 
   /**
@@ -296,17 +292,17 @@ export function createInbox(options: { store?: A2Store | undefined }) {
    * it was gone through for them to its head, so many events at a time, each post looked at once.
    * One of their own follows its thread, and reads their item for it up to itself. Any other is
    * theirs when it mentions them, when they follow its thread, or when a channel they follow
-   * covers it: where its principal may read now it arrives in their inbox, and where it may not
-   * it's set aside, for the first request of theirs that may. What was set aside is looked at
-   * again first. A reader's first request starts at the first message that could be theirs
+   * covers it, and it arrives in their inbox where its principal may read now. Where it may not,
+   * it isn't theirs, and stays so once they're let in: the request passes it over, and nothing is
+   * kept of it. A reader's first request starts at the first message that could be theirs
    * (`begins`), not at the board's first.
    *
    * What arrives is written under an ID its reader and its message make, so two requests at once
-   * add it once, and what one of them set aside the other brings. Then the request says how far
-   * it got, with what its reader follows by it: of two that say so, the further stands. A stretch
-   * with nothing of theirs, and not a long one, is said by no write: the next request goes through
-   * it again. With `settle` it's said whatever was found, which is what a follow or its end needs:
-   * they're written once the log has been gone through, and hold for what's looked at after.
+   * add it once. Then the request says how far it got, with what its reader follows by it: of two
+   * that say so, the further stands. A stretch with nothing of theirs and nothing passed over, and
+   * not a long one, is said by no write: the next request goes through it again. With `settle`
+   * it's said whatever was found, which is what a follow or its end needs: they're written once
+   * the log has been gone through, and hold for what's looked at after.
    */
   async function takeIn(identity: Identity, signal?: AbortSignal, settle = false): Promise<void> {
     const { session } = board()
@@ -321,23 +317,20 @@ export function createInbox(options: { store?: A2Store | undefined }) {
       const from = said === 0 ? await begins(me) : state.taken
       // A follow holds from where the log was gone through to, so a first request that settles says where it starts.
       const unsaid = settle && said === 0
-      if (from >= end && state.aside.length === 0 && !unsaid) return
-      access ??= await accessOf(identity)
-      const readable = access
-      const back = state.aside.filter((post) => readable.readable(post.channel))
-      if (from >= end && back.length === 0 && !unsaid) return
+      if (from >= end && !unsaid) return
       const through = Math.min(end, from + PAGE)
       const events = from < through ? ((await session.history({ gte: from + 1, lte: through })) as BoardEvent[]) : []
 
       /** What this stretch writes to the reader's inbox, and of what they follow, each in the board's order. */
       const arriving: Append[] = []
       const following: Append[] = []
-      const aside: SetAside[] = []
+      /** Whether something here was theirs but for where it was written, which they can't read. */
+      let passed = false
       // Which threads the reader follows, and which have an item, as this goes.
       const followed = new Map<number, boolean>()
       const follows = (root: number) => followed.get(root) ?? own(state.threads, String(root)) !== undefined
       const brought = new Set<number>()
-      const arrive = async (post: SetAside) => {
+      const arrive = async (post: Arrival) => {
         arriving.push({
           type: 'item.arrived',
           id: await idempotentId('board-arrival', me, String(post.arrived)),
@@ -364,14 +357,6 @@ export function createInbox(options: { store?: A2Store | undefined }) {
         following.push({ type: 'thread.followed', id: await idempotentId('board-mention-follow', me, String(by)), payload: { reader: me, thread: root, by: 'mentioned', ...(when === undefined ? {} : { when }) } })
       }
 
-      // What was set aside and may be read now: it arrives, and a mention among it follows its thread from here on.
-      for (const post of back) {
-        await arrive(post)
-        if (post.reasons.includes('mention')) await mentioned(post.thread, post.arrived)
-        // What its reader wrote after it read it.
-        const posted = own(state.threads, String(post.thread))?.posted
-        if (posted !== undefined && posted > post.arrived) await readThrough(post.thread, posted)
-      }
       for (const event of events) {
         if (event.type !== 'message.posted') continue
         const { payload, index: at } = event as BoardEvent<'message.posted'>
@@ -392,20 +377,22 @@ export function createInbox(options: { store?: A2Store | undefined }) {
           ],
         )
         if (reasons.length === 0) continue
-        const post = { thread: root, arrived: at, channel: payload.channel, reasons, at: when }
-        if (!readable.readable(payload.channel)) {
-          aside.push(post)
+        // Where they can't read, it isn't theirs. Their access is read once a request, when something first could be.
+        access ??= await accessOf(identity)
+        if (!access.readable(payload.channel)) {
+          passed = true
           continue
         }
-        await arrive(post)
+        await arrive({ thread: root, arrived: at, channel: payload.channel, reasons, at: when })
         if (reasons.includes('mention')) await mentioned(root, at, when)
       }
 
       await once(inbox, arriving)
       // Nothing of theirs, and not far: no write says so, and the next request goes through it again. It has reached the board's head.
-      if (!settle && arriving.length === 0 && following.length === 0 && aside.length === 0 && through - from < PAGE) return
+      // What was passed over is said: a request that may read there later mustn't find it, or what's theirs would go by when they ask.
+      if (!settle && arriving.length === 0 && following.length === 0 && !passed && through - from < PAGE) return
       // In one write. How far this got has no ID, so it's always said: where a follow is there already, each goes by itself.
-      await once(mine, [...following, { type: 'log.taken', payload: { reader: me, through, aside, admitted: back.map((post) => post.arrived) } }])
+      await once(mine, [...following, { type: 'log.taken', payload: { reader: me, through } }])
     }
   }
 

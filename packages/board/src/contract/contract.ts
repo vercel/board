@@ -372,7 +372,6 @@ const Followed = z.string().min(1).max(CHANNEL_PATTERN_MAX)
 const At = z.number().int().nonnegative()
 
 /** A message that's a reader's and was written where the request that looked at it couldn't read: what it brings once a request of theirs can. */
-const SetAside = z.object({ thread: MessageId, arrived: MessageId, channel: ChannelPath, reasons: z.array(Reason).min(1), at: Millis })
 
 /**
  * Readers' inboxes, outside the board log: what each actor follows, and what reached them. Nobody
@@ -385,8 +384,7 @@ const SetAside = z.object({ thread: MessageId, arrived: MessageId, channel: Chan
  *
  * Session `following:<actor>` holds what decides what's theirs, which no cursor counts: what they
  * asked to follow and what they left, their newest post in each thread they wrote in, the threads
- * a mention followed for them, how far the board's log has been gone through for them, and what
- * was set aside on the way, written where the request couldn't read.
+ * a mention followed for them, and how far the board's log has been gone through for them.
  */
 export const readersContract = contract({
   name: 'board-readers',
@@ -405,10 +403,9 @@ export const readersContract = contract({
     'thread.posted': z.object({ reader: Reader, thread: MessageId, at: At, when: Millis }),
     /**
      * (server) The board's log has been gone through for `reader` up to index `through`: the next
-     * request starts there. `aside` is what was theirs on the way and written where the request
-     * couldn't read, and `admitted` the messages set aside before that a request has now taken in.
+     * request starts there.
      */
-    'log.taken': z.object({ reader: Reader, through: At, aside: z.array(SetAside), admitted: z.array(MessageId) }),
+    'log.taken': z.object({ reader: Reader, through: At }),
     /**
      * (server) Message `arrived` reached `reader`, in the thread rooted at `thread`, for `reasons`:
      * the item is there, unread, and no longer snoozed. `at` is when it was written.
