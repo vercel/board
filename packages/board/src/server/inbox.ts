@@ -8,7 +8,7 @@ import type { Message } from '../contract/folds.ts'
 import { mentionedActors, mentionTerm } from '../contract/mentions.ts'
 import { own, setOwn } from '../contract/own.ts'
 import { actorsReducer, channelsReducer } from '../contract/reducers.ts'
-import type { Access } from './access.ts'
+import { authorize, type Access } from './access.ts'
 import type { Known } from './auth.ts'
 import type { BoardSession } from './a2.ts'
 import type { Identity } from './backend.ts'
@@ -193,6 +193,13 @@ const readerReducer = reducer({
 
 /** Whether a followed channel, or `www/` for it and its subtree, covers `channel`. */
 const covers = (followed: string, channel: string) => (followed.endsWith('/') ? channel === followed.slice(0, -1) || channel.startsWith(followed) : channel === followed)
+
+/**
+ * The channel a follow names: `www` for `www/`, it and its subtree. A follow of a channel is a
+ * request's to see, make, and end where it may read that channel: an actor's tokens share its
+ * follows, and one that reads less changes nothing of what another gets.
+ */
+const named = (followed: string) => (followed.endsWith('/') ? followed.slice(0, -1) : followed)
 
 /** An append that holds an event ID already in the log: a retry's, which lands nothing more. */
 const duplicate = (error: unknown) => ['PARTIAL_DUPLICATE_BATCH', 'DUPLICATE_EVENT_ID'].includes((error as { code?: string } | null)?.code ?? '')
@@ -708,6 +715,8 @@ export function createInbox(options: { store?: A2Store | undefined }) {
       const mine = followingOf(reader)
       const iso = (when: number) => new Date(when).toISOString()
       const found = 'thread' in body ? await readable(identity, body.thread, signal) : null
+      // A channel the request names is its to know: one it can't read is a 403, whether it's there or followed.
+      if (found === null) authorize(identity.principal.access, 'read', named((body as { channel: string }).channel))
       // What was posted before this is looked at first, and its place said: a follow holds for what's looked at after it's written.
       await takeIn(identity, signal, true)
       const { state } = await mine.state(followingReducer)
@@ -729,6 +738,7 @@ export function createInbox(options: { store?: A2Store | undefined }) {
       const reader = identity.actor.id
       const mine = followingOf(reader)
       const found = 'thread' in body ? await readable(identity, body.thread, signal) : null
+      if (found === null) authorize(identity.principal.access, 'read', named((body as { channel: string }).channel))
       // As a follow: what was posted while it held is looked at first.
       await takeIn(identity, signal, true)
       const { state } = await mine.state(followingReducer)
@@ -752,8 +762,9 @@ export function createInbox(options: { store?: A2Store | undefined }) {
       const iso = (when: number) => new Date(when).toISOString()
       const listed: FollowView[] = []
       const before = query.before === undefined ? undefined : olderAt(query.before)
-      // Every channel, by name, on the first page.
-      if (before === undefined) for (const channel of Object.keys(state.channels).sort()) listed.push({ channel, by: 'asked', at: iso(state.channels[channel]!.when) })
+      // Every channel the caller may read, by name, on the first page.
+      if (before === undefined)
+        for (const channel of Object.keys(state.channels).sort()) if (access.readable(named(channel))) listed.push({ channel, by: 'asked', at: iso(state.channels[channel]!.when) })
       // The threads, the one followed last first: by their newest post in it, or by when they asked or a mention began it.
       const followed = Object.entries(state.threads)
         .map(([key, { by, when, order }]) => ({ root: Number(key), order, follow: { thread: ref(Number(key)), by, at: iso(when) } satisfies FollowView }))

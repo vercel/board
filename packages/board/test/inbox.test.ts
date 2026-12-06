@@ -291,6 +291,35 @@ describe('what reaches an inbox', () => {
     }
   })
 
+  it('lets a run see, follow, and end a follow of a channel only where it may read: one that reads less neither sees nor changes what another run of its repository follows', async () => {
+    const board = testBoard()
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web', branch: 'main' }], can: { secret: ['read'], vault: ['read'], 'www/': ['read'] } })
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+    const onMain = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+    const onBranch = createBoardClient({ url: BOARD_URL, token: await workflowToken({ ref: 'refs/heads/feature', workflow_ref: 'acme/web/.github/workflows/deploy.yml@refs/heads/feature' }), fetch, profile: null })
+    const { ada } = await people(board)
+    for (const channel of ['open', 'secret', 'www/']) await onMain.inbox.follow({ channel })
+    const channels = async (run: BoardClient) => (await run.inbox.follows()).follows.map((follow) => ('channel' in follow ? follow.channel : follow.thread))
+    expect([await channels(onMain), await channels(onBranch)]).toEqual([['open', 'secret', 'www/'], ['open']])
+    // What it can't read, it can neither end nor begin, followed or not, there or not.
+    const refused = (channel: string) => ({ status: 403, code: 'forbidden', message: `this token can't read ${channel}` })
+    await expect(onBranch.inbox.unfollow({ channel: 'secret' })).rejects.toMatchObject(refused('secret'))
+    await expect(onBranch.inbox.unfollow({ channel: 'www/' })).rejects.toMatchObject(refused('www'))
+    await expect(onBranch.inbox.follow({ channel: 'vault' })).rejects.toMatchObject(refused('vault'))
+    await expect(onBranch.inbox.follow({ channel: 'nowhere' })).rejects.toMatchObject(refused('nowhere'))
+    const secret = await ada.post('secret', 'deploy red')
+    const docs = await ada.post('www/docs', 'a new page')
+    await ada.post('vault', 'not followed')
+    expect(await glance(onMain)).toEqual([
+      { thread: docs.id, message: null, reasons: ['channel'], unread: 1 },
+      { thread: secret.id, message: null, reasons: ['channel'], unread: 1 },
+    ])
+    // What it may read is its to end, for every run of the repository.
+    expect(await onBranch.inbox.unfollow({ channel: 'open' })).toBe(true)
+    expect(await channels(onMain)).toEqual(['secret', 'www/'])
+  })
+
   it('fills a subject’s one inbox by what any of its tokens may read, whatever other claim a grant asks of one', async () => {
     const board = testBoard()
     const sub = 'project_path:acme/api:ref_type:branch:ref:main'
@@ -459,12 +488,17 @@ describe('what reaches an inbox', () => {
   it('passes over what is written where its reader can’t read, counts none of it in their cursor, and brings none of it once they’re let in', async () => {
     const board = testBoard()
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
+    const before = await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'secret/': ['read'] } })
     const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
     const outsider = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
     const { ada } = await people(board)
     const me = (await outsider.me()).actor
     await outsider.inbox.follow({ channel: 'secret/' })
     await outsider.inbox.follow({ channel: 'open' })
+    const follows = async () => (await outsider.inbox.follows()).follows.map((follow) => ('channel' in follow ? follow.channel : follow.thread))
+    // Kept out of what it follows: the follow shows no more, though it holds.
+    await board.revokeGrant(before.grant.id)
+    expect(await follows()).toEqual(['open'])
     const { cursor } = await outsider.inbox.items()
     // Followed, and mentioned in it too: nothing of it is in an inbox whose reader can't read it, and its cursor doesn't move.
     for (const text of ['one', 'two', 'three']) await ada.post('secret', `${text} @[${me}]`)
@@ -475,8 +509,9 @@ describe('what reaches an inbox', () => {
     const page = await outsider.inbox.items()
     expect(page.items.map((item) => item.thread)).toEqual([open.id])
     expect((await outsider.inbox.poll({ after: cursor })).events.map((event) => event.type)).toEqual(['inbox.item'])
-    // Let in later, it finds what's written from then on, and nothing from before.
+    // Let in again later, it finds what's written from then on by the follow it made, and nothing from before.
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { secret: ['read'] } })
+    expect(await follows()).toEqual(['open', 'secret/'])
     const later = await ada.post('secret', 'four')
     expect(await glance(outsider)).toEqual([
       { thread: later.id, message: null, reasons: ['channel'], unread: 1 },
