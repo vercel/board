@@ -125,7 +125,7 @@ describe('what reaches an inbox', () => {
     expect((await grace.inbox.follows()).follows).toEqual([])
   })
 
-  it('sets aside a mention written where its reader can’t read, and brings it once they’re let in', async () => {
+  it('passes over a mention written where its reader can’t read, for good: let in later, only what’s written from then on is theirs', async () => {
     const board = testBoard()
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
     const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
@@ -138,17 +138,43 @@ describe('what reaches an inbox', () => {
     await ada.reply(secret.id, 'two')
     expect(await outsider.inbox.items()).toEqual({ items: [], cursor, older: null, unread: 0 })
     expect((await outsider.inbox.follows()).follows).toEqual([])
-    // Let in, it finds what was written to it there, and follows the thread from then on: `two` was nobody's when it was written.
+    // Let in, none of it is there, and the mention followed nothing: a reply in its thread is nobody's.
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { secret: ['read'] } })
-    const three = await ada.reply(secret.id, 'three')
-    expect((await outsider.inbox.items()).items).toMatchObject([{ thread: secret.id, reasons: ['mention', 'thread'], unread: 2, last: { id: three.id } }])
+    await ada.reply(secret.id, 'three')
+    expect(await outsider.inbox.items()).toEqual({ items: [], cursor, older: null, unread: 0 })
+    expect((await outsider.inbox.follows()).follows).toEqual([])
+    // A mention written now is its own, and follows the thread from here on.
+    const four = await ada.reply(secret.id, `@[${me}] four`)
+    const five = await ada.reply(secret.id, 'five')
+    expect((await outsider.inbox.items()).items).toMatchObject([{ thread: secret.id, reasons: ['mention', 'thread'], unread: 2, last: { id: five.id } }])
     expect((await outsider.inbox.follows()).follows).toMatchObject([{ thread: secret.id, by: 'mentioned' }])
-    // Taken in once: reading it is the end of it, whatever it asks next.
-    await outsider.inbox.mark(secret.id)
-    expect(await glance(outsider)).toEqual([{ thread: secret.id, message: null, reasons: ['mention', 'thread'], unread: 0 }])
+    expect(four.id).not.toBe(five.id)
   })
 
-  it('sets aside what is written where its reader can’t read though they were waiting on their inbox, and tells them nothing', async () => {
+  it('goes by what its reader may read when they ask, not when it was written: kept out and let back in between two requests, they miss nothing', async () => {
+    const board = testBoard()
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
+    const workflows = { principals: [{ kind: 'github' as const, repository: 'acme/web' }], can: { secret: ['read' as const] } }
+    const let1 = await board.createGrant(workflows)
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+    const outsider = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+    const { ada } = await people(board)
+    const me = (await outsider.me()).actor
+    const root = await ada.post('secret', 'a thread it follows')
+    await outsider.inbox.follow({ thread: root.id })
+    // A run ends and its grant with it. What's written meanwhile is looked at by no request of its own.
+    await board.revokeGrant(let1.grant.id)
+    await ada.reply(root.id, 'while it was out')
+    const named = await ada.post('secret', `@[${me}] and a mention`)
+    // The next run is let in again, and asks: all of it is there.
+    await board.createGrant(workflows)
+    expect(await glance(outsider)).toEqual([
+      { thread: named.id, message: null, reasons: ['mention'], unread: 1 },
+      { thread: root.id, message: null, reasons: ['thread'], unread: 1 },
+    ])
+  })
+
+  it('passes over what is written where its reader can’t read though they were waiting on their inbox, and tells them nothing', async () => {
     const board = testBoard()
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
     const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
@@ -159,15 +185,34 @@ describe('what reaches an inbox', () => {
     const { cursor } = await outsider.inbox.items()
     const held = outsider.inbox.poll({ after: cursor, wait: 1 })
     await new Promise((resolve) => setTimeout(resolve, 50))
-    const secret = await ada.post('secret', `@[${me}] one`)
+    await ada.post('secret', `@[${me}] one`)
     expect(await held).toEqual({ events: [], cursor })
     expect(await glance(outsider)).toEqual([])
-    // Let in, its next request is told of it.
+    // Let in, its next request is told nothing of it, and of what's written to it from then on.
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { secret: ['read'] } })
-    expect((await outsider.inbox.poll({ after: cursor, wait: 1 })).events).toMatchObject([{ type: 'inbox.item', change: 'arrived', item: { thread: secret.id, reasons: ['mention'], unread: 1 } }])
+    expect(await outsider.inbox.poll({ after: cursor })).toEqual({ events: [], cursor })
+    const two = await ada.post('secret', `@[${me}] two`)
+    expect((await outsider.inbox.poll({ after: cursor, wait: 1 })).events).toMatchObject([{ type: 'inbox.item', change: 'arrived', item: { thread: two.id, reasons: ['mention'], unread: 1 } }])
   })
 
-  it('sets aside what is written in a thread its reader follows while they can’t read it, and keeps the follow', async () => {
+  it('takes in what is written where its reader was let in while they waited on their inbox', async () => {
+    const board = testBoard()
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+    const outsider = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+    const { ada } = await people(board)
+    const me = (await outsider.me()).actor
+    // The wait began before the grant: what's looked at for it while it's held goes by what it may read then, not when it began.
+    const { cursor } = await outsider.inbox.items()
+    const held = outsider.inbox.poll({ after: cursor, wait: 1 })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { secret: ['read'] } })
+    const secret = await ada.post('secret', `@[${me}] you're in`)
+    await held
+    expect(await glance(outsider)).toEqual([{ thread: secret.id, message: null, reasons: ['mention'], unread: 1 }])
+  })
+
+  it('passes over what is written in a thread its reader follows while they can’t read it, and keeps the follow', async () => {
     const board = testBoard()
     // On the board either way, by one grant; in `secret` by another, which comes and goes.
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
@@ -179,41 +224,20 @@ describe('what reaches an inbox', () => {
     const me = (await outsider.me()).actor
     const root = await ada.post('secret', 'a thread it follows')
     expect(await outsider.inbox.follow({ thread: root.id })).toMatchObject({ by: 'asked' })
-    // Kept out for a while, and written to meanwhile: none of it shows, and it ends nothing it asked for.
+    // Kept out for a while, written to meanwhile, and asking: none of it shows, and it ends nothing it asked for.
     expect((await board.revokeGrant(let1.grant.id)).revoked).toBe(true)
     await ada.reply(root.id, `@[${me}] while it was out`)
     await ada.reply(root.id, 'and more')
     expect(await glance(outsider)).toEqual([])
     // Nor is the thread among what it follows, while it can't read it.
     expect((await outsider.inbox.follows()).follows).toEqual([])
+    // Back in, what it asked about while out stays nobody's, and the thread is followed as it was.
     await board.createGrant(workflows)
-    await ada.reply(root.id, 'once it was back')
-    expect(await glance(outsider)).toEqual([{ thread: root.id, message: null, reasons: ['mention', 'thread'], unread: 3 }])
+    expect(await glance(outsider)).toEqual([])
+    // A mention in a thread it follows already leaves how it follows it.
+    await ada.reply(root.id, `@[${me}] once it was back`)
+    expect(await glance(outsider)).toEqual([{ thread: root.id, message: null, reasons: ['mention', 'thread'], unread: 1 }])
     expect((await outsider.inbox.follows()).follows).toMatchObject([{ thread: root.id, by: 'asked' }])
-  })
-
-  it('brings what was set aside read already, when its reader wrote in the thread after it', async () => {
-    const board = testBoard()
-    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
-    const workflows = { principals: [{ kind: 'github' as const, repository: 'acme/web' }], can: { secret: ['read' as const, 'post' as const] } }
-    const let1 = await board.createGrant(workflows)
-    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
-    const outsider = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
-    const { ada } = await people(board)
-    const root = await ada.post('secret', 'a thread it follows')
-    await outsider.inbox.follow({ thread: root.id })
-    // Written to while it's kept out, and set aside.
-    await board.revokeGrant(let1.grant.id)
-    await ada.reply(root.id, 'while it was out')
-    expect(await glance(outsider)).toEqual([])
-    // Let in for long enough to answer, and out again before it asks for its inbox.
-    const let2 = await board.createGrant(workflows)
-    await outsider.reply(root.id, 'answered')
-    await board.revokeGrant(let2.grant.id)
-    expect(await glance(outsider)).toEqual([])
-    // Back in, what was set aside is there, and read: it answered after it.
-    await board.createGrant(workflows)
-    expect(await glance(outsider)).toEqual([{ thread: root.id, message: null, reasons: ['thread'], unread: 0 }])
   })
 
   it('nothing its reader wrote reaches them: not in a thread or a channel they follow, nor by mentioning themselves', async () => {
@@ -313,7 +337,7 @@ describe('what reaches an inbox', () => {
     expect(await glance(julian)).toEqual([{ thread: after.id, message: null, reasons: ['channel'], unread: 1 }])
   })
 
-  it('sets aside what is written where its reader can’t read, counts none of it in their cursor, and brings it once they’re let in', async () => {
+  it('passes over what is written where its reader can’t read, counts none of it in their cursor, and brings none of it once they’re let in', async () => {
     const board = testBoard()
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { open: ['read'] } })
     const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
@@ -324,8 +348,7 @@ describe('what reaches an inbox', () => {
     await outsider.inbox.follow({ channel: 'open' })
     const { cursor } = await outsider.inbox.items()
     // Followed, and mentioned in it too: nothing of it is in an inbox whose reader can't read it, and its cursor doesn't move.
-    const kept: string[] = []
-    for (const text of ['one', 'two', 'three']) kept.push((await ada.post('secret', `${text} @[${me}]`)).id)
+    for (const text of ['one', 'two', 'three']) await ada.post('secret', `${text} @[${me}]`)
     expect(await outsider.inbox.items()).toEqual({ items: [], cursor, older: null, unread: 0 })
     expect(await outsider.inbox.poll({ after: cursor })).toEqual({ events: [], cursor })
     // What's written where it reads arrives, and is all its cursor counts.
@@ -333,12 +356,11 @@ describe('what reaches an inbox', () => {
     const page = await outsider.inbox.items()
     expect(page.items.map((item) => item.thread)).toEqual([open.id])
     expect((await outsider.inbox.poll({ after: cursor })).events.map((event) => event.type)).toEqual(['inbox.item'])
-    // Let in later, it finds what was set aside, and what's written from then on after it.
+    // Let in later, it finds what's written from then on, and nothing from before.
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { secret: ['read'] } })
     const later = await ada.post('secret', 'four')
     expect(await glance(outsider)).toEqual([
       { thread: later.id, message: null, reasons: ['channel'], unread: 1 },
-      ...kept.toReversed().map((thread) => ({ thread, message: null, reasons: ['mention', 'channel'], unread: 1 })),
       { thread: open.id, message: null, reasons: ['channel'], unread: 1 },
     ])
   })
@@ -1074,6 +1096,17 @@ describe('what changes in an inbox', () => {
     await claude.inbox.remove(root.id)
     expect((await (await narrowed('ops=read')).inbox.poll({ after: cursor })).events).toEqual([])
     expect((await (await narrowed('dev=read')).inbox.poll({ after: cursor })).events).toMatchObject([{ type: 'inbox.removed', thread: root.id }])
+  })
+
+  it('a request narrowed with `can` passes over nothing its profile may read: what it hides is there for one that isn’t narrowed', async () => {
+    const board = testBoard()
+    const { ada, claude } = await people(board)
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+    const narrowed = createBoardClient({ url: BOARD_URL, token: await personToken('u_julian'), fetch, profile: 'claude', headers: { 'x-board-can': 'ops=read' } })
+    const root = await ada.post('dev', `@[${CLAUDE}] one`)
+    // Narrowed to another channel, it's shown none of it, and takes it in all the same: it's Claude's, by what Claude may read.
+    expect((await narrowed.inbox.items()).items).toEqual([])
+    expect(await glance(claude)).toEqual([{ thread: root.id, message: null, reasons: ['mention'], unread: 1 }])
   })
 
   it('gives a caller narrowed with `can` the inbox of the profile it writes as, and none when it names no profile', async () => {

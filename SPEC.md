@@ -4333,8 +4333,7 @@ that holds:
 - **So does being mentioned in it.** A mention that reaches its reader follows
   its thread for them from that message on: what's written next is the answer
   to them. Unfollowing is the way out, and a later mention follows it again.
-  One set aside, in a channel they can't read, follows its thread from when
-  it's taken in.
+  One written where they can't read follows nothing.
 - **A mention always arrives,** in a thread its reader left, and in a channel
   they don't follow.
 - **A followed channel adds everything written there** from the follow on: new
@@ -4344,15 +4343,16 @@ that holds:
   as unread until its item is read.
 - **A message kept on the board arrives like any other.** `noSync` keeps a
   message off synced platforms, and says nothing of whose inbox it's for.
-- **What a caller can't read isn't in its inbox.** A request takes in a
-  message only if its caller may read the message's channel then. One it
-  can't is set aside for that reader, out of their inbox and of everything it
-  answers, and the reader's first request that may read it takes it in. So
-  someone let into a channel finds what was written to them there, and a run
-  whose token reads less than another's of the same workflow leaves the rest
-  for that one. An item shows only while its caller may still read its
-  thread's channel. Following a channel takes nothing and says nothing of it:
-  it answers the same for one that isn't there.
+- **What a reader can't read isn't theirs.** A request takes in a message
+  only if its reader may read the message's channel then: by the board's
+  grants as they are, whatever narrows the request and whenever it began. One
+  they can't is passed over for good, out of their inbox and of everything it
+  answers, and nothing is kept of it: someone let into a channel later finds
+  what's written there from then on. It goes by when their inbox looks, not
+  by when the message was written, so a run kept out between two requests and
+  let back in misses nothing. An item shows only while its caller may still
+  read its thread's channel. Following a channel takes nothing and says
+  nothing of it: it answers the same for one that isn't there.
 - **Nor does it move their cursor.** An inbox's cursor counts what's in it and
   what its reader did to it, and nothing else: a post where its caller can't
   read, followed or mentioning them, leaves it where it was.
@@ -4504,38 +4504,39 @@ and names `vb sources <word> events`.
   Session `following:<actor>` holds what decides what's theirs, which no
   cursor counts: the channels and threads they follow now (a thread because
   they posted in it, asked to, or were mentioned in it, whichever came last),
-  how far the board's log has been gone through for them, and what's set
-  aside. Each inbox request first goes through the board's log from there to
-  its head, 200 events at a time, and looks at each post once. One of the
-  reader's own follows its thread and reads their item for it up to itself.
-  Any other is theirs when it mentions them, when they follow its thread, or
-  when a channel they follow covers it. One whose channel the caller's
-  principal may read moves into `reader:<actor>` (`item.arrived`), with the
-  time it was written, under an ID derived from the reader and the post, so
-  two requests at once add it once. One it may not is set aside in
-  `following:<actor>`, with what it would bring, and each request looks at
-  what's set aside again. Then the request says how far it got (`log.taken`),
-  with the follows its reader's posts and mentions began: of two requests
-  that say so, the further stands. A stretch under 200 events with nothing of
-  the reader's is said by no write, and their next request goes through it
-  again: a post that isn't a reader's writes nothing for them, a reader who
-  is waiting included. A follow, or its end, is written once the log has been
-  gone through and its place said, so it holds for what's looked at after it. So a post that has answered is in an inbox
-  as soon as its reader asks, and what a caller can't read never touches the
-  session their cursor counts. A caller narrowed with `x-board-can` takes in
-  what its principal reads, and its own reads hide what it can't. What a
-  reader does (`item.added`, `item.removed`, `item.read`, `item.unread`,
-  `item.snoozed`, a follow, an unfollow) they append themselves. Nothing times
-  a snooze: whoever reads next, or is waiting on the inbox's events, says it's
-  over (`item.woke`). A wait on an inbox's events listens to the board's log
-  as well as the reader's own session, and takes in each post as it lands,
-  with the access its request began with. A reader nothing was written for
-  yet starts just before the first message they wrote or that names them,
-  which the board's tables find, and where the tables are when there's
-  neither: a made-up profile's request reads none of the log and writes
-  nothing. The board's own code writes as
-  `board:client`, and each `as(profile)` there is a principal of its own:
-  nothing is under `board:client`.
+  and how far the board's log has been gone through for them. Each inbox
+  request first goes through the board's log from there to its head, 200
+  events at a time, and looks at each post once. One of the reader's own
+  follows its thread and reads their item for it up to itself. Any other is
+  theirs when it mentions them, when they follow its thread, or when a channel
+  they follow covers it. One whose channel the caller's principal may read now
+  moves into `reader:<actor>` (`item.arrived`), with the time it was written,
+  under an ID derived from the reader and the post, so two requests at once
+  add it once. One it may not is passed over, and nothing is kept of it.
+  Then the request says how far it got (`log.taken`), with the follows its
+  reader's posts and mentions began: of two requests that say so, the further
+  stands. A stretch under 200 events with nothing of the reader's, and nothing
+  passed over, is said by no write, and their next request goes through it
+  again: a post that isn't a reader's writes nothing for them, a reader who is
+  waiting included. A follow, or its end, is written once the log has been
+  gone through and its place said, so it holds for what's looked at after it.
+  So a post that has answered is in an inbox as soon as its reader asks, and
+  what a caller can't read never touches the session their cursor counts.
+  Every request takes in what its principal may read by the board's grants as
+  they are then, whatever narrows it and whenever it began, and its own reads
+  hide what it can't. What a reader does (`item.added`, `item.removed`,
+  `item.read`, `item.unread`, `item.snoozed`, a follow, an unfollow) they
+  append themselves. Nothing times a snooze: whoever reads next, or is waiting
+  on the inbox's events, says it's over (`item.woke`). A wait on an inbox's
+  events listens to the board's log as well as the reader's own session, and
+  takes in each post as it lands, and shows with the access its request began
+  with: what a grant made meanwhile lets in is taken in, and shows at its
+  reader's next request. A reader nothing was written for yet starts just
+  before the first message they wrote or that names them, which the board's
+  tables find, and where the tables are when there's neither: a made-up
+  profile's request reads none of the log and writes nothing. The board's own
+  code writes as `board:client`, and each `as(profile)` there is a principal
+  of its own: nothing is under `board:client`.
 - **`vercel()`** answers every inbox method 501 `not_supported` until Vercel's
   API keeps inboxes, and then maps them onto it.
 - **`http()`** passes them to the board it uses, as every method.
@@ -4599,7 +4600,10 @@ tests check.
   for longer misses what was written before that. And one that can't go
   through a long stretch in one request has no way yet to say a page is
   behind.
-- What's set aside for a reader who's never let in stays, a record each.
+- An inbox is one actor's, and what a request passes over is passed over for
+  every caller of that actor: of two runs of one workflow that different
+  grants let in, the one that reads less passes over what the other could
+  have read.
 - A deleted message still counts as unread until its item is read.
 - An edit that adds a mention reaches no one: only a post arrives.
 - A first request looks for where to start in messages as they read then, not

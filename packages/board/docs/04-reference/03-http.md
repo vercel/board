@@ -626,11 +626,11 @@ to the first message they wrote or that names them.
   task's changes add nothing.
 - **A message kept on the board (`noSync`) arrives like any other.** `noSync`
   keeps it off synced platforms, and says nothing of whose inbox it's for.
-- **An item shows only where its reader may read.** A message that's theirs,
-  from a channel the request can't read, is set aside: it's in no answer and
-  moves no cursor of theirs, and their first request that may read it takes
-  it in. What a caller can't read is 404 `message_not_found` to add, read,
-  snooze, remove, or follow.
+- **An item shows only where its reader may read.** A message written where
+  its reader can't read when their inbox looks at it isn't theirs: it's in no
+  answer, moves no cursor of theirs, and stays out once they're let in. What a
+  caller can't read is 404 `message_not_found` to add, read, snooze, remove,
+  or follow.
 - **Platform users have no inbox.**
 
 A server that answers this protocol itself reads who a text mentions as a
