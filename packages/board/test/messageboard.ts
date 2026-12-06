@@ -2767,11 +2767,15 @@ function fakeBoard(shared: Shared, boardId: string) {
     }
   }
 
-  /** The actors the messages of a read's answer mention by ID, as board reads a mention: outside code, and no email. */
+  /**
+   * The actors a read's answer mentions by ID, in the messages Vercel's API reads for them: the first and latest of each
+   * thread in a list, a thread's messages and its first, a message alone, and each change's. As board reads a mention:
+   * outside code, and no email.
+   */
   const mentionedIn = (read: { threads?: any[]; thread?: any; messages?: any[]; message?: any; events?: any[] }): string[] =>
     [
-      ...(read.threads ?? (read.thread ? [read.thread] : [])).flatMap((t) => [t.rootMessage, t.latestMessage]),
-      ...(read.messages ?? (read.message ? [read.message] : [])),
+      ...(read.threads ?? []).flatMap((t) => [t.rootMessage, t.latestMessage]),
+      ...(read.messages ? [...read.messages, read.thread?.rootMessage] : read.message ? [read.message] : []),
       ...(read.events ?? []).map((change) => change.currentMessage),
     ].flatMap((m) => (m ? mentionedActors(m.text) : []))
   /** A request to this board, at `rest` under `/boards/:id`, from a caller who may use it. */
