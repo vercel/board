@@ -4559,8 +4559,21 @@ and names `vb sources <word> events`.
   profile's request reads none of the log and writes nothing. The board's own
   code writes as `board:client`, and each `as(profile)` there is a principal
   of its own: nothing is under `board:client`.
-- **`vercel()`** answers every inbox method 501 `not_supported` until Vercel's
-  API keeps inboxes, and then maps them onto it.
+- **`vercel()`** maps them onto Vercel's API, which keeps a team board's
+  inboxes and fills each as `local()` does, when its reader asks: a message
+  is named in the route's path (`…/me/inbox/items/<message>`), and a follow by
+  what it follows (`…/follows/channels`, `…/follows/threads/<message>`). It
+  differs from a local board where its storage does:
+  - **Nothing says a snooze ran out.** A list shows the item again once its
+    time comes, but no event tells it, so a wait isn't woken by it.
+  - **Followed channels list in no order of their names.**
+  - **An inbox keeps its changes for 30 days:** a cursor older than that gets
+    410 `cursor_expired`, and its reader lists the inbox again.
+  - **The API holds a read of an inbox's events for 25 seconds:** a longer
+    `wait` asks again from where each read stopped.
+  - **`unread` counts the whole inbox,** where a local board counts what the
+    caller may read: a caller narrowed with `x-board-can` gets the count of
+    its profile's inbox, the items it can't list among them.
 - **`http()`** passes them to the board it uses, as every method.
 - **A backend that keeps no inboxes** answers 501 `no_inbox`, which the kit
   reports as not kept here.
