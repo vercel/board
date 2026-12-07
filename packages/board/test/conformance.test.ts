@@ -86,6 +86,10 @@ const CROSS_TEAM = ['lets a project on another team in, in its environments', "g
 /** The tasks check that sends headers of its own: a profile, narrowed to no `manage`. */
 const TASKS_OWNED = 'lets a profile change only the tasks it made, and its principal all of them'
 const OWN_PROFILES = ['keeps a task assigned to a profile for that actor alone', "this handle's profiles are principals of their own, so none is its principal's actor"]
+/** The inbox checks, which a board's own code skips too: what a run posts is kept on the board, and reaches only a profile's inbox. */
+/** The inbox checks a board's own handle skips: its profiles are principals of their own, and it sends no headers. */
+const INBOX_NAMED = "names an item by any message of its thread, and answers 404 for a message that names none, or that its reader can't read"
+const INBOX_APART = ["keeps a profile's inbox apart from its principal's", "this handle's profiles are principals of their own, so none has an inbox beside its principal's"]
 /** And one no run can check: shut out by a lock, it couldn't lift the lock after. */
 /** The check a run nothing locks out skips: the board's own code here, and a board's owner. */
 const NEVER_LOCKED_OUT = ["refuses a grant its maker couldn't take back, unless it says lockMeOut", "nothing locks this run out of a channel, so no grant it makes is a lockout: it owns the board, or it's the board's own code"]
@@ -172,8 +176,14 @@ describe('the conformance kit', () => {
     expect(report).toMatchObject({ ok: true, url: BOARD_URL })
     // Every grant it made is gone, the ones that closed a pattern to everyone included.
     expect((await client.grants()).map((grant) => grant.id)).toEqual(['g1', 'g2', 'g3'])
-    expect([...new Set(report.checks.map((check) => check.group))]).toEqual(['core', 'paging', 'search', 'schedules', 'tasks', 'grants', 'schemas', 'attachments', 'watchers', 'sync'])
+    expect([...new Set(report.checks.map((check) => check.group))]).toEqual(['core', 'paging', 'search', 'schedules', 'tasks', 'inbox', 'grants', 'schemas', 'attachments', 'watchers', 'sync'])
     expect(report.checks.filter((check) => check.group === 'tasks').map((check) => check.status)).toEqual(Array.from({ length: 24 }, () => 'passed'))
+    expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 10 }, () => 'passed'))
+    // Its reader's inbox is as it found it: nothing in it, and nothing followed.
+    const reader = client.as('conformance')
+    expect((await reader.inbox.items({ snoozed: true })).items).toEqual([])
+    expect((await reader.inbox.items()).items).toEqual([])
+    expect((await reader.inbox.follows()).follows).toEqual([])
     const { messages } = await client.channel('conformance').messages({ limit: 500 })
     expect(messages.filter((message) => !message.deleted)).toEqual([])
     // Every task it made went with its root: none is left open, and none still wears a state.
@@ -185,7 +195,8 @@ describe('the conformance kit', () => {
     const team = testBoard({ scheduler: fakeQueue().scheduler })
     const report = await conformance(team)
     // The board's own code needs no grant to keep it in what it closes, and no proxy narrows it. Each
-    // of its profiles is a principal of its own there, so none is an actor a task of its own could be for.
+    // of its profiles is a principal of its own there, so none is an actor a task of its own could be for,
+    // and none has an inbox beside its principal's. The rest of the inbox checks run: another actor reads.
     expect(skipped(report)).toEqual([
       [NARROWED[0], NO_CAN],
       ...HEADERS.map((name) => [name, NO_HEADERS]),
@@ -193,6 +204,8 @@ describe('the conformance kit', () => {
       [TASKS_OWNED, NO_HEADERS],
       [NARROWED[1], NO_CAN],
       [NARROWED[2], NO_CAN],
+      INBOX_APART,
+      [INBOX_NAMED, NO_HEADERS],
       NO_ROLES,
       NO_APPS,
       ...GRANTS_NARROWED.map((name) => [name, NO_CAN]),
@@ -420,14 +433,14 @@ describe('the conformance kit', () => {
       const before = await registered()
       const report = await conformance(asV0, narrowedV0)
       // What registers is skipped; noSync, an account lookup, and a narrowed caller's refused registration register nothing.
-      expect(watcherStatuses(report)).toEqual(['skipped', 'skipped', 'passed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'passed', 'skipped'])
+      expect(watcherStatuses(report)).toEqual(['skipped', 'skipped', 'passed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'passed', 'skipped'])
       expect(await registered()).toEqual(before)
     }
     // One with nothing in it is checked, and is left as it was.
     const empty = { owner: 'vercel:project:prj_v0:production', url: null, watch: {}, sync: [] }
     expect((await v0('POST', '/watchers', { watch: {} })).status).toBe(200)
     const report = await conformance(asV0, narrowedV0)
-    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
+    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
     expect(await registered()).toEqual([empty])
   })
 
@@ -438,7 +451,7 @@ describe('the conformance kit', () => {
     const narrowedV0 = { withCan: withCan(older, () => deploymentToken('v0', 'prj_v0', 'production')) }
     const watching = { url: null, watch: { fix: { tail: 'feedback' } }, sync: [] }
     expect((await v0('POST', '/watchers', watching)).status).toBe(200)
-    expect(watcherStatuses(await conformance(asV0, narrowedV0))).toEqual(['skipped', 'skipped', 'passed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'passed', 'skipped'])
+    expect(watcherStatuses(await conformance(asV0, narrowedV0))).toEqual(['skipped', 'skipped', 'passed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'passed', 'skipped'])
     expect((await v0('GET', '/watchers')).body.watchers).toMatchObject([watching])
     // An empty one fails the check, since the board took the path, and is left as it was.
     expect((await v0('POST', '/watchers', { watch: {} })).status).toBe(200)
@@ -454,12 +467,12 @@ describe('the conformance kit', () => {
     const v0 = caller(byPath, await deploymentToken('v0', 'prj_v0', 'production'))
     expect((await v0('POST', '/watchers', { path: '/api/board', watch: {} })).status).toBe(200)
     const report = await conformance(await clientAs(byPath, () => deploymentToken('v0', 'prj_v0', 'production')), { withCan: withCan(byPath, () => deploymentToken('v0', 'prj_v0', 'production')) })
-    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
+    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
     expect((await v0('GET', '/watchers')).body.watchers).toMatchObject([{ url: null, path: '/api/board', watch: {} }])
     // A person's token names no project to wake.
     const personal = wakingByPath(testBoard({ scheduler: fakeQueue().scheduler }).fetch)
     const person = await conformance(await clientOf(personal), { withCan: withCan(personal) })
-    expect(watcherStatuses(person)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
+    expect(watcherStatuses(person)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
   })
 
   it("checks a preview's path with its branch, and gives the branch back", async () => {
@@ -467,7 +480,7 @@ describe('the conformance kit', () => {
     const preview = caller(byPath, await deploymentToken('v0', 'prj_v0', 'preview'))
     expect((await preview('POST', '/watchers', { path: '/api/board', branch: 'jb/watchers', watch: {} })).status).toBe(200)
     const report = await conformance(await clientAs(byPath, () => deploymentToken('v0', 'prj_v0', 'preview')), { withCan: withCan(byPath, () => deploymentToken('v0', 'prj_v0', 'preview')) })
-    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
+    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
     expect((await preview('GET', '/watchers')).body.watchers).toMatchObject([{ url: null, path: '/api/board', branch: 'jb/watchers', watch: {} }])
   })
 
@@ -537,6 +550,8 @@ describe('the conformance kit', () => {
       ['attachments', 'skipped', 'not kept here: this board keeps no files'],
       ['attachments', 'skipped', 'not kept here: this board keeps no files'],
       ['attachments', 'skipped', 'not kept here: this board keeps no files'],
+      // An import's copy of a linked message's file is a file too.
+      ['sync', 'skipped', 'not kept here: this board keeps no files'],
     ])
   })
 
@@ -824,6 +839,30 @@ describe('the conformance kit', () => {
       return queueing.fetch(new Request(request, { body: JSON.stringify({ ...body, events }) }))
     }
     expect(inboxCheck(await conformance(await clientOf(renamed)))).toMatchObject({ status: 'failed', detail: 'the events leased once both are acked: expected 0, got 1' })
+  })
+
+  it('fails a board that drops the person a sync says a platform user is, or keeps one an import of theirs no longer names', async () => {
+    const personCheck = (report: Awaited<ReturnType<typeof conformance>>) => report.checks.find((check) => check.name.startsWith('shows the person a sync says a platform user is'))
+    // A board that shows an author as it did before: no one beside them.
+    const dropping = broken(testBoard({ scheduler: fakeQueue().scheduler }).fetch, { body: (text) => text.replace(/,"person":"[^"]*"/g, '') })
+    expect(personCheck(await conformance(await clientOf(dropping)))).toMatchObject({ status: 'failed', detail: `the author's person, as the import said: expected "vercel:user:conformance", got undefined` })
+    // A board that keeps who a user was once told to be: an import of theirs that names no one changes nothing.
+    // `only`: it keeps them through that kind of import alone, and hears every other.
+    const sticky = (only?: string): Fetch => {
+      const keeping = testBoard({ scheduler: fakeQueue().scheduler })
+      const told = new Map<string, string>()
+      return async (request) => {
+        if (request.method !== 'POST' || !new URL(request.url).pathname.endsWith('/sync/imports')) return keeping.fetch(request)
+        const body = (await request.json()) as { op: string; author: { id: string; person?: string } }
+        if (body.author.person) told.set(body.author.id, body.author.person)
+        const person = only === undefined || body.op === only ? told.get(body.author.id) : undefined
+        return keeping.fetch(new Request(request, { body: JSON.stringify({ ...body, author: { ...body.author, ...(person ? { person } : {}) } }) }))
+      }
+    }
+    expect(personCheck(await conformance(await clientOf(sticky())))).toMatchObject({ status: 'failed', detail: `the author's person once an import of theirs names none: expected undefined, got "vercel:user:conformance"` })
+    // A board that hears who a user is only from an import that brings text: a change to a message's links, or its delete, says nothing there.
+    for (const change of ['links', 'delete'])
+      expect(personCheck(await conformance(await clientOf(sticky(change))))).toMatchObject({ status: 'failed', detail: `their person once a ${change} import of theirs names none: expected undefined, got "vercel:user:conformance"` })
   })
 
   it('skips the @sync check for a token that syncs elsewhere, but not where the kit posts', async () => {

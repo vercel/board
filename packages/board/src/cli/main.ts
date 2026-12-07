@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { parseArgs } from 'node:util'
-import { CHANNELS_LIMIT_MAX, GRANT_BATCH_MAX, THREADS_LIMIT_DEFAULT, THREADS_LIMIT_MAX, type GrantInput, type Me, type MessageView } from '../api/routes.ts'
+import { CHANNELS_LIMIT_MAX, GRANT_BATCH_MAX, THREADS_LIMIT_DEFAULT, THREADS_LIMIT_MAX, type FollowView, type GrantInput, type InboxEventView, type InboxItemView, type Me, type MessageView } from '../api/routes.ts'
 import { everyChannel } from '../client/channels.ts'
 import { mentionValue, withMentions } from '../api/tail.ts'
 import { BoardError, type ClaimedTask, type Filters, type ProfileOption, type TaskInBatch, type Written } from '../client/client.ts'
@@ -10,7 +10,7 @@ import type { Mentioned } from '../contract/mentions.ts'
 import { createTasksInChunks, TasksInChunksError } from '../client/chunks.ts'
 import { boardUrl, connect, environmentProfile, handFetch, handLogin, handToken, PASSED, vercelProjectFile } from '../client/node.ts'
 import { http } from '../backend-http/index.ts'
-import { credentialed, credentialSource, handTeam, vercel } from '../backend-vercel/index.ts'
+import { credentialed, credentialSource, handProgram, handTeam, vercel } from '../backend-vercel/index.ts'
 import { board as boardAt, type Board } from '../server/index.ts'
 import { isBoardName } from '../server/board.ts'
 import { apiThreadRoot, isApiMessageId } from '../server/backend-vercel.ts'
@@ -23,7 +23,7 @@ import { explainPrincipalOf, explanationLine, GrantMisuse, grantCanOf, KINDS, pa
 import { formatSchema, formatSchemas } from './schemas.ts'
 import { parseSchemaId } from '../contract/data-schemas.ts'
 import { block } from '../contract/blocks.ts'
-import { actorName, claimLine, formatAccess, formatConformance, formatEvent, formatGrants, grantRow, formatSchedule, formatTasks, mentionedIn, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
+import { actorName, claimLine, formatAccess, formatConformance, formatEvent, formatFollows, formatGrants, formatInbox, inboxShown, grantRow, formatManagedSync, formatSchedule, formatTasks, mentionedIn, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
 import { fileClaims, memoryClaims, tokenClaims, type Claims } from './claims.ts'
 import { runCommand } from './run.ts'
 import { AGENTS, allowRules, cliOf, disallow, installedHook, tilde, uninstallHook, type HookAgent } from './hooks.ts'
@@ -60,17 +60,18 @@ function rerun(...extra: string[]): string[] {
   return [...cli(), ...(at === -1 ? [...typed, ...extra] : [...typed.slice(0, at), ...extra, ...typed.slice(at)])]
 }
 
-/** A command line without `options` and their values: a bare `--mentions` has none, so what follows it stays. */
+/** Whether `arg`, typed right after `option`, is its value: a flag such as `--unread` takes none, and neither does a bare `--mentions`. */
+const valueOf = (option: string, arg: string): boolean => {
+  const declared = (OPTIONS as Record<string, { type: string; optionalValue?: true }>)[option.slice(2)]
+  return declared?.type !== 'boolean' && !(declared?.optionalValue && arg.startsWith('-'))
+}
+
+/** Whether `arg` is the short `option` with its value on it, as `-n5` is `-n 5`. */
+const attached = (option: string, arg: string): boolean => /^-[^-]$/.test(option) && arg.length > 2 && arg.startsWith(option)
+
+/** A command line without `options` and their values: what follows one that took no value stays. */
 const without = (argv: string[], ...options: string[]): string[] =>
-  argv.filter(
-    (arg, at) =>
-      !options.some(
-        (option) =>
-          arg === option ||
-          arg.startsWith(`${option}=`) ||
-          (argv[at - 1] === option && !((OPTIONS as Record<string, { optionalValue?: true }>)[option.slice(2)]?.optionalValue && arg.startsWith('-'))),
-      ),
-  )
+  argv.filter((arg, at) => !options.some((option) => arg === option || arg.startsWith(`${option}=`) || attached(option, arg) || (argv[at - 1] === option && valueOf(option, arg))))
 
 /**
  * This run's command line without `options`, with `extra` in their place: both before any `--`,
@@ -314,7 +315,8 @@ function parse(argv: string[]) {
   if (foreign) throw foreignOption(foreign.name, word!)
   // And one only another task verb takes (`tasks complete --file`, a plan's for `tasks create`), which
   // that verb would drop. grants says itself where each of its subcommands' options goes.
-  const sub = word === 'tasks' ? subcommandOf(word) : undefined
+  // An inbox verb's too, and the list's own: `inbox --until` would snooze nothing, and `inbox follow --unread` list nothing.
+  const sub = word === 'tasks' || word === 'inbox' ? subcommandOf(word) : undefined
   const theirs = sub && new Set([...sub.options, ...(sub.filters ? filterOptions : []), ...globalOptions].map((option) => option.name))
   const elsewhere = theirs && ordered.find((option) => !theirs.has(option.name))
   if (elsewhere)
@@ -322,6 +324,9 @@ function parse(argv: string[]) {
       reason: 'unknown_option',
       next: [{ instruction: 'See all options', argv: [...cli(), word!, sub.name, '--help'] }],
     })
+  const lists = word === 'inbox' && !sub ? new Set([...specOf(word)!.options, ...globalOptions].map((option) => option.name)) : undefined
+  const verbs = lists && ordered.find((option) => !lists.has(option.name))
+  if (verbs) throw foreignOption(verbs.name, word!)
   // What was found is what runs. A command's own reading of an option can leave another word first
   // (`--claim delete tasks`: a value until `tasks` is found, none after), and whoever screened the
   // command, as vb() does for the ones it refuses, screened the one found.
@@ -360,7 +365,6 @@ function foreignOption(name: string, word: string): Failed {
   const renamed = renamedOption(name, word, typed)
   if (renamed) return renamed
   if (name === 'text' && TEXT.has(word)) return usage(`--text is a filter for read, tail, and wait. ${word} takes its text as an argument, in quotes.`)
-  if (name === 'sync' && word === 'schedule') return usage("Can't use --sync with schedule. A schedule posts where you point it.")
   if (name === 'attach' && word === 'edit') return usage("edit can't attach files: reply with the file instead.", { reason: 'unknown_option', next: [{ instruction: 'Reply with it', argv: [...cli(), 'reply', '<ID>', '<TEXT>', '--attach', '<FILE>'] }] })
   return usage(`Unknown option --${name} for ${named()} ${word}.`, { reason: 'unknown_option', next: [{ instruction: 'See all options', argv: [...cli(), word, '--help'] }] })
 }
@@ -901,7 +905,11 @@ function doing(): string {
     case 'typing':
       return `show typing in ${ref(a)}`
     case 'sync':
-      return b === undefined ? `list where ${ref(a)} is synced` : `sync ${ref(a)} with ${b}`
+      if (a === 'remove') return `remove sync ${b ?? ''}`.trimEnd()
+      // One word is a message, and two are a channel and what the board syncs it with.
+      return b === undefined ? `list where ${ref(a)} is synced` : `sync ${a} with ${b}`
+    case 'syncs':
+      return a === undefined ? 'list syncs' : `list ${a}'s syncs`
     case 'schedule':
       return a === 'cancel' ? `cancel schedule ${b}` : `schedule a message in ${message ? ref(a) : (a ?? 'a channel')}`
     case 'channels':
@@ -927,11 +935,19 @@ function doing(): string {
     case 'schemas':
       return a === 'create' ? `register schema ${b ?? ''}`.trimEnd() : a === 'inspect' ? `read schema ${b ?? ''}`.trimEnd() : 'list schemas'
     case 'sources':
-      return b === undefined ? 'list sources' : `${b} ${c ?? 'it'} on ${a}`
+      return b === undefined ? 'list sources' : b === 'events' ? `read ${a}'s events` : `${b} ${c ?? 'it'} on ${a}`
     case 'download':
       return `download ${a ?? 'the attachment'}`
-    case 'inbox':
-      return `read ${a}'s inbox`
+    case 'inbox': {
+      const whose = flags.as ? `${flags.as}'s` : 'your'
+      if (a === undefined) return flags.wait !== undefined ? `wait on ${whose} inbox` : `read ${whose} inbox`
+      if (a === 'follows') return `list what ${flags.as ?? 'you'} ${flags.as ? 'follows' : 'follow'}`
+      const what = b === undefined ? 'it' : isMessageRef(b) ? ref(b) : b
+      if (a === 'add') return `add ${what} to ${whose} inbox`
+      if (a === 'remove') return `remove ${what} from ${whose} inbox`
+      if (a === 'mark') return `mark ${what} ${flags.unread ? 'unread' : 'read'}`
+      return `${a} ${what}`
+    }
     case 'tail':
       return `follow ${a ?? 'the board'}`
     case 'wait':
@@ -954,10 +970,14 @@ function missing(): string | undefined {
   const [a, b] = args
   if (a === undefined) return undefined
   if (command === 'read' && /^https?:\/\//i.test(a)) return "that link's message on this board"
+  if (command === 'sync' && a === 'remove') return b === undefined ? undefined : `sync ${b}`
+  // A channel and its source: nothing there is a message.
+  if (command === 'sync' && b !== undefined) return undefined
   if (ON_MESSAGE.has(command) || (['read', 'post', 'schedule'].includes(command) && isMessageRef(a))) return `message ${ref(a)}`
   if (command === 'schedule' && a === 'cancel' && b !== undefined) return `schedule ${b}`
   // A task is its thread: one that isn't there is a message that isn't.
   if (command === 'tasks' && TASK_VERBS.has(a) && b !== undefined && isMessageRef(b)) return `message ${ref(b)}`
+  if (command === 'inbox' && INBOX_VERBS.has(a) && b !== undefined && isMessageRef(b)) return `message ${ref(b)}`
   if (command === 'grants' && (a === 'revoke' || a === 'update') && b !== undefined) return `grant ${b}`
   if (command === 'schemas' && a === 'inspect' && b !== undefined) return `schema ${b}`
   if (command === 'download') return `attachment ${a}`
@@ -1023,6 +1043,7 @@ function failureOf(error: unknown): Failure {
         return own('usage', 'invalid_arguments', [helpRecovery()])
       case 'wrong_audience':
       case 'redirected':
+      case 'not_a_board':
         return own('usage', 'wrong_url')
       case 'too_large':
         return { ...own('limit', 'payload_too_large'), message: `Can't ${doing()}. ${sentence(message)}` }
@@ -1123,6 +1144,14 @@ function failureOf(error: unknown): Failure {
   // A token that expired or was revoked: logging in again fixes it, where a grant changes nothing.
   if (status === 403 && code === 'invalid_token') return theirs('auth', 'login_required', "The board didn't accept your credentials: they expired or were revoked.", loginRecoveries())
   if (status === 403) return theirs('permission', 'permission_denied', `You can't ${doing()}.`, refusedRecoveries())
+  // A message that's there, and names no item of this inbox: adding it is what puts one there.
+  if (status === 404 && code === 'not_in_inbox' && current.command === 'inbox' && current.args[1] !== undefined)
+    return {
+      ...theirs('not_found', code, `${ref(current.args[1])} isn't in ${whoseInbox()} inbox.`, [
+        { instruction: 'Add it', argv: [...cli(), 'inbox', 'add', current.args[1].replace(/^#/, ''), ...onThisBoard()] },
+      ]),
+      details: [],
+    }
   if (status === 404) {
     const thing = missing()
     // What it names says it, and the board's "message not found: 812" says no more.
@@ -1159,7 +1188,11 @@ function failureOf(error: unknown): Failure {
       { instruction: wait !== undefined ? `Wait ${waitFor(wait)}, then run it again` : 'Wait a minute, then run it again' },
     ])
   if (status === 501) return theirs('platform', specific('not_supported'), `Can't ${doing()}. This board doesn't support it.`, unsupportedRecoveries())
-  if (code === 'unreachable') return theirs('network', 'network_error', "Couldn't reach the board.")
+  // No answer at all: as often a sandbox without network access as a board that's down, and nothing here tells them apart.
+  if (code === 'unreachable')
+    return theirs('network', 'network_error', "Couldn't reach the board.", [
+      { instruction: 'Check that this machine can reach it (a sandbox may block network access), then run it again' },
+    ])
   return theirs('platform', 'api_error', `Failed to ${doing()}.`)
 }
 
@@ -1195,8 +1228,8 @@ const UNINDEXED = ['--by', '--mentions', '--source', '--text']
 
 /**
  * What to run instead of what a board answered 501 to, by what this run asked for: the same without
- * the part a board may not do (a read's search filters or its every channel, a post's `--sync`, a
- * schedule's files). Nothing when it asked for none of them.
+ * the part a board may not do (a read's search filters or its every channel, a schedule's files).
+ * Nothing when it asked for none of them.
  */
 function unsupportedRecoveries(): Recovery[] {
   const { command, args } = current
@@ -1217,7 +1250,6 @@ function unsupportedRecoveries(): Recovery[] {
       { instruction: whole ? `Read one channel at a time${filtered.length ? `, without ${filtered.join(' or ')}` : ''}` : `Read it without ${filtered.join(' or ')}, and look through it`, argv },
     ]
   }
-  if ((command === 'post' || command === 'reply') && given('--sync')) return [{ instruction: 'Post it without --sync', argv: rerunWithout(['--sync']) }]
   if (command === 'schedule' && given('--attach')) return [{ instruction: 'Schedule the text without its files', argv: rerunWithout(['--attach']) }]
   return []
 }
@@ -1761,11 +1793,6 @@ async function run(command: string | undefined, args: string[]): Promise<number>
       if (!target) throw usage('Missing the channel or message to post to.', { reason: 'missing_arguments' })
       oneText('post', target, args.slice(2))
       const re = isMessageRef(target) ? messageId(target) : undefined
-      if (re !== undefined && flags.sync?.length)
-        throw usage("Can't use --sync on a reply. It syncs whole threads.", {
-          next: [{ instruction: 'Sync the thread instead', argv: [...cli(), 'sync', re, '<TARGET>'] }],
-        })
-      if (flags.sync?.length && flags['no-sync']) throw usage("Can't use --sync with --no-sync.")
       if (re === undefined && flags.after !== undefined)
         throw usage("Can't use --after on a new thread. It's for replies: the thread's newest message.")
       const board = client()
@@ -1779,7 +1806,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         ...(flags['no-sync'] ? { noSync: true } : {}),
       }
       const message = re === undefined
-        ? await board.post(target, { ...options, ...(flags.sync?.length ? { sync: flags.sync } : {}) })
+        ? await board.post(target, options)
         : await board.reply(re, { ...options, ...(flags.after !== undefined ? { after: messageId(flags.after) } : {}) })
       printMessage(message)
       return 0
@@ -2060,17 +2087,67 @@ async function run(command: string | undefined, args: string[]): Promise<number>
       return 0
     }
 
+    case 'syncs': {
+      const list = await client().syncs(args[0] !== undefined ? { channel: args[0] } : {})
+      if (flags.json) return result({ syncs: list }), 0
+      out(list.length ? list.map(formatManagedSync).join('\n') : 'no syncs')
+      return 0
+    }
+
     case 'sync': {
-      const id = messageId(args[0])
-      if (!args[1]) {
-        const { targets } = await client().sync(id)
-        if (flags.json) return result({ targets }), 0
-        out(targets.length ? formatSynced(targets) : 'not synced anywhere')
-        return 0
+      if (args[0] === 'remove') {
+        if (!args[1]) throw usage(`Missing the sync to remove: its ID, as \`${named()} syncs\` shows it.`, { reason: 'missing_arguments' })
+        const removed = await client().removeSync(args[1])
+        if (flags.json) return result({ sync: removed, outcome: 'removed' }), 0
+        return out(`removed ${formatManagedSync(removed)}`), 0
       }
-      const synced = await client().sync(id, args[1])
-      if (flags.json) result({ ...synced, outcome: synced.attached ? 'synced' : 'unchanged' })
-      else out(synced.attached ? `synced with ${synced.target}` : `already synced with ${synced.target}`)
+      // One word is always a message: a channel's syncs are `syncs`'s to list, so a message's ID mistyped is a message
+      // that isn't there, never a channel with no syncs. Two words are a channel and what the board syncs it with.
+      if (args[1] !== undefined) {
+        const channel = args[0]!
+        // A message, whole or cut short, is never taken for a channel: a sync is of a channel, and no thread has one of its own.
+        if (isMessageRef(channel) || partialApiId(channel))
+          throw usage(`${ref(channel)} is a message, and a board syncs a channel: ${named()} sync <channel> slack/vercel:#channel.`, {
+            reason: 'invalid_arguments',
+            next: [{ instruction: 'See where its thread is synced', argv: [...cli(), 'sync', channel] }],
+          })
+        // A Slack channel through a Slack app, named as a connector is: `slack/vercel:#alerts` is through Vercel's.
+        // The app is sent as it's typed: which ones the board mirrors through is the board's to say.
+        const mirrored = /^(slack\/[^\s/:]+):(.+)$/.exec(args[1])
+        if (!mirrored) throw usage(`${args[1]} isn't something a board syncs a channel with: slack/vercel:#channel.`, { reason: 'invalid_arguments' })
+        const board = client()
+        const made = await board
+          .createSync({
+            channel,
+            source: 'slack',
+            slack: { app: mirrored[1]!, channel: mirrored[2]!, ...(flags.workspace ? { workspace: flags.workspace } : {}) },
+          })
+          .catch(async (error: unknown) => {
+            // A sync is of a channel that's there, and no channel is made for one: a name mistyped says which it may have meant.
+            if (!(error instanceof BoardError) || error.code !== 'channel_not_found') throw error
+            const guess = closestChannel(channel, (await everyChannel(board)).map((c) => c.path))
+            throw new Failed({
+              class: 'not_found',
+              reason: 'channel_not_found',
+              message: `Couldn't find channel ${channel}.${guess ? ` Did you mean ${guess}?` : ''}`,
+              details: ["A sync is of a channel that's there: none is made for it."],
+              next: [{ instruction: 'Make the channel', argv: [...cli(), 'channels', 'create', channel] }],
+            })
+          })
+        // One that waits on its source, as a Slack channel that has yet to agree, says so in place of `syncing`.
+        if (flags.json) return result({ sync: made, outcome: made.state === 'active' ? 'synced' : made.state }), 0
+        return out(made.state === 'active' ? `syncing ${formatManagedSync(made)}` : formatManagedSync(made)), 0
+      }
+      // A channel's name alone: its syncs have a list of their own. An ID cut short is still a message that isn't there.
+      if (args[0] !== undefined && !isMessageRef(args[0]) && !partialApiId(args[0]))
+        throw usage(`${args[0]} isn't a message: ${named()} sync <message> says where its thread is synced.`, {
+          reason: 'invalid_arguments',
+          next: [{ instruction: "List a channel's syncs", argv: [...cli(), 'syncs', args[0]] }],
+        })
+      const id = messageId(args[0])
+      const { targets } = await client().sync(id)
+      if (flags.json) return result({ targets }), 0
+      out(targets.length ? formatSynced(targets) : 'not synced anywhere')
       return 0
     }
 
@@ -2106,20 +2183,20 @@ async function run(command: string | undefined, args: string[]): Promise<number>
     }
 
     case 'inbox': {
-      const key = args[0]
-      if (!key) throw usage('Missing the sync entry whose inbox to read, such as slack.', { reason: 'missing_arguments' })
-      const events = await client().inbox(key, {
-        ...(args[1] ? { channel: args[1] } : {}),
-        ...(flags.limit ? { limit: Number(flags.limit) } : {}),
-      })
-      if (flags.json) return result({ events }), 0
-      if (events.length === 0) return out('no events'), 0
-      for (const entry of events) {
-        const event = entry.event as { kind: string; thread: string; text?: string; type?: string; emoji?: string; author?: { handle: string } }
-        const detail = event.text ?? event.type ?? event.emoji ?? ''
-        out(`${entry.createdAt}  ${entry.channel}  ${event.kind}  ${event.author?.handle ?? ''}  ${detail.split('\n')[0]}`)
+      // Nothing after it, or one of its verbs. A sync entry's raw events, once `inbox <key>`, are `sources <key> events`.
+      const word = args[0]
+      if (word !== undefined && !INBOX_VERBS.has(word)) {
+        const guess = closest(word, [...INBOX_VERBS])
+        throw usage(`Unknown command ${word} for ${named()} inbox.${guess ? ` Did you mean ${guess}?` : ''}`, {
+          reason: 'unknown_command',
+          // A word near a verb is a slip. Any other is likely a sync entry's key, as `inbox <key>` once took.
+          next: [
+            ...(guess ? [] : [{ instruction: "For a sync entry's raw events", argv: [...cli(), 'sources', word, 'events', ...(args[1] ? [args[1]] : []), ...(flags.limit ? ['--limit', String(flags.limit)] : []), ...onThisBoard()] }]),
+            helpRecovery(),
+          ],
+        })
       }
-      return 0
+      return inbox(args)
     }
 
     case 'sources': {
@@ -2137,7 +2214,18 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         const label = joined.name ? `#${joined.name}` : joined.channel
         return out(joined.joined ? `joined ${label}` : `already in ${label}`), 0
       }
-      if (sub !== 'read' && sub !== 'join') throw usage(sub === undefined ? `Missing what to do with ${key}: read or join.` : `Unknown command ${sub} for ${named()} sources.`, { reason: sub === undefined ? 'missing_arguments' : 'unknown_command' })
+      if (sub === 'events') {
+        const events = await client().sourceEvents(key, { ...(target ? { channel: target } : {}), ...(flags.limit ? { limit: Number(flags.limit) } : {}) })
+        if (flags.json) return result({ events }), 0
+        if (events.length === 0) return out('no events'), 0
+        for (const entry of events) {
+          const event = entry.event as { kind: string; thread: string; text?: string; type?: string; emoji?: string; author?: { handle: string } }
+          const detail = event.text ?? event.type ?? event.emoji ?? ''
+          out(`${entry.createdAt}  ${entry.channel}  ${event.kind}  ${event.author?.handle ?? ''}  ${detail.split('\n')[0]}`)
+        }
+        return 0
+      }
+      if (sub !== 'read' && sub !== 'join') throw usage(sub === undefined ? `Missing what to do with ${key}: read, join, or events.` : `Unknown command ${sub} for ${named()} sources.`, { reason: sub === undefined ? 'missing_arguments' : 'unknown_command' })
       if (!target) throw usage(`Missing the channel, thread, or link to ${sub}.`, { reason: 'missing_arguments' })
       const read = await client().readSource(key, target, { ...(flags.limit ? { limit: Number(flags.limit) } : {}), ...(flags.after ? { after: String(flags.after) } : {}) })
       if (flags.json) return result(read), 0
@@ -2225,6 +2313,183 @@ function unknownCommand(command: string): Failed {
       { instruction: 'See all commands', argv: [...cli(), '--help'] },
     ],
   })
+}
+
+/** What `inbox` does to yours, by the word after it. */
+const INBOX_VERBS = new Set(['add', 'remove', 'mark', 'snooze', 'unsnooze', 'follow', 'unfollow', 'follows'])
+
+/** Whose inbox this run is on, as a line says it: `your`, or the profile it runs as. */
+const whoseInbox = () => (writesAs() ? `${writesAs()}'s` : 'your')
+
+/** `--until` on a snooze: a time `Date` reads, or how long from now (`3h`, `1d`), as ISO. */
+function snoozeUntil(value: string): string {
+  const found = /^(\d+(?:\.\d+)?)(s|m|h|d)$/.exec(value)
+  if (found) return new Date(Date.now() + Number(found[1]) * { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[found[2] as 's' | 'm' | 'h' | 'd']).toISOString()
+  const time = new Date(value)
+  if (Number.isNaN(time.getTime())) throw usage(`--until takes a time like 2026-10-08T09:00:00Z, or how long from now like 3h, and ${value} isn't one.`)
+  return time.toISOString()
+}
+
+/** What `inbox follow` and `unfollow` name: a thread by any message of it, or a channel, or with a trailing `/`, it and its subtree. */
+function followTarget(value: string | undefined, verb: string): { channel: string } | { thread: string } {
+  if (value === undefined) throw usage(`Missing what to ${verb}: a channel, a path prefix (www/), or a message's ID.`, { reason: 'missing_arguments' })
+  return isMessageRef(value) ? { thread: messageId(value) } : { channel: value }
+}
+
+/** `items` as rows, with who each row's text mentions by ID shown by handle: the caller, and whoever wrote none of it. */
+async function inboxRows(board: Board, items: InboxItemView[]): Promise<string> {
+  const me = await board.me()
+  const wrote = new Set(items.flatMap((item) => [item.first.by.actor, item.last.by.actor]))
+  const unnamed = mentionedIn(items.map(inboxShown)).filter((id) => !wrote.has(id) && id !== me.actor)
+  const handles = new Map([[me.actor, me.handle], ...(unnamed.length ? (await board.actors({ id: unnamed }).catch(() => [])).map((actor) => [actor.id, actor.handle] as [string, string]) : [])])
+  return formatInbox(items, { handles })
+}
+
+/** A follow as a line names it: `dev`, `www/`, or a thread by its ID. */
+const followed = (follow: FollowView) => (follow.channel !== undefined ? follow.channel : messageRef(follow.thread))
+
+/**
+ * `inbox`, and what follows it: your inbox's items, or with `--wait` its next change, and the verbs
+ * that change it. It's the inbox of whoever the run writes as: you, or with `--as`, that profile.
+ */
+async function inbox(args: string[]): Promise<number> {
+  const [verb, ...rest] = args
+  const board = client()
+  const extra = rest[verb === 'follows' ? 0 : 1]
+  if (extra !== undefined) throw usage(`${named()} inbox${verb ? ` ${verb}` : ''} takes ${verb === undefined || verb === 'follows' ? 'no more arguments' : 'one argument'}, and got ${extra} too.`)
+  if (verb === undefined) {
+    if (flags.unread && flags.read) throw usage('--unread and --read contradict each other: pass one.')
+    if (flags.wait !== undefined) {
+      for (const option of ['unread', 'read', 'snoozed', 'label', 'before', 'limit'] as const)
+        if (flags[option] !== undefined && flags[option] !== false && !(Array.isArray(flags[option]) && flags[option].length === 0)) throw usage(`--${option} is for the list: --wait answers the next thing to arrive, whatever it is.`)
+      const wait = seconds('wait')!
+      // In-process, calls run one at a time: one that waits holds the rest, so it needs a way to be stopped, as `wait` does.
+      if (io.board && !io.signal) throw usage('--wait holds every later call, as vb() runs one at a time: pass a signal.', { reason: 'not_available', next: [] })
+      const controller = new AbortController()
+      const stop = stopOn(controller)
+      // What arrives is what a wait is for: a message, or a snoozed item coming back. What its reader did to the
+      // inbox, here or in another session of theirs, is no news to them: it's passed over, and the wait goes on.
+      const deadline = Date.now() + wait * 1000
+      let after = flags.after
+      let event: Extract<InboxEventView, { type: 'inbox.item' }> | null = null
+      try {
+        // Where it starts, when it wasn't told: asked for first, so a wait that runs out says where the next one goes on from.
+        after ??= (await board.inbox.poll({ wait: 0 }, controller.signal)).cursor
+        for (let left = wait * 1000; left > 0 && event === null; left = deadline - Date.now()) {
+          const next = await board.inbox.wait({ after }, { timeout: left, signal: controller.signal })
+          if (!next) break
+          if (next.type === 'inbox.item' && (next.change === 'arrived' || next.change === 'woke')) event = next
+          else after = next.cursor
+        }
+      } catch (error) {
+        // Stopped while it asked: by Ctrl-C, or by whoever runs it in-process. That's no failure of the read.
+        if (!controller.signal.aborted) throw error
+      } finally {
+        stop.release()
+      }
+      if (!event) {
+        if (controller.signal.aborted) return stop.interrupted() ? 130 : 0
+        throw new Failed({
+          class: 'timeout',
+          reason: 'timeout',
+          message: `Nothing arrived in ${whoseInbox()} inbox within ${flags.wait}.`,
+          details: [flags.after === undefined ? '--wait sees only what arrives after it starts. For what is already there, list it.' : `Nothing arrived after ${flags.after}.`],
+          // From where this one stopped: what arrives before the next wait starts is that wait's.
+          next: [
+            ...(after !== undefined ? [{ instruction: 'Wait on from here', argv: rerunWithout(['--after'], '--after', after) }] : []),
+            { instruction: 'See what is there now', argv: [...cli(), 'inbox', ...onThisBoard()] },
+          ],
+        })
+      }
+      if (flags.json) result({ event })
+      else {
+        out(await inboxRows(board, [event.item]))
+        // One arrival a wait: this is where it stopped, so the next wait misses nothing after it.
+        out(`next: ${commandLine(rerunWithout(['--after'], '--after', event.cursor))}`)
+      }
+      return 0
+    }
+    if (flags.after !== undefined) throw usage('--after goes with --wait: it names where the last wait stopped.')
+    const page = await board.inbox.items({
+      ...(flags.unread ? { unread: true } : {}),
+      ...(flags.read ? { read: true } : {}),
+      ...(flags.snoozed ? { snoozed: true } : {}),
+      ...(flags.label?.length ? { label: flags.label } : {}),
+      ...(flags.before !== undefined ? { before: flags.before } : {}),
+      ...(flags.limit ? { limit: Number(flags.limit) } : {}),
+    })
+    if (flags.json) return result(page), 0
+    // A page can hold none and not be the last: a narrowed read looks at so many items and no more. Only the last one says there's nothing.
+    if (page.items.length > 0) out(await inboxRows(board, page.items))
+    else if (page.older === null) {
+      const which = flags.snoozed ? ' snoozed' : flags.unread ? ' unread' : flags.read ? ' read' : ''
+      out(flags.before === undefined ? `nothing${which} in ${whoseInbox()} inbox${flags.label?.length ? ` with ${flags.label.join(' ')}` : ''}` : 'no more')
+    }
+    // A command to paste for the page before, as `read` prints its own.
+    if (page.older !== null) out(`(more not shown: ${commandLine(rerunWithout(['--before'], '--before', page.older))})`)
+    // A page back from one isn't where the inbox is now. The newest says where a wait reads on from, as
+    // `read` does, so one that follows this list misses nothing that changed since: whatever it is, so
+    // without the list's filters.
+    if (flags.before === undefined) out(`\nnew since then: ${commandLine(rerunWithout(['--unread', '--read', '--snoozed', '--label', '--limit', '-n'], '--wait', '30m', '--after', page.cursor))}`)
+    return 0
+  }
+  if (verb === 'follows') {
+    const page = await board.inbox.follows({ ...(flags.before !== undefined ? { before: flags.before } : {}), ...(flags.limit ? { limit: Number(flags.limit) } : {}) })
+    if (flags.json) return result(page), 0
+    // A page can hold none and not be the last: its threads are all where the caller can't read now. Only the last one says there's nothing.
+    if (page.follows.length === 0 && page.older === null) return out(flags.before === undefined ? 'following nothing' : 'no more'), 0
+    if (page.follows.length > 0) out(formatFollows(page.follows))
+    if (page.older !== null) out(`(more not shown: ${commandLine(rerunWithout(['--before'], '--before', page.older))})`)
+    return 0
+  }
+  if (verb === 'follow' || verb === 'unfollow') {
+    const target = followTarget(rest[0], verb)
+    if (verb === 'follow') {
+      const follow = await board.inbox.follow(target)
+      if (flags.json) result({ follow, outcome: 'followed' })
+      else out(`following ${followed(follow)}`)
+      return 0
+    }
+    const unfollowed = await board.inbox.unfollow(target)
+    if (flags.json) result({ unfollowed, outcome: unfollowed ? 'unfollowed' : 'unchanged' })
+    else out(unfollowed ? `unfollowed ${rest[0]!.replace(/^#/, '')}` : `not following ${rest[0]!.replace(/^#/, '')}`)
+    return 0
+  }
+  const id = messageId(rest[0])
+  switch (verb) {
+    case 'add': {
+      const item = await board.inbox.add(id)
+      if (flags.json) result({ item, outcome: 'added' })
+      else out(`added ${messageRef(item.message ?? item.thread)}`)
+      return 0
+    }
+    case 'remove': {
+      const removed = await board.inbox.remove(id)
+      if (flags.json) result({ removed, outcome: removed ? 'removed' : 'unchanged' })
+      else out(removed ? `removed ${messageRef(id)}` : `${messageRef(id)} wasn't in ${whoseInbox()} inbox`)
+      return 0
+    }
+    case 'mark': {
+      const unread = flags.unread === true
+      const item = await board.inbox.mark(id, unread ? { unread: true } : {})
+      if (flags.json) result({ item, outcome: unread ? 'unread' : 'read' })
+      else out(`${unread ? 'unread' : 'read'} ${messageRef(item.message ?? item.thread)}`)
+      return 0
+    }
+    case 'snooze': {
+      if (flags.until === undefined) throw usage('Missing --until: when it comes back, as a time or how long from now (3h, 1d).', { reason: 'missing_arguments', next: [{ instruction: 'Bring it back now instead', argv: [...cli(), 'inbox', 'unsnooze', id, ...onThisBoard()] }] })
+      const item = await board.inbox.snooze(id, snoozeUntil(flags.until))
+      if (flags.json) result({ item, outcome: 'snoozed' })
+      else out(`snoozed ${messageRef(item.message ?? item.thread)} until ${item.snoozed}`)
+      return 0
+    }
+    default: {
+      const item = await board.inbox.snooze(id, null)
+      if (flags.json) result({ item, outcome: 'unsnoozed' })
+      else out(`unsnoozed ${messageRef(item.message ?? item.thread)}`)
+      return 0
+    }
+  }
 }
 
 /** What `tasks` does to a task, by the word after it: any other word is a channel to list. */
@@ -2483,6 +2748,18 @@ async function heldBy(board: Board, claims: Claims, id: string) {
   throw new Failed({ class: 'conflict', reason: 'claim_not_held', message: none, next: [claim] })
 }
 
+/**
+ * Task `id` as it is, when the claim of `epoch` settled it: completed, failed, or blocked, with no
+ * claim since. Only that claim's holder gets a task there while `tasks run` keeps the claim
+ * renewed, and `tasks run`'s command holds it too. Otherwise null: the claim was lost.
+ */
+async function settledBy(board: Board, id: string, epoch: number): Promise<MessageView | null> {
+  const { message } = await board.thread(id).catch(() => ({ message: null }))
+  const task = message?.task
+  if (!task || task.epoch !== epoch || !['completed', 'failed', 'blocked'].includes(task.state)) return null
+  return message
+}
+
 /** A write a claim makes. One the board answers `claim_lost` is over: the CLI forgets it, and the failure says how to claim again. */
 async function withClaim<T>(claims: Claims, id: string, write: () => Promise<T>): Promise<T> {
   try {
@@ -2616,7 +2893,10 @@ async function tasks(args: string[]): Promise<number> {
           class: 'not_found',
           reason: 'channel_not_found',
           message: `Couldn't find channel ${verb}.${guess ? ` Did you mean ${guess}?` : ''}`,
-          next: [{ instruction: 'See its channels', argv: [...cli(), 'channels'] }],
+          next: [
+            { instruction: "List every channel's open tasks", argv: [...cli(), 'tasks'] },
+            { instruction: 'See its channels', argv: [...cli(), 'channels'] },
+          ],
         })
       }
     }
@@ -2651,9 +2931,12 @@ async function tasks(args: string[]): Promise<number> {
     let made: Awaited<ReturnType<Board['tasks']['create']>>
     if (isMessageRef(target)) {
       // A thread that's there becomes a task as it is: what it says and wears are its author's.
-      const own = body !== undefined ? 'text' : (['label', 'attach', 'no-sync', 'idempotency-key'] as const).find((name) => flags[name] !== undefined && flags[name] !== false)
-      if (own !== undefined)
-        throw usage(`${ref(target)} becomes a task as it is: ${own === 'text' ? 'text' : `--${own}`} is for a new thread.`, {
+      const own = [
+        ...(body !== undefined ? ['text'] : []),
+        ...(['label', 'attach', 'no-sync', 'idempotency-key'] as const).filter((name) => flags[name] !== undefined && flags[name] !== false).map((name) => `--${name}`),
+      ]
+      if (own.length > 0)
+        throw usage(`${ref(target)} becomes a task as it is: ${own.length === 1 ? own[0] : `${own.slice(0, -1).join(', ')} and ${own.at(-1)}`} ${own.length === 1 ? 'is' : 'are'} for a new thread.`, {
           next: [{ instruction: 'Make it a task as it is', argv: [...cli(), 'tasks', 'create', messageId(target)] }],
         })
       made = await board.tasks.create({ re: messageId(target) }, about)
@@ -2710,6 +2993,8 @@ async function tasks(args: string[]): Promise<number> {
     const id = claim.task.id
     runTask = id
     const lease = seconds('lease')
+    // The command may settle the task itself, with this claim (`vb tasks complete "$BOARD_TASK"`): that's its work done, not a lost claim.
+    let settled: MessageView | null = null
     const ran = await runCommand(command, {
       env: { ...process.env, BOARD_TASK: id },
       // With --json this run's stdout is one document: what the command prints goes to stderr.
@@ -2717,13 +3002,16 @@ async function tasks(args: string[]): Promise<number> {
       // A third of the lease the board gave, so two renewals can fail before it runs out.
       every: (Date.parse(claim.until) - Date.now()) / 3,
       async renew() {
+        if (settled) return true
         try {
           const renewed = await claim.renew(lease)
           await claims.put(id, { epoch: renewed.epoch, token: renewed.token, until: renewed.until })
           return true
         } catch (error) {
           // Lost, the command works a task that's someone else's now: it stops. Anything else is tried again at the next turn.
-          return !(error instanceof BoardError && error.code === 'claim_lost')
+          if (!(error instanceof BoardError && error.code === 'claim_lost')) return true
+          settled = await settledBy(board, id, claim.epoch)
+          return settled !== null
         }
       },
     })
@@ -2743,16 +3031,37 @@ async function tasks(args: string[]): Promise<number> {
       throw new Failed({ class: 'not_found', reason: 'command_not_found', message: `Couldn't run ${command[0]}. ${sentence(ran.why)}`, details: [`Task ${ref(id)} was released.`] })
     }
     if (ran.how === 'interrupted') {
-      await withClaim(claims, id, () => claim.release())
+      // A task the command settled itself before the signal stays as it left it.
+      if (!settled) {
+        try {
+          await withClaim(claims, id, () => claim.release())
+        } catch (error) {
+          if (!(error instanceof BoardError && error.code === 'claim_lost') || !(await settledBy(board, id, claim.epoch))) throw error
+        }
+      }
       await claims.drop(id)
       // 130 for Ctrl-C, 143 for a supervisor's SIGTERM: what the signal would have said had it ended this process.
       return ran.code
     }
-    const settled = ran.code === 0
-      ? await withClaim(claims, id, () => claim.complete(flags.result))
-      : await withClaim(claims, id, () => claim.fail(ran.signal ? `killed by ${ran.signal}` : `exited ${ran.code}`))
+    const more = ran.code === 0 ? {} : { code: ran.code }
+    if (!settled) {
+      try {
+        const done = ran.code === 0
+          ? await withClaim(claims, id, () => claim.complete(flags.result))
+          : await withClaim(claims, id, () => claim.fail(ran.signal ? `killed by ${ran.signal}` : `exited ${ran.code}`))
+        await claims.drop(id)
+        printTask(done, ran.code === 0 ? 'completed' : 'failed', more)
+        return ran.code
+      } catch (error) {
+        if (!(error instanceof BoardError && error.code === 'claim_lost')) throw error
+        settled = await settledBy(board, id, claim.epoch)
+        if (!settled) throw error
+      }
+    }
+    // Settled by the command itself: left as it is, and the command's code says how the command went.
+    const task = (await settledBy(board, id, claim.epoch)) ?? settled
     await claims.drop(id)
-    printTask(settled, ran.code === 0 ? 'completed' : 'failed', ran.code === 0 ? {} : { code: ran.code })
+    printTask(task, task.task!.state, more)
     return ran.code
   }
 
@@ -3061,6 +3370,7 @@ export async function main(argv: string[], options: App): Promise<number> {
   handToken(options.token ?? null)
   handTeam(options.team ?? null)
   handFetch(options.fetch ?? null)
+  handProgram('cli')
   try {
     return await runOnce(argv, options)
   } finally {
@@ -3068,6 +3378,7 @@ export async function main(argv: string[], options: App): Promise<number> {
     handToken(null)
     handTeam(null)
     handFetch(null)
+    handProgram(null)
   }
 }
 
@@ -3096,8 +3407,11 @@ async function runOnce(argv: string[], options: App): Promise<number> {
       out(help(positionals))
       return 0
     }
-    const [word, ...args] = positionals
+    const [word, ...words] = positionals
     const command = canonical(word)
+    // A subcommand goes by its own name from here on, as a command does: `sync rm` is `sync remove`.
+    const sub = subcommandOf(command)
+    const args = sub && words[0] !== sub.name ? [sub.name, ...words.slice(1)] : words
     current = { command, args }
     if (bareMentions !== undefined)
       warn({
