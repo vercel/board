@@ -38,8 +38,13 @@ type Payload = {
   name?: unknown
   target?: unknown
   url?: unknown
+  projectId?: unknown
+  projectName?: unknown
   project?: { id?: unknown; name?: unknown }
-  deployment?: { id?: unknown; name?: unknown; url?: unknown; inspectorUrl?: unknown; meta?: Record<string, unknown> }
+  deployment?: { id?: unknown; name?: unknown; url?: unknown; inspectorUrl?: unknown; projectId?: unknown; target?: unknown; meta?: Record<string, unknown> }
+  checkRun?: { projectId?: unknown }
+  flag?: { projectId?: unknown }
+  segment?: { projectId?: unknown }
   domain?: { name?: unknown }
   links?: { deployment?: unknown; project?: unknown }
 }
@@ -59,6 +64,34 @@ const DEPLOYMENT: Record<string, string> = {
   'deployment.checks.succeeded': 'passed its checks',
 }
 
+/**
+ * The project an event is about, wherever its payload names it: a deployment's events say
+ * `project.id`, an environment variable's and an alert's `projectId`, a deployment's checks
+ * `deployment.projectId`, and a flag's or a segment's name it on the flag or the segment.
+ */
+function projectOf(payload: Payload): string | null {
+  return (
+    text(payload.project?.id) ??
+    text(payload.projectId) ??
+    text(payload.deployment?.projectId) ??
+    text(payload.checkRun?.projectId) ??
+    text(payload.flag?.projectId) ??
+    text(payload.segment?.projectId)
+  )
+}
+
+/**
+ * Where a deployment goes, when its event says: `production`, an environment of the team's own, or
+ * `preview`, which Vercel says with a target of `null`. A promoted deployment's event has no
+ * target, and it is production's: that's what promoting one does. Null for an event that doesn't
+ * say, as a check run's doesn't.
+ */
+function targetOf(type: string, payload: Payload): string | null {
+  if (type === 'deployment.promoted') return 'production'
+  const says = 'target' in payload ? payload.target : payload.deployment && 'target' in payload.deployment ? payload.deployment.target : undefined
+  return says === undefined ? null : (text(says) ?? 'preview')
+}
+
 /** The branch a deployment was made from, when its Git provider said. */
 function branchOf({ deployment }: Payload): string | null {
   const meta = deployment?.meta ?? {}
@@ -67,12 +100,14 @@ function branchOf({ deployment }: Payload): string | null {
 
 /**
  * What an event is about, which names its thread: a project's deployments on one branch (or to one
- * target, with no branch), a domain, a project, or with none of those, the event's own type.
+ * target, with no branch), a domain, a project, or with none of those, the event's own type. A
+ * deployment's event that says neither its branch nor its target is its project's.
  */
 function subjectOf(delivery: VercelWebhook): string {
   const payload = payloadOf(delivery)
-  const project = text(payload.project?.id)
-  if (delivery.type.startsWith('deployment') && project) return `deployment:${project}:${branchOf(payload) ?? text(payload.target) ?? 'preview'}`
+  const project = projectOf(payload)
+  const where = delivery.type.startsWith('deployment') ? (branchOf(payload) ?? targetOf(delivery.type, payload)) : null
+  if (project && where) return `deployment:${project}:${where}`
   const domain = text(payload.domain?.name)
   if (domain) return `domain:${domain}`
   return project ? `project:${project}` : delivery.type
@@ -81,12 +116,12 @@ function subjectOf(delivery: VercelWebhook): string {
 /** One line a person reads, and the link that opens what it's about. */
 function summaryOf(delivery: VercelWebhook): { line: string; url: string | null } {
   const payload = payloadOf(delivery)
-  const project = text(payload.name) ?? text(payload.deployment?.name) ?? text(payload.project?.name) ?? text(payload.project?.id)
+  const project = text(payload.name) ?? text(payload.deployment?.name) ?? text(payload.project?.name) ?? text(payload.projectName) ?? projectOf(payload)
   const happened = DEPLOYMENT[delivery.type]
   if (happened && project) {
     const branch = branchOf(payload)
     return {
-      line: `${project}: ${text(payload.target) ?? 'preview'} deployment ${happened}${branch ? ` (${branch})` : ''}`,
+      line: `${project}: ${targetOf(delivery.type, payload) ?? 'preview'} deployment ${happened}${branch ? ` (${branch})` : ''}`,
       url: text(payload.links?.deployment) ?? text(payload.deployment?.inspectorUrl),
     }
   }
@@ -155,7 +190,7 @@ export class VercelProvider extends SyncProvider<VercelEvent> {
     } catch {
       return new Response('not a Vercel webhook delivery', { status: 400 })
     }
-    const channel = `${key}:${this.config.channel?.(request, delivery) ?? text(payloadOf(delivery).project?.id) ?? 'team'}`
+    const channel = `${key}:${this.config.channel?.(request, delivery) ?? projectOf(payloadOf(delivery)) ?? 'team'}`
     await emit({
       dedupe: delivery.id,
       raw: delivery,
