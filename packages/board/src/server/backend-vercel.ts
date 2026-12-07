@@ -5,6 +5,7 @@ import { sha256 } from '../client/ids.ts'
 import { IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, RemoteWatcherId, TASK_LABEL, type Attachment, type Author, type Labels, type TaskState } from '../contract/schemas.ts'
 import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { blocksIn } from '../contract/blocks.ts'
+import { ofType } from '../contract/events.ts'
 import { mentionTerm, mentionTerms, meTerms, replaceMentions } from '../contract/mentions.ts'
 import { actorParts, importedHandle, platformProfile, underPrincipal, type Via } from '../contract/profiles.ts'
 import { VERSION } from '../version.ts'
@@ -2257,16 +2258,33 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     return { messages, feeds, newest }
   }
 
-  /** A change in the API's feed as a board event, with the message as it is now. Null for what's neither a message's nor a task's. */
+  /**
+   * A change in the API's feed as a board event, with the message as it is now. Null for what's neither a message's
+   * nor a task's, or isn't of a type the filters ask for.
+   */
   async function eventOf(
+    who: Who,
+    change: ApiChange,
+    channel: string,
+    cursor: string,
+    filters: Filters & { all?: boolean | undefined; type?: readonly string[] | undefined },
+    narrow: Narrow,
+    given?: { thread: ApiThread; message: ApiMessage },
+    threads: (id: string) => Promise<ApiThread> = threadReader(who),
+  ): Promise<BoardEventView | null> {
+    const event = await anyEventOf(who, change, channel, cursor, filters, narrow, given, threads)
+    return event && ofType(filters.type, event.type) ? event : null
+  }
+
+  async function anyEventOf(
     who: Who,
     change: ApiChange,
     channel: string,
     cursor: string,
     filters: Filters & { all?: boolean | undefined },
     narrow: Narrow,
-    given?: { thread: ApiThread; message: ApiMessage },
-    threads: (id: string) => Promise<ApiThread> = threadReader(who),
+    given: { thread: ApiThread; message: ApiMessage } | undefined,
+    threads: (id: string) => Promise<ApiThread>,
   ): Promise<BoardEventView | null> {
     if (change.type.startsWith('task.')) return taskEventOf(who, change, channel, cursor, filters, narrow, given)
     if (!change.messageId || !change.type.startsWith('message.')) return null
@@ -2328,7 +2346,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
    * One read of every channel's feed from `position`: its events, merged by time, each with the
    * position right after it, and the position after them all.
    */
-  async function read(who: Who, listed: ApiChannel[], position: Position, filters: Filters, signal: AbortSignal) {
+  async function read(who: Who, listed: ApiChannel[], position: Position, filters: Filters & { type?: readonly string[] | undefined }, signal: AbortSignal) {
     const path = await onBoard(who, '/changes')
     const pages = await Promise.all(
       listed.map(async (channel) => {

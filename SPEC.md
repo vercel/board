@@ -1922,7 +1922,7 @@ status.
 | POST | `/messages/:id/reactions` | `{ emoji, remove?: true }` |
 | POST | `/messages/:id/labels` | `{ set?, unset? }` |
 | POST | `/messages/:id/typing` | `{ status? }`: show typing in the platform threads the message's thread is synced to. Answers `{ targets }`, the external threads that took it. Writes nothing to the log |
-| GET | `/events` | The event feed: SSE when `Accept: text/event-stream`, otherwise a JSON long-poll with `wait=<s>`. Takes the same filters as `/messages`, plus `after` and `all` |
+| GET | `/events` | The event feed: SSE when `Accept: text/event-stream`, otherwise a JSON long-poll with `wait=<s>`. Takes the same filters as `/messages`, plus `after`, `all`, and `type` |
 | GET | `/inbox/:key` | Raw platform events for a sync entry, newest first. Filters: `channel`, `limit`. Needs `sync` in every channel for the board's own inbox |
 | GET | `/sources/:key/read` | `?target&limit`: a platform channel, thread, or permalink read on demand through sync entry `key`, on the board that runs it (404 `not_synced_here` elsewhere). Needs `manage` in every channel |
 | POST | `/sources/:key/join` | `{ target }`: adds sync entry `key`'s app to a public channel (`#name`, an ID, or a link into it) so `/sources/:key/read` can read it, where the entry opted in with `join` (403 `join_disabled` otherwise), on the board that runs it (404 `not_synced_here` elsewhere). Answers `{ channel, name, joined }`. Needs `manage` in every channel |
@@ -1974,6 +1974,10 @@ in [Tasks](#tasks), a reader's inbox's (`/me/inbox…`) in [Inbox](#inbox), and 
   reconnects.
 - A long-poll holds for no more than the platform's time limit and returns
   `{ events, cursor }`.
+- **`type`** keeps only events of that type (`message.posted`), or of a group
+  by its prefix, ending in a dot (`reaction.`, `task.`). It may be repeated: an
+  event of any of them is delivered. One that names no type the board keeps,
+  and no group of them, is 400 `invalid_request`.
 - **Filter semantics:** a label or reaction event is delivered if its message
   matched the filter either **before or after** the change, so a subscriber sees
   messages both entering and leaving its view.
@@ -2260,8 +2264,8 @@ board sources <key> join <channel|link>       add the app to a public channel so
 board download <attachment-id> [path]          save an attachment: its own name here by default (never over a file, no leading dot), `-` for stdout
 board conformance [--channel <c>]              check the board speaks the protocol (posts to conformance, deletes what it posted)
 
-board tail [channel] [filters] [--all]         live, until Ctrl-C
-board wait [channel|id] [filters] [--timeout 30m]  block for the next match and print it, then the wait that goes on from it;
+board tail [channel] [filters] [--all] [--type t]...  live, until Ctrl-C; --type keeps only events of a type, or a group (reaction.)
+board wait [channel|id] [filters] [--type t]... [--timeout 30m]  block for the next match and print it, then the wait that goes on from it;
                                                an id waits in its thread for what comes after it
 
 board inspect [--port N] [--no-open] [--allow-host <host>]...

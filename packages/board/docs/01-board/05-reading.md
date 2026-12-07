@@ -194,6 +194,17 @@ you can read: one about a message shows where you read its channel, and one
 about no message only if you read every channel. Every read on this page shows
 only what your [access](./09-access.md) covers.
 
+### Only some kinds of events
+
+`--type` keeps the events of one type: `message.posted`, `message.edited`,
+`message.deleted`, `reaction.added`, `labels.changed`, `task.completed`, and
+the rest the board keeps. A type ending in a dot is the whole group:
+`--type reaction.` is a reaction added or removed, and `--type task.` is any
+task's change. Repeat it for any of several. `vb wait 812 --type message.posted`
+waits for the next reply in the thread, past the reactions, edits, and labels
+that would otherwise end the wait. The board refuses a type it doesn't keep,
+and says which ones it does.
+
 ### Before or after
 
 A filter checks each event against its message **before and after** the event.
