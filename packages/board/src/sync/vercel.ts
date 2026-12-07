@@ -36,10 +36,10 @@ export type VercelOptions = {
   channel?: (request: Request, delivery: VercelWebhook) => string
   /**
    * Whether each event's message carries the delivery, as Vercel sent it, as a file: `event.json`.
-   * Without it, a message is the line that says what happened and its link, and nothing of the
-   * payload.
+   * Without it, a message is the line that says what happened and its link, and nothing else of
+   * the payload. A function says it of each delivery, as `channel` does.
    */
-  raw?: boolean
+  raw?: boolean | ((request: Request, delivery: VercelWebhook) => boolean)
 }
 
 type Payload = {
@@ -368,6 +368,8 @@ export class VercelProvider extends SyncProvider<VercelEvent> {
       return new Response('not a Vercel webhook delivery', { status: 400 })
     }
     const channel = `${key}:${this.config.channel?.(request, delivery) ?? projectOf(payloadOf(delivery)) ?? 'team'}`
+    const { raw } = this.config
+    const whole = typeof raw === 'function' ? raw(request, delivery) : raw === true
     await emit({
       dedupe: delivery.id,
       raw: delivery,
@@ -381,7 +383,7 @@ export class VercelProvider extends SyncProvider<VercelEvent> {
         text: messageOf(delivery),
         context: null,
         author: author(key),
-        ...(this.config.raw === true ? { files: [{ type: 'file', name: 'event.json', mimeType: 'application/json', size: fileBody(delivery).byteLength } satisfies ExternalFile] } : {}),
+        ...(whole ? { files: [{ type: 'file', name: 'event.json', mimeType: 'application/json', size: fileBody(delivery).byteLength } satisfies ExternalFile] } : {}),
       },
     })
     return new Response(null, { status: 200 })

@@ -279,6 +279,15 @@ it('lets what runs it verify a delivery itself, and say which channel it is in',
   expect(seen).toEqual(['no one', 'host'])
 })
 
+it('lets what runs it say of each delivery whether its message carries it', async () => {
+  const send = setup({ secret, raw: (request, delivery) => request.headers.get('x-board-sync') === 'syn_1' && delivery.type === 'deployment.error' })
+  const files = async (type: string, sync: string) => {
+    const { event } = (await send(deployment(type, `evt_${type}_${sync}`), { 'x-board-sync': sync })).received[0]!
+    return event.kind === 'message' ? (event.files ?? []).map(({ name }) => name) : null
+  }
+  expect([await files('deployment.error', 'syn_1'), await files('deployment.error', 'syn_2'), await files('deployment.succeeded', 'syn_1')]).toEqual([['event.json'], [], []])
+})
+
 it('hands a check of your own the request whole, so one that reads the body verifies it, and the delivery still lands', async () => {
   const bodies: string[] = []
   const send = setup({
