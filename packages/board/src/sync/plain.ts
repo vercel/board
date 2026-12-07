@@ -373,7 +373,8 @@ export class PlainProvider extends SyncProvider<PlainEvent> {
     const url = await this.downloadUrl(file.fetchMetadata?.attachment)
     if (!url) return null
     const response = await fetch(url)
-    if (!response.ok) throw new Error(`Plain answered ${response.status} for ${file.name ?? 'a file'}`)
+    // By its ID, not its name: a customer named the file, and this is logged.
+    if (!response.ok) throw new Error(`Plain answered ${response.status} for attachment ${file.fetchMetadata?.attachment}`)
     return new Uint8Array(await response.arrayBuffer())
   }
 

@@ -34,13 +34,14 @@ function fakePlain() {
     { id: 't_note', timestamp: { iso8601: '2026-12-01T10:05:00.000Z' }, llmText: null, actor: { __typename: 'UserActor', userId: 'u_ada' }, entry: { __typename: 'NoteEntry', note: 'Looks like a **rate limit**.', noteText: 'Looks like a rate limit.', attachments: [] } },
     { id: 't_event', timestamp: { iso8601: '2026-12-01T10:06:00.000Z' }, llmText: 'Deployment dpl_1 failed', actor: { __typename: 'MachineUserActor', machineUserId: 'mu_triage' }, entry: { __typename: 'ThreadEventEntry' } },
   ]
-  const state = { thread, entries, calls: [] as Call[], forbidden: new Set<string>(), downloads: 0 }
+  /** `broken` holds the attachments whose download fails. */
+  const state = { thread, entries, calls: [] as Call[], forbidden: new Set<string>(), broken: new Set<string>(), downloads: 0 }
   const answer = (data: unknown) => new Response(JSON.stringify({ data }), { headers: { 'content-type': 'application/json' } })
   const refuse = (code: string) => new Response(JSON.stringify({ errors: [{ message: 'no', extensions: { code } }] }), { headers: { 'content-type': 'application/json' } })
   vi.stubGlobal('fetch', async (url: string, init?: { body: string; headers: Record<string, string> }) => {
     if (String(url).startsWith('https://files.plain.test/')) {
       state.downloads++
-      return new Response('2026-12-01 tail failed')
+      return state.broken.has(String(url).split('/').at(-1)!) ? new Response('no', { status: 500 }) : new Response('2026-12-01 tail failed')
     }
     if (url !== 'https://core-api.uk.plain.com/graphql/v1') throw new Error(`unexpected request: ${url}`)
     if (init!.headers.authorization !== 'Bearer plainApiKey_test') return new Response('unauthorized', { status: 401 })
@@ -249,6 +250,33 @@ describe('what Plain sends', () => {
     // The one that stayed behind is named, so a reader knows it's in Plain.
     expect(message!.text).toContain('invoice.pdf')
     expect(api.downloads).toBe(1)
+  })
+
+  it("names a file Plain keeps failing to hand over in the thread, and never in the server's logs", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const test = await setup()
+      const root = await test.opened()
+      api.broken.add('att_1')
+      const attachments = [{ id: 'att_1', fileName: 'acme-contract.pdf', fileSizeBytes: 22, fileMimeType: 'application/pdf' }]
+      await test.send('thread.email_received', email('t_1', 'Contract attached.', peter.id, { attachments }))
+      const inbox = test.board.servers[1]!
+      await vi.waitFor(async () => {
+        await test.board.skipHold(inbox, `inbox:plain:${WORKSPACE}`)
+        await inbox.drain(`inbox:plain:${WORKSPACE}`)
+        expect(await test.thread(root.id)).toHaveLength(2)
+      })
+      // Who reads the channel learns which file stayed behind.
+      expect((await test.thread(root.id))[1]!.text).toBe("Contract attached.\n\n📎 acme-contract.pdf (22 B) didn't come over: plain wouldn't hand it over")
+      // Who reads the logs learns why, and not what a customer called it.
+      const logged = [...warn.mock.calls, ...error.mock.calls].flat().map(String).join('\n')
+      expect(logged).toContain('Plain answered 500')
+      expect(logged).not.toContain('acme-contract')
+    } finally {
+      warn.mockRestore()
+      error.mockRestore()
+    }
   })
 
   it('makes a task of a new thread, when the sync function says so', async () => {
