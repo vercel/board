@@ -402,6 +402,46 @@ describe('the embedded CLI', () => {
     }
   })
 
+  it("has the board sync a repo's pull requests through Vercel's GitHub App, and says what the board answers for a repo it won't", async () => {
+    const home = await isolated()
+    vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')
+    const api = fakeMessageboard({ slug: 'acme' })
+    const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => api.fetch(input, init))
+    const cwd = process.cwd()
+    process.chdir(home)
+    try {
+      const app = createApp({ appName: 'vercel board' })
+      const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
+      expect((await run('channels', 'create', 'prs')).code).toBe(0)
+      // It runs as soon as it's made: nobody has to agree to it.
+      const made = await run('sync', 'prs', 'github/vercel:acme/web')
+      const [, id] = /^syncing (syn_\w+)  prs  github\/vercel:acme\/web\n$/.exec(made.stdout) ?? []
+      expect([made.code, made.stderr, typeof id]).toEqual([0, '', 'string'])
+      expect(api.managedSyncs.get(id!)).toMatchObject({ source: 'github', github: { app: 'github/vercel', repoId: 4201, repo: 'acme/web' } })
+      expect((await run('syncs')).stdout).toBe(`${id}  prs  github/vercel:acme/web\n`)
+      expect(JSON.parse((await run('syncs', '--json')).stdout).syncs).toMatchObject([{ id, channel: 'prs', source: 'github', github: { app: 'github/vercel', repoId: 4201, repo: 'acme/web' }, state: 'active' }])
+      // A repo none of the team's projects is linked to: the board's refusal, in its words, under what the command was doing.
+      const unlinked = await run('sync', 'prs', 'github/vercel:acme/elsewhere')
+      expect([unlinked.code === 0, unlinked.stdout]).toEqual([false, ''])
+      expect(unlinked.stderr).toContain("None of this team's projects that you can read is linked to `acme/elsewhere`")
+      // What isn't a repo, and a Slack option on a repo, are misuse, and ask the board nothing.
+      const asked = api.requests.length
+      const notARepo = await run('sync', 'prs', 'github/vercel:web')
+      expect([notARepo.code, notARepo.stdout]).toEqual([2, ''])
+      expect(notARepo.stderr).toContain('github/vercel:owner/repo')
+      const workspace = await run('sync', 'prs', 'github/vercel:acme/web', '--workspace', 'acme-corp')
+      expect([workspace.code, workspace.stdout]).toEqual([2, ''])
+      expect(workspace.stderr).toContain('--workspace names a Slack workspace')
+      expect(api.requests.length).toBe(asked)
+      const removed = await run('sync', 'remove', id!)
+      expect([removed.code, removed.stdout]).toEqual([0, `removed ${id}  prs  github/vercel:acme/web\n`])
+    } finally {
+      fetching.mockRestore()
+      process.chdir(cwd)
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it("lists the board's syncs, every channel's or one's, and removes one, by remove or rm", async () => {
     const home = await isolated()
     vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')

@@ -59,12 +59,15 @@ type Message = {
   noSync?: boolean
   links?: { url: string; message?: string | null; snapshot?: unknown; unavailable?: string | null }[]
 }
+/** The repos the fake team's projects are linked to through Vercel's GitHub App, by name in lowercase, each with GitHub's ID for it. */
+const LINKED_REPOS: Record<string, number> = { 'acme/web': 4201 }
 /** A sync the API runs itself, as its routes answer it. */
 type ManagedSync = {
   id: string
   channelId: string
   source: string
   slack?: { app: string; workspaceId: string; channelId: string; name?: string }
+  github?: { app: string; repoId: number; repo: string }
   state: 'pending' | 'active' | 'paused'
   reason?: string
   createdBy: string
@@ -1827,6 +1830,27 @@ function fakeBoard(shared: Shared, boardId: string) {
       need(actor, 'sync', body.channelId)
       const made = managedSyncOperations.get(`${actor.id}|${body.operationId}`)
       if (made) return { sync: managedSyncs.get(made) }
+      if (body.source === 'github' && body.github) {
+        // The one app the API takes a repo's events through so far, which its request's schema says.
+        if (body.github.app !== 'github/vercel') throw new Refused(400, 'invalid_request', 'Invalid request: `github.app` should be equal to one of the allowed values "github/vercel".')
+        // Only a repo one of the team's projects is linked to through Vercel's GitHub App.
+        const repoId = LINKED_REPOS[String(body.github.repo).toLowerCase()]
+        if (repoId === undefined)
+          throw new Refused(404, 'repo_not_linked', `None of this team's projects that you can read is linked to \`${body.github.repo}\` through Vercel's GitHub App. A board syncs only a repo one of them deploys.`)
+        if ([...managedSyncs.values()].some((sync) => sync.github?.repoId === repoId)) throw new Refused(409, 'sync_exists', 'This board already syncs that repo.')
+        const sync: ManagedSync = {
+          id: `syn_${randomUUID().replaceAll('-', '').slice(0, 24)}`,
+          channelId: body.channelId,
+          source: 'github',
+          github: { app: body.github.app, repoId, repo: 'acme/web' },
+          state: 'active',
+          createdBy: actor.id,
+          createdAt: now(),
+        }
+        managedSyncs.set(sync.id, sync)
+        managedSyncOperations.set(`${actor.id}|${body.operationId}`, sync.id)
+        return { sync }
+      }
       if (body.source !== 'slack' || !body.slack) throw new Refused(400, 'invalid_request', 'A sync names the Slack channel it mirrors: `source: "slack"`, and `slack` with its `channel`.')
       // The one app the API mirrors through so far, which its request's schema says.
       if (body.slack.app !== 'slack/vercel') throw new Refused(400, 'invalid_request', 'Invalid request: `slack.app` should be equal to one of the allowed values "slack/vercel".')
