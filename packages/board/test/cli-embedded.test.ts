@@ -1126,6 +1126,16 @@ describe('the embedded CLI', () => {
     expect(read.stdout).toMatch(/\nnew since then: \S+ wait dev --text 'cache miss' --after \S+\n$/)
   })
 
+  it("ends a read by text on a handle of Vercel's board that reaches it by a route with the wait that goes on from it", async () => {
+    const api = fakeMessageboard({ inlineThreadMessages: true })
+    // Its discovery names the route, not Vercel's API: the handle's backend is what says it's a team's board.
+    const team = board({ backend: vercel({ team: 'team_test', api: 'https://app.example', fetch: as(api, 'user:u_val') }) })
+    await team.post('dev', { text: 'cache miss in prod' })
+    const read = await vb(team, ['read', 'dev', '--text', 'cache miss'])
+    expect(read).toMatchObject({ code: 0, stderr: '' })
+    expect(read.stdout).toMatch(/\nnew since then: \S+ wait dev --text 'cache miss' --after \S+\n$/)
+  })
+
   it("names where another project's import came from by that project, and its own by its key", async () => {
     const home = await isolated()
     const api = fakeMessageboard({ slug: 'acme', projects: { prj_www: 'www' } })

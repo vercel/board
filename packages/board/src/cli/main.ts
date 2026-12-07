@@ -1283,12 +1283,15 @@ function vercelBoard(url: string): { board: string; team?: string } | null {
 }
 
 /**
- * Whether the board this run reads is a team's, on Vercel's API, where a handle it was handed says so by the URL its
- * discovery answers. A board that doesn't answer is none.
+ * Whether the board this run reads is a team's, on Vercel's API. A handle board() made says so by its backend, wherever
+ * its requests go, a route to the API included; another handle by the URL its discovery answers. A board that doesn't
+ * answer is none.
  */
 async function teamBoard(): Promise<boolean> {
   const known = onTeamBoard()
   if (known !== undefined) return known
+  const vercels = io.board ? readsAfterInParts(io.board) : undefined
+  if (vercels !== undefined) return vercels
   const discovery = await client().discovery().catch(() => null)
   return discovery !== null && vercelBoard(discovery.url) !== null
 }
