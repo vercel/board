@@ -129,7 +129,7 @@ describe("vercel()'s inbox", () => {
     expect((await jb.inbox.poll({ after: read.cursor })).events).toEqual([{ type: 'inbox.removed', cursor: expect.any(String), version: expect.any(Number), thread: root.id, message: null, reader: 'vercel:user:u_jb' }])
   })
 
-  it('lists an item again once its snooze runs out, and tells no wait: the API says nothing when one ends by its time', async () => {
+  it("ends a snooze when its time comes, for a wait that is open and at its reader's next request: the item is back on top, counted, and told as woke", async () => {
     const api = fakeMessageboard()
     const jb = handleOn(api)
     const ada = handleOn(api, 'user:u_ada')
@@ -139,22 +139,37 @@ describe("vercel()'s inbox", () => {
     await jb.inbox.add(other.id)
     vi.useFakeTimers()
     try {
-      await jb.inbox.snooze(later.id, new Date(Date.now() + 60_000).toISOString())
+      const until = Date.now() + 60_000
+      await jb.inbox.snooze(later.id, new Date(until).toISOString())
       const before = await jb.inbox.items()
       expect([before.items.map((item) => item.thread), before.unread]).toEqual([[other.id], 1])
-      // A wait that outlasts the snooze runs out with nothing to tell.
+      // A wait that is open when the snooze's time comes answers it then: nothing else is written to wake it.
       const waiting = jb.inbox.poll({ after: before.cursor, wait: 90 })
-      await vi.advanceTimersByTimeAsync(91_000)
-      expect((await waiting).events).toEqual([])
-      // The list has it again, where it was, and counts it.
+      await vi.advanceTimersByTimeAsync(61_000)
+      const woke = await waiting
+      expect(woke.events).toMatchObject([{ type: 'inbox.item', change: 'woke', item: { thread: later.id, snoozed: null } }])
+      // The list has it again, on top, and counts it. It came to the top when its time ran out, not when it was added.
       const after = await jb.inbox.items()
       expect([after.items.map((item) => [item.thread, item.snoozed]), after.unread]).toEqual([
+        [
+          [later.id, null],
+          [other.id, null],
+        ],
+        2,
+      ])
+      expect(Date.parse(after.items[0]!.at)).toBeGreaterThanOrEqual(until)
+      // With no wait open, its reader's next request ends it.
+      await jb.inbox.snooze(other.id, new Date(Date.now() + 60_000).toISOString())
+      await vi.advanceTimersByTimeAsync(61_000)
+      const next = await jb.inbox.items()
+      expect([next.items.map((item) => [item.thread, item.snoozed]), next.unread]).toEqual([
         [
           [other.id, null],
           [later.id, null],
         ],
         2,
       ])
+      expect((await jb.inbox.poll({ after: woke.cursor })).events).toMatchObject([{ type: 'inbox.item', change: 'woke', item: { thread: other.id } }])
     } finally {
       vi.useRealTimers()
     }

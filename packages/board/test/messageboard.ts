@@ -867,7 +867,17 @@ function fakeBoard(shared: Shared, boardId: string) {
     const reader = readerOf(me)
     const flag = (name: string) => url.searchParams.get(name) === 'true'
     const snoozed = (item: InboxItem) => item.snoozedUntil !== undefined && item.snoozedUntil > now()
-    // Nothing ends a snooze when its time comes: the item is listed again from then on, where it was, and no event says so.
+    /** Nothing times a snooze: a request of its reader's ends the ones whose time has come, the soonest first. Each is back on top, told as `woke`. */
+    const wake = () => {
+      const at = now()
+      const due = [...reader.items.values()].filter((item) => item.snoozedUntil !== undefined && item.snoozedUntil <= at)
+      for (const item of due.sort((a, b) => a.snoozedUntil! - b.snoozedUntil!)) {
+        delete item.snoozedUntil
+        item.at = at
+        item.order = inboxChanged(item, 'woke', { came: true })
+      }
+    }
+    wake()
     const readable = (threadId: string) => {
       const thread = threads.get(threadId)
       return thread !== undefined && may(actor, 'read', thread.channelId)
@@ -935,6 +945,8 @@ function fakeBoard(shared: Shared, boardId: string) {
       const since = () => reader.changes.filter((change) => change.sequence > after)
       while (since().length === 0 && Date.now() < until && !signal?.aborted) {
         await new Promise((resolve) => setTimeout(resolve, 10))
+        // A read that waits ends a snooze when its time comes, and answers it.
+        wake()
       }
       // The last change to each item says what it is now.
       const latest = new Map<string, InboxChange>()

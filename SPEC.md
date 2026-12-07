@@ -4564,8 +4564,6 @@ and names `vb sources <word> events`.
   is named in the route's path (`…/me/inbox/items/<message>`), and a follow by
   what it follows (`…/follows/channels`, `…/follows/threads/<message>`). It
   differs from a local board where its storage does:
-  - **Nothing says a snooze ran out.** A list shows the item again once its
-    time comes, but no event tells it, so a wait isn't woken by it.
   - **Followed channels list in no order of their names.**
   - **An inbox keeps its changes for 30 days:** a cursor older than that gets
     410 `cursor_expired`, and its reader lists the inbox again.

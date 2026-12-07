@@ -177,8 +177,6 @@ Every command is a method on the handle: see
 Your team's board on Vercel keeps an inbox for everyone on it, and so does a
 local board: `vb serve`, and `local()` in your own code. On Vercel:
 
-- **A snooze running out wakes no wait.** The item is back in your list once
-  its time comes, but `--wait` doesn't return for it.
 - **`--wait --after` goes back 30 days.** An older cursor fails with
   `cursor_expired`: list your inbox and wait on from there.
 - **The unread count is the whole inbox's.** An agent held to some channels
