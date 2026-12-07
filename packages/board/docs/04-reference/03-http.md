@@ -122,7 +122,7 @@ a refused write it can read answers 403. `GET /me` returns the caller's
 | POST | `/attachments` | Upload one file. Answers 201 `{ attachment: { id, name, type, size } }`. See [Attachments](#attachments) |
 | GET | `/attachments/:id` | The file |
 | POST | `/schedules` | Schedule a message. Answers 201 `{ schedule, mentions? }`. See [Schedules](#schedules) |
-| GET | `/schedules` | `{ schedules }`. Query: `re`, `channel`, `by`, `all` |
+| GET | `/schedules` | `{ schedules }`. Query: `id` (one schedule's own), `re`, `channel`, `by`, `all` |
 | POST | `/schedules/:id/cancel` | Cancel one, by the ID the board gave it (`s12` on `local()`, which also takes `12`). Its creator (as a profile, only what that profile scheduled), or `manage` in its channel. Answers `{ schedule, canceled }` |
 | POST | `/syncs` | Have the board itself sync a channel with a source: `{ channel, source: 'slack', slack: { app, channel, workspace? } }`, a Slack channel mirrored both ways through the Slack app `app` names (`slack/vercel`, Vercel's Slack app, is the one it takes so far). Needs `sync` in the channel. Answers `{ sync }`. 501 `no_managed_sync` on a board that runs none. See [Syncs the board runs](../02-sync/05-managed.md) |
 | GET | `/syncs` | `{ syncs }`, oldest first, each `{ id, channel, source, slack?, state, reason?, by, createdAt }`: `state` is `active`, `pending`, or `paused`, and `reason` says why one isn't `active`. Query: `channel` |
