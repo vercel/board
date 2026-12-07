@@ -204,6 +204,41 @@ it('takes nothing from a delivery its secret did not sign', async () => {
   expect(unsigned.status).toBe(401)
 })
 
+it('reads nothing of a request with no signature its secret could have made, and no delivery past 1 MB, signed or checked by its host', async () => {
+  // A body that says how much of it was asked for: 3 MB, a part at a time, with no length said up front.
+  const PART = new Uint8Array(64 * 1024).fill(120)
+  const streamed = (headers: Record<string, string>) => {
+    let read = 0
+    const body = new ReadableStream<Uint8Array>({ pull: (controller) => (read++ < 48 ? controller.enqueue(PART) : controller.close()) }, { highWaterMark: 0 })
+    const request = new Request('https://board.test/webhooks/deploys', { method: 'POST', body, headers, duplex: 'half' } as RequestInit)
+    return { request, read: () => read }
+  }
+  const emitted = async () => {
+    throw new Error('emitted')
+  }
+  const whole = PART.byteLength * 48
+  const signature = createHmac('sha1', secret).update(Buffer.alloc(whole, 120)).digest('hex')
+
+  for (const headers of [{}, { 'x-vercel-signature': 'sha1=nope' }] as Record<string, string>[]) {
+    const unsigned = streamed(headers)
+    expect((await vercel({ secret }, into('deploys')).receive('deploys', unsigned.request, emitted)).status).toBe(401)
+    expect(unsigned.read()).toBe(0)
+  }
+  // Signed by the secret itself: still more than a delivery is, and it stops being read there.
+  const big = streamed({ 'x-vercel-signature': signature })
+  expect((await vercel({ secret }, into('deploys')).receive('deploys', big.request, emitted)).status).toBe(413)
+  expect(big.read()).toBeLessThan(20)
+  // A check of the host's own is never asked about it.
+  const checks: string[] = []
+  const hosted = streamed({})
+  const checking = vercel({ secret: (request) => checks.push(request.url) > 0 }, into('deploys'))
+  expect((await checking.receive('deploys', hosted.request, emitted)).status).toBe(413)
+  expect([hosted.read() < 20, checks]).toEqual([true, []])
+  // One that says its length is refused by that alone.
+  const said = new Request('https://board.test/webhooks/deploys', { method: 'POST', body: 'x', headers: { 'x-vercel-signature': signature, 'content-length': String(whole) } })
+  expect((await vercel({ secret }, into('deploys')).receive('deploys', said, emitted)).status).toBe(413)
+})
+
 it("cuts a commit's subject that runs long, so the message still ends with its link", async () => {
   const send = setup()
   const big = deployment('deployment.error', 'evt_1')

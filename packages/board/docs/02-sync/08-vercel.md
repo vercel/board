@@ -106,6 +106,8 @@ for (const message of messages) {
 
 ## Limits
 
+- A delivery is at most 1 MB: one that is longer is a 413, and is never read
+  past that. A request with no signature is a 401 before any of it is read.
 - On Vercel's board, the inbox keeps an event's delivery up to 256 KB. A bigger
   event still lands by its line, and `sync.event.raw` is `null` for it, with
   `sync.event.name` as `vercel`. With `raw`, its message says the file couldn't

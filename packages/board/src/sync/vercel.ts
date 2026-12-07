@@ -323,12 +323,39 @@ const fileBody = (delivery: VercelWebhook) => new TextEncoder().encode(JSON.stri
 
 const author = (key: string): ExternalAuthor => ({ id: `${key}:user:vercel`, handle: 'vercel', name: 'Vercel', avatar: null, isBot: true })
 
+/** What a signature Vercel made looks like: an HMAC-SHA1, in hex. A request without one is refused before any of its body is read. */
+const SIGNATURE = /^[0-9a-f]{40}$/
+
+/** The most a delivery's body may be. Vercel's are a few kilobytes, and its API takes one up to this too. */
+const BODY_MAX = 1024 * 1024
+
+/** A request's body, read no further than `BODY_MAX`: null for one that is longer, whatever length it says it has. */
+async function bodyOf(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (Number(request.headers.get('content-length') ?? 0) > BODY_MAX) return null
+  const reader = request.body?.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (let read = await reader?.read(); read && !read.done; read = await reader!.read()) {
+    size += read.value.byteLength
+    if (size > BODY_MAX) {
+      await reader!.cancel()
+      return null
+    }
+    chunks.push(read.value)
+  }
+  const body = new Uint8Array(size)
+  let at = 0
+  for (const chunk of chunks) {
+    body.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return body
+}
+
 /** Whether `signature` is the HMAC-SHA1 of `body` under `secret`, as Vercel signs a delivery: compared in constant time. */
-async function signed(secret: string, body: string, signature: string | null): Promise<boolean> {
-  if (!signature) return false
-  const encoder = new TextEncoder()
-  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign'])
-  const expected = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(body)))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+async function signed(secret: string, body: Uint8Array<ArrayBuffer>, signature: string): Promise<boolean> {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign'])
+  const expected = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, body))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
   if (expected.length !== signature.length) return false
   let different = 0
   for (let i = 0; i < expected.length; i++) different |= expected.charCodeAt(i) ^ signature.charCodeAt(i)
@@ -355,15 +382,17 @@ export class VercelProvider extends SyncProvider<VercelEvent> {
 
   async receive(key: string, request: Request, emit: Receive): Promise<Response> {
     const { secret } = this.config
-    // A check of your own gets the request whole, body included: reading it here first would leave it none to read.
-    const checked = typeof secret === 'string' ? null : request.clone()
-    const body = await request.text()
-    // Nothing of the body is parsed before the delivery is verified.
-    const verified = typeof secret === 'string' ? await signed(secret, body, request.headers.get('x-vercel-signature')) : await secret(checked!)
+    const signature = request.headers.get('x-vercel-signature') ?? ''
+    // Anyone can reach this address, so nothing is read for a request that has no signature the secret could have made.
+    if (typeof secret === 'string' && !SIGNATURE.test(signature)) return new Response('invalid signature', { status: 401 })
+    const body = await bodyOf(request)
+    if (body === null) return new Response(`a delivery is at most ${BODY_MAX / 1024 / 1024} MB`, { status: 413 })
+    // Nothing of the body is parsed before the delivery is verified. A check of your own gets the request whole, with the body that was read.
+    const verified = typeof secret === 'string' ? await signed(secret, body, signature) : await secret(new Request(request.url, { method: request.method, headers: request.headers, body }))
     if (!verified) return new Response('invalid signature', { status: 401 })
     let delivery: VercelWebhook
     try {
-      delivery = VercelWebhook.parse(JSON.parse(body))
+      delivery = VercelWebhook.parse(JSON.parse(new TextDecoder().decode(body)))
     } catch {
       return new Response('not a Vercel webhook delivery', { status: 400 })
     }
