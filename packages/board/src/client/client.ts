@@ -295,7 +295,8 @@ function queryString(query: object): string {
           ? Object.entries(value).map(([k, v]) => `${k}=${String(v)}`)
           : [value]
       for (const label of labels) params.append('label', String(label))
-    } else params.set(key, String(value))
+    } else if (Array.isArray(value)) for (const item of value) params.append(key, String(item))
+    else params.set(key, String(value))
   }
   const text = params.toString()
   return text ? `?${text}` : ''
@@ -305,6 +306,9 @@ export type Filters = Omit<FiltersInput, 'label'> & {
   /** `{ status: 'open' }` or `['status=open']`. */
   label?: Record<string, string> | string[]
 }
+
+/** What the event feed matches: the filters, and only events of these types, or a group by its prefix (`reaction.`). */
+export type EventFilters = Filters & { type?: string[] }
 
 /** Which of an inbox's items to list. */
 export type InboxQuery = {
@@ -428,7 +432,7 @@ export function createBoardClient(options: ClientOptions) {
   const filtersQuery = (filters: Filters = {}) => filters
 
   async function poll(
-    query: Filters & { after?: string; wait?: number; all?: boolean; last?: number } = {},
+    query: EventFilters & { after?: string; wait?: number; all?: boolean; last?: number } = {},
     signal?: AbortSignal,
   ): Promise<EventsPage> {
     return call<EventsPage>('GET', `/events${queryString(query)}`, signal ? { signal } : {})
@@ -1045,7 +1049,7 @@ export function createBoardClient(options: ClientOptions) {
 
     /** Live events. Reconnects from the last seen index whenever the stream closes, and tells `onState` whether it's live or retrying. */
     async *events(
-      query: Filters & { after?: string; all?: boolean; last?: number } = {},
+      query: EventFilters & { after?: string; all?: boolean; last?: number } = {},
       opts: EventsOptions = {},
     ): AsyncGenerator<BoardEventView> {
       // The feed's newest events (`last`) come first, once: a stream that reconnects goes on from where it was.
@@ -1085,7 +1089,7 @@ export function createBoardClient(options: ClientOptions) {
 
     /** The next matching event after `after` (default: now), or null on timeout. */
     async wait(
-      query: Filters & { after?: string } = {},
+      query: EventFilters & { after?: string } = {},
       opts: WaitOptions = {},
     ): Promise<BoardEventView | null> {
       const deadline = Date.now() + duration(opts.timeout ?? '30m')

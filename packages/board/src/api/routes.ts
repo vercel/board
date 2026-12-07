@@ -23,7 +23,7 @@ import {
   TaskState,
 } from '../contract/schemas.ts'
 import { ExternalAuthor, ExternalEvent, ExternalTarget, Link as LinkSchema, LinkFile, LinkSnapshot, LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, Origin } from '../contract/external.ts'
-import type { BoardEvent } from '../contract/events.ts'
+import { EVENT_TYPES, type BoardEvent } from '../contract/events.ts'
 import type { Link } from '../contract/external.ts'
 import type { Actor, Channel, ExternalCopy, Message, Task } from '../contract/folds.ts'
 import type { Via } from '../contract/profiles.ts'
@@ -140,7 +140,16 @@ export const EVENTS_LAST_MAX = 100
  * A read of the feed after `after`, or from now. `last` reads its newest events instead, oldest first, with the
  * feed's end as the cursor: it answers at once, so it takes no `after` or `wait`.
  */
+/** An event type the feed shows, or a group of them by its prefix: `message.posted`, `reaction.`. */
+const EventTypeFilter = z
+  .string()
+  .refine((value) => EVENT_TYPES.some((type) => (value.endsWith('.') ? type.startsWith(value) : type === value)), {
+    error: (issue) => `${String(issue.input)} is no event type: one of ${EVENT_TYPES.join(', ')}, or a group by its prefix, such as task.`,
+  })
+
 export const EventsQuery = Filters.extend({
+  /** Only events of these types; repeated, any of them. */
+  type: repeated.pipe(z.array(EventTypeFilter)).optional(),
   after: Ref.optional(),
   wait: z.coerce.number().min(0).max(300).optional(),
   all: flag.optional(),

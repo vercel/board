@@ -14,6 +14,7 @@ import { actorParts, type Via } from '../contract/profiles.ts'
 import { mentionsIn, mentionTerm, meTerms } from '../contract/mentions.ts'
 import { own } from '../contract/own.ts'
 import { concernedMessageId } from '../store/project.ts'
+import { ofType } from '../contract/events.ts'
 import type { MessageFilter } from '../store/types.ts'
 import type { BoardSession } from './a2.ts'
 import type { BoardReads } from './reads.ts'
@@ -386,6 +387,7 @@ export class FeedProjection {
   private readonly match: (message: Message | undefined) => boolean
   private readonly criteria: boolean
   private readonly all: boolean
+  private readonly types: readonly string[] | undefined
   private readonly access: Access
   /** Where each board message a view links to lives, for a reader that can't read every channel. */
   private readonly linked = new Map<number, string | undefined>()
@@ -397,6 +399,7 @@ export class FeedProjection {
     this.match = compileFilter(options.filters, { me: options.me, actors: options.actors, messages: this.messages, access: options.access })
     this.criteria = hasCriteria(options.filters)
     this.all = options.all
+    this.types = options.filters.type
   }
 
   /** Loads what `events` touch, all as of `index`, in two queries rather than two per event. */
@@ -428,7 +431,7 @@ export class FeedProjection {
     const message = after ?? before
     const readable = id === null ? this.access.readsAll : message !== undefined && this.access.readable(message.channel)
     const hidden = HIDDEN.has(event.type) && !this.all
-    const visible = readable && !hidden && (this.criteria ? this.match(before) || this.match(after) : id !== null || this.all)
+    const visible = readable && !hidden && ofType(this.types, event.type) && (this.criteria ? this.match(before) || this.match(after) : id !== null || this.all)
     if (!visible) return { index: event.index, view: null }
     await this.loadLinked([...(after?.links ?? []), ...((event.payload as { links?: Link[] }).links ?? [])], event.index, signal)
     const reader: Reader = {
@@ -474,7 +477,7 @@ export type FeedOptions = {
   session: BoardSession
   reads: BoardReads
   after: number | undefined
-  filters: ParsedFilters
+  filters: ParsedFilters & { type?: readonly string[] | undefined }
   all: boolean
   me: Me | null
   actors: ActorsState

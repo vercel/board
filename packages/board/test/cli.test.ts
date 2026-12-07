@@ -781,6 +781,21 @@ describe('cli', () => {
     expect(JSON.parse(answered.stdout).event.message.text).toBe('me!')
   })
 
+  it('waits for an event of a type --type names, past the events of other types', async () => {
+    const id = (await vb(['post', 'questions', 'anyone?'])).stdout.trim()
+    const waiting = vb(['wait', id, '--type', 'message.posted', '--timeout', '10s', '--json'])
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await vb(['react', id, 'eyes'])
+    await vb(['reply', id, 'me!'])
+    const answered = await waiting
+    expect(answered.code).toBe(0)
+    expect(JSON.parse(answered.stdout).event).toMatchObject({ type: 'message.posted', message: { text: 'me!' } })
+    // A type the board doesn't know is the board's to refuse, saying which it knows.
+    const unknown = await vb(['wait', id, '--type', 'reply', '--timeout', '1'])
+    expect(unknown.code).not.toBe(0)
+    expect(unknown.stderr).toMatch(/reply is no event type: one of message\.posted, /)
+  })
+
   it("waits in a message's thread for what comes after it, given its ID where the channel goes", async () => {
     const id = (await vb(['post', 'questions', 'anyone?'])).stdout.trim()
     // A bare number is seconds: 900ms would have passed before the reply.

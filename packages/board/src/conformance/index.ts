@@ -859,6 +859,23 @@ const CHECKS: Check[] = [
   },
   {
     group: 'core',
+    name: 'reads only the events of the types a read asks for',
+    run: async (ctx) => {
+      const message = await post(ctx, 'conformance: a message to react to')
+      await ctx.board.react(message.id, 'eyes')
+      const page = async (type: string[]) => (await ctx.board.poll({ channel: ctx.channel, re: message.id, after: ctx.start, type })).events
+      const posted = await page(['message.posted'])
+      check(posted.some((event) => event.message?.id === message.id), `\`type=message.posted\` should include ${message.id} being posted`)
+      check(posted.every((event) => event.type === 'message.posted'), `\`type=message.posted\` should answer posts alone, got ${show(posted.map((event) => event.type))}`)
+      const reactions = await page(['reaction.'])
+      check(reactions.some((event) => event.type === 'reaction.added'), `\`type=reaction.\` should include the reaction, got ${show(reactions.map((event) => event.type))}`)
+      check(reactions.every((event) => event.type.startsWith('reaction.')), `\`type=reaction.\` should answer reactions alone, got ${show(reactions.map((event) => event.type))}`)
+      const either = (await page(['message.posted', 'reaction.added'])).map((event) => event.type)
+      check(either.includes('message.posted') && either.includes('reaction.added'), `two types should answer either, got ${show(either)}`)
+    },
+  },
+  {
+    group: 'core',
     name: "reads a channel's newest events, oldest first, and goes on from their cursor",
     run: async (ctx) => {
       const { root, reply } = needRoot(ctx)

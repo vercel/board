@@ -799,6 +799,11 @@ function filters(channel?: string): Filters & { after?: string } {
   }
 }
 
+/** `--type`, for the event feed: the board says which types it knows. */
+function types(): { type?: string[] } {
+  return flags.type?.length ? { type: flags.type } : {}
+}
+
 /**
  * The board the environment points at. With none, the team's board for an app that has one
  * (null), or else how to point at one, with the commands this app has.
@@ -2238,7 +2243,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
       const stop = stopOn(controller)
       try {
         for await (const event of client().events(
-          { ...filters(args[0]), ...(flags.all ? { all: true } : {}), ...(flags.last !== undefined ? { last: Number(flags.last) } : {}) },
+          { ...filters(args[0]), ...types(), ...(flags.all ? { all: true } : {}), ...(flags.last !== undefined ? { last: Number(flags.last) } : {}) },
           { signal: controller.signal },
         ))
           if (flags.json) line(event)
@@ -2259,7 +2264,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
       const thread = args[0] !== undefined && isMessageRef(args[0]) && flags.re === undefined ? args[0] : undefined
       // Its thread is its root's, and what's wanted is what comes after it: an answer already there is one.
       const root = thread === undefined ? undefined : (await client().thread(messageId(thread))).message.id
-      const waitsOn = root === undefined ? filters(args[0]) : { ...filters(), re: root, ...(flags.after === undefined ? { after: messageId(thread!) } : {}) }
+      const waitsOn = { ...(root === undefined ? filters(args[0]) : { ...filters(), re: root, ...(flags.after === undefined ? { after: messageId(thread!) } : {}) }), ...types() }
       const event = await client()
         .wait(waitsOn, { timeout, signal: controller.signal })
         .finally(stop.release)

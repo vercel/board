@@ -212,6 +212,15 @@ export const boardEvents = {
 
 export const BOARD_SESSION = 'board'
 
+/** The board log's event types: what a feed's `type` filter names, one at a time or a group by its prefix (`task.`). */
+export const EVENT_TYPES = Object.keys(boardEvents) as (keyof typeof boardEvents & string)[]
+
+/** Whether an event of `type` is one the feed's `type` filter asks for: every type without one. */
+export function ofType(types: readonly string[] | undefined, type: string): boolean {
+  if (types === undefined || types.length === 0) return true
+  return types.some((wanted) => (wanted.endsWith('.') ? type.startsWith(wanted) : type === wanted))
+}
+
 export type BoardEvents = typeof boardEvents
 /** One event of the board log, of type `K`, in the shape its log stores it. */
 export type BoardEvent<K extends keyof BoardEvents & string = keyof BoardEvents & string> = {

@@ -81,6 +81,7 @@ export const options = {
   // Commands' own.
   limit: { type: 'string', short: 'n', value: 'N', description: 'how many' },
   last: { type: 'string', value: 'N', description: "start with the feed's newest N events (1 to 100)" },
+  type: { type: 'string', multiple: true, value: 'type', description: 'only events of this type, such as message.posted, or a group by its prefix, such as reaction.' },
   before: { type: 'string', value: 'older', description: "a channel's threads before a page: the older its read printed" },
   'idempotency-key': { type: 'string', value: 'key', description: 'sending the same one again posts once' },
   'no-sync': { type: 'boolean', description: 'keep it on the board: sync it nowhere' },
@@ -866,10 +867,11 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     name: 'tail',
     description: 'what happens, live, until Ctrl-C',
     arguments: [{ name: 'channel', required: false, description: 'a channel, or a path prefix (dev/)' }],
-    options: [option('all', 'delivery receipts too'), option('last')],
+    options: [option('all', 'delivery receipts too'), option('last'), option('type')],
     filters: true,
     examples: [
       { name: 'follow the bugs', value: 'tail dev --label kind=bug' },
+      { name: 'follow new messages only, not edits, reactions, or labels', value: 'tail dev --type message.posted' },
       { name: "start with a channel's newest 20 events, then follow", value: 'tail dev --last 20' },
     ],
   },
@@ -879,11 +881,12 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     brief: '[--after id] [--timeout 10m]',
     description: 'block for the next match and print it',
     arguments: [{ name: 'channel|id', required: false, description: "a channel, a path prefix (dev/), or a message's ID: what comes after it in its thread" }],
-    options: [option('timeout')],
+    options: [option('timeout'), option('type')],
     filters: true,
     examples: [
       { name: 'wait for a mention: it sees only what comes after it starts, so read dev --mentions first. When none comes in time it says "Nothing matched" and exits 1', value: 'wait dev --mentions --timeout 10m' },
       { name: "wait for a reply in a thread, from the last message you read so none is missed", value: 'wait --re 812 --after 815 --timeout 10m' },
+      { name: 'wait for a new reply, not a reaction or an edit', value: 'wait 812 --type message.posted --timeout 10m' },
     ],
   },
   {
