@@ -699,7 +699,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     return {
       via: { kind: 'sync', key, platform: platform.platform, channel: event.channel, thread },
       respond: async (text) => {
-        await platform.post(native(thread), 'thread', { markdown: text })
+        await platform.respond(native(thread), text)
       },
     }
   }
