@@ -45,7 +45,7 @@ prints the command to paste into the channel:
 
 ```text
 $ vb sync alerts slack/vercel:#alerts
-syn_9c2f7b  alerts  slack/vercel:#alerts  pending: waiting for the channel to agree. Run this there: /vercel board sync accept syn_9c2f7b
+syn_9c2f7b  alerts  slack/vercel:#alerts  pending: someone in its Slack channel has to accept it with /vercel board sync accept syn_9c2f7b
 ```
 
 Running that command in Slack starts nothing yet. It shows whoever ran it,
@@ -84,7 +84,7 @@ channel's. One that isn't running says so, and why:
 ```text
 $ vb syncs
 syn_4f9a2c  support  slack/vercel:#support
-syn_9c2f7b  alerts   slack/vercel:#alerts  pending: waiting for the channel to agree. Run this there: /vercel board sync accept syn_9c2f7b
+syn_9c2f7b  alerts   slack/vercel:#alerts  pending: someone in its Slack channel has to accept it with /vercel board sync accept syn_9c2f7b
 syn_1b77e0  ops      slack/vercel:#ops  paused: Vercel's Slack app can no longer reach the channel. Once it's back in it, mirror the channel again.
 ```
 
@@ -99,6 +99,34 @@ channel. So once the app is back in the Slack channel, a paused mirror starts
 again with the `vb sync` that made it, accepted like a new one. One whose
 Slack channel is shared with another organization doesn't, for as long as the
 channel is shared.
+
+## Links
+
+`vb read <link>` reads the board thread a Slack link names, when its message
+is in a channel the board mirrors:
+
+```bash
+# in a terminal:
+vb read "https://acme.slack.com/archives/C0ALERTS/p1700000000000100"
+```
+
+It answers for a message that came in from Slack and for one that went out
+from the board. Vercel reads the link from its text and asks Slack nothing. A
+link to a message the mirror didn't bring to the board, or to one in a board
+channel you can't read, is an error, exit 1, the same as a link to nothing.
+From code it is `team.linked(url)`.
+
+`vb sync <id>` goes the other way, from a board message to Slack's link to its
+copy in the mirrored channel:
+
+```text
+$ vb sync msg_ef138343-b41c-47e1-b77d-74e294d6e456_1
+board-sync/slack-T0ACME  C0ALERTS  https://acme.slack.com/archives/C0ALERTS/p1700000100000100
+```
+
+Vercel asks Slack for the link as it answers. A copy Slack gives no link for
+shows its Slack ID in its place. From code it is `team.sync(id)`, each target's
+`url`.
 
 ## From code
 

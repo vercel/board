@@ -16,7 +16,7 @@ import type { Watcher } from '../src/server/watcher.ts'
 import { slack } from '../src/sync/slack.ts'
 import { github, repos } from '../src/sync/github.ts'
 import { channels, render } from '../src/sync/fn.ts'
-import { as, fakeMessageboard } from './messageboard.ts'
+import { as, fakeMessageboard, VERCELS_SYNC } from './messageboard.ts'
 import { fakePlatform, withSlackClient } from './sync-fixtures.ts'
 
 const API = 'http://localhost'
@@ -158,6 +158,17 @@ describe('vercel()', () => {
       'tasks: keeps labels under board. its own: a label write or a post that sets one is refused': 'passed',
       // Its other author is a platform's, imported by a sync, which only a deployment runs.
       'tasks: holds a task when anyone but its owner edits its root, which ends its claim': 'skipped',
+      // Vercel's API keeps no inboxes yet.
+      "inbox: puts a thread in the inbox of whoever it mentions, as one item however many of its messages do, and not in its writer's": 'skipped',
+      'inbox: follows a thread for whoever a message in it mentions, from that message on, until they unfollow it': 'skipped',
+      "inbox: adds what's written in a channel its reader follows, and in a thread its reader posted in, but nothing its reader wrote": 'skipped',
+      "inbox: keeps an item until its reader removes it: reading leaves it, what arrives next brings a removed one back, and after unfollowing only a mention does": 'skipped',
+      "inbox: adds a thread, or a reply by itself, by hand: each is an item of its own, and adding follows nothing": 'skipped',
+      "inbox: hides a snoozed item until something arrives in it, or its reader ends the snooze": 'skipped',
+      "inbox: lists an inbox by its threads' labels, a page at a time, the item that changed last first": 'skipped',
+      "inbox: says what changed in an inbox after a cursor: an item as it is now with what happened to it, an arrival whatever its reader did since, and one its reader removed": 'skipped',
+      "inbox: keeps a profile's inbox apart from its principal's": 'skipped',
+      "inbox: names an item by any message of its thread, and answers 404 for a message that names none, or that its reader can't read": 'skipped',
       'grants: grants a principal, lists it, and revokes it': 'passed',
       'grants: makes another grant for the same principals, and changes one by its ID': 'passed',
       "grants: keeps a grant's can as written, a pattern with no permissions included": 'passed',
@@ -186,7 +197,9 @@ describe('vercel()', () => {
       'watchers: matches a registered tail, hands the match to a pull, and takes its ack': 'skipped',
       'watchers: wakes by path only where its discovery says so, and only a Vercel project': 'skipped',
       "sync: keeps sync's records: an import as a profile of its importer, its lookups by platform ID, a receipt, and where it's synced": 'skipped',
+      "sync: carries a file an import copied for a link: named as the board stored it, read by its ID, and let go with a links write without it": 'skipped',
       "sync: meets a platform user an import's text mentions: an actor as one who wrote would be, whom the text names by that actor's ID": 'skipped',
+      'sync: shows the person a sync says a platform user is beside them, who stays the platform user, until an import of theirs says no one': 'skipped',
       "sync: queues a platform thread's events in its sync's inbox once, and leases each after the one before is acked": 'skipped',
       "sync: takes an edit of a long message in its sync's inbox, under the longest event ID the protocol allows, and refuses a longer one": 'skipped',
       'sync: hands a sync each message change as a match of its @sync watcher': 'skipped',
@@ -3707,7 +3720,7 @@ describe('vercel()', () => {
       source: 'slack',
       slack: { app: 'slack/vercel', workspace: 'T0ACME', channel: 'C0ALERTS', name: 'alerts' },
       state: 'pending',
-      reason: expect.stringMatching(/^waiting for the channel to agree\. Run this there: \/vercel board sync accept syn_\w+$/),
+      reason: expect.stringMatching(/^someone in its Slack channel has to accept it with \/vercel board sync accept syn_\w+$/),
       by: 'vercel:user:u_jb',
       createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
     })
@@ -3738,7 +3751,7 @@ describe('vercel()', () => {
       source: 'slack',
       slack: { app: 'slack/vercel', workspace: 'T0ACME', channel: 'C0ALERTS', name: 'alerts' },
       state: 'pending',
-      reason: expect.stringMatching(/^waiting for the channel to agree\. Run this there: \/vercel board sync accept syn_\w+$/),
+      reason: expect.stringMatching(/^someone in its Slack channel has to accept it with \/vercel board sync accept syn_\w+$/),
     })
     const other = await team.createSync({ channel: 'support', source: 'slack', slack: { app: 'slack/vercel', channel: '#support' } })
     // What Slack does next is its to say: one channel agrees, and the app is removed from the other.
@@ -3905,7 +3918,9 @@ describe('vercel()', () => {
     const report = await conformance(handleOn(api, 'project:prj_pong:production'), { withHeaders: withHeadersOn(api, 'project:prj_pong:production') })
     expect(Object.fromEntries(report.checks.filter((check) => check.group === 'sync').map((check) => [check.name, check.status]))).toEqual({
       "keeps sync's records: an import as a profile of its importer, its lookups by platform ID, a receipt, and where it's synced": 'passed',
+      "carries a file an import copied for a link: named as the board stored it, read by its ID, and let go with a links write without it": 'passed',
       "meets a platform user an import's text mentions: an actor as one who wrote would be, whom the text names by that actor's ID": 'passed',
+      'shows the person a sync says a platform user is beside them, who stays the platform user, until an import of theirs says no one': 'passed',
       "queues a platform thread's events in its sync's inbox once, and leases each after the one before is acked": 'passed',
       "takes an edit of a long message in its sync's inbox, under the longest event ID the protocol allows, and refuses a longer one": 'passed',
       'hands a sync each message change as a match of its @sync watcher': 'passed',
@@ -4207,6 +4222,26 @@ describe('vercel()', () => {
       ['message.edited', null],
       ['message.deleted', 'slack'],
     ])
+  })
+
+  it("shows the person a project's sync says a platform user is, beside the platform user, until an import of theirs says no one", async () => {
+    // An API that answers a read with the actors it names: on one that doesn't, who an actor is is kept for a few minutes.
+    const api = fakeMessageboard({ inlineActors: true })
+    const pong = handleOn(api, 'project:prj_pong:production')
+    await pong.register({ url: null, watch: {}, sync: [{ key: 'slack', platform: 'slack' }] })
+    const ada = { id: 'slack:user:U_ADA', handle: 'ada', name: 'Ada', avatar: null, isBot: false }
+    const origin = (ts: string) => ({ thread: 'slack:C1:1', subthread: null, message: ts, context: null })
+    const { message: first } = await pong.syncImport({ op: 'post', author: { ...ada, person: 'vercel:user:u_ada' }, from: 'slack', channel: 'general', text: 'merge both', origin: origin('1') })
+    const julian = handleOn(api)
+    const authors = async () => (await julian.channel('general').messages()).messages.map((message) => [message.text, message.by.principal, message.author])
+    // Ada's message is the platform user's, through the project: who she is on the team rides beside it.
+    expect(await authors()).toEqual([['merge both', 'vercel:project:prj_pong:production', expect.objectContaining({ kind: 'external', name: 'Ada', person: 'vercel:user:u_ada' })]])
+    expect((await julian.actors()).find((actor) => actor.id.endsWith('+slack:user:U_ADA'))).toMatchObject({ kind: 'external', person: 'vercel:user:u_ada' })
+
+    // Her next import says no one, and that holds for what she wrote before.
+    await pong.syncImport({ op: 'post', author: ada, from: 'slack', re: first!, text: 'and the other one', origin: origin('2') })
+    for (const [, , author] of await authors()) expect(author).not.toHaveProperty('person')
+    expect((await julian.actors()).find((actor) => actor.id.endsWith('+slack:user:U_ADA'))).not.toHaveProperty('person')
   })
 
   it("shows a project's import as the platform user through that project, in its environment, with its key's platform, as the API names them", async () => {
@@ -4581,6 +4616,47 @@ describe('vercel()', () => {
     await vi.waitFor(() => expect(s.posts.map((post) => [post.threadId, post.text])).toEqual([['slack:C1:300', expect.stringContaining('looking')]]))
   })
 
+  it("copies the files of a message a Slack message links to, and lets them go with the preview", async () => {
+    const api = fakeMessageboard()
+    const s = fakePlatform('slack')
+    const pong = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_pong:production'), files: api.files }),
+      url: PONG_URL,
+      basePath: '/api/board',
+      sync: { slack: slack({ adapter: s.adapter }, channels({ C1: 'general' })) },
+    })
+    const hook = (body: unknown) => pong.fetch(new Request(`${PONG_URL}/webhooks/slack`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+    s.served.set('https://files.slack.test/shot.png', png)
+    const link = 'https://acme.slack.com/archives/C9/p1791322095443859'
+    const id = '1791322999.000050'
+    const text = `see <${link}>`
+    // Slack's preview of the linked message, with the file it shows the channel.
+    const preview = {
+      is_msg_unfurl: true, channel_id: 'C9', ts: '1791322095.443859', author_name: 'Ada', text: 'export is broken',
+      files: [{ id: 'F1', name: 'shot.png', mimetype: 'image/png', size: png.byteLength, url_private: 'https://files.slack.test/shot.png', permalink: 'https://acme.slack.com/files/U_ADA/F1/shot.png' }],
+    }
+    await hook({ type: 'message', threadId: `slack:C1:${id}`, id, text: `see ${link}`, user: 'U_JB', raw: { type: 'message', ts: id, text, attachments: [preview] } })
+    const julian = handleOn(api)
+    const linked = async () => (await julian.channel('general').messages()).messages[0]?.links?.[0]
+    await vi.waitFor(async () => expect((await linked())?.snapshot?.files).toEqual([
+      { name: 'shot.png', url: 'https://acme.slack.com/files/U_ADA/F1/shot.png', attachment: { id: expect.any(String), name: 'shot.png', type: 'image/png', size: png.byteLength } },
+    ]))
+    // The linking message has no file of its own, and whoever reads it reads the copy.
+    expect((await julian.channel('general').messages()).messages[0]!.attachments ?? []).toEqual([])
+    const copy = (await linked())!.snapshot!.files[0]!.attachment!.id
+    expect(new Uint8Array(await (await julian.download(copy)).arrayBuffer())).toEqual(png)
+
+    // The preview is removed in Slack: the copy no longer reads through the message.
+    await hook({ type: 'event_callback', event: {
+      type: 'message', subtype: 'message_changed', channel: 'C1', event_ts: '1791323001.000400',
+      message: { type: 'message', ts: id, user: 'U_JB', text },
+      previous_message: { type: 'message', ts: id, user: 'U_JB', text, attachments: [preview] },
+    } })
+    await vi.waitFor(async () => expect((await linked())?.unavailable).toBe('preview_removed'))
+    await expect(julian.download(copy)).rejects.toMatchObject({ status: 404 })
+  })
+
   it('reads, joins, and shows typing on Slack through its own sync, which has the app to do it with', async () => {
     const api = fakeMessageboard()
     const s = fakePlatform('slack')
@@ -4693,8 +4769,8 @@ describe('vercel()', () => {
     const author = { id: 'slack:user:U1', handle: 'jb', name: 'Julián', avatar: null, isBot: false }
     const pushed = (channel: string, message: string) => ({ id: `${channel}/${message}`, event: { kind: 'message' as const, channel, thread: `${channel}:1`, subthread: null, message, isRoot: true, text: 'hi', context: null, author }, raw: null })
     await pong.inboxPush('slack', [pushed('slack:C1', '1'), pushed('slack:C2', '1'), pushed('slack:C2', '2')])
-    expect((await pong.inbox('slack', { channel: 'slack:C1', limit: 1 })).map((entry) => entry.id)).toEqual(['slack:C1/1'])
-    expect((await pong.inbox('slack', { limit: 2 })).map((entry) => entry.id)).toEqual(['slack:C2/2', 'slack:C2/1'])
+    expect((await pong.sourceEvents('slack', { channel: 'slack:C1', limit: 1 })).map((entry) => entry.id)).toEqual(['slack:C1/1'])
+    expect((await pong.sourceEvents('slack', { limit: 2 })).map((entry) => entry.id)).toEqual(['slack:C2/2', 'slack:C2/1'])
   })
 
   it('says when an inbox event was pushed as an ISO time, from the milliseconds the API answers', async () => {
@@ -4704,7 +4780,7 @@ describe('vercel()', () => {
     const author = { id: 'slack:user:U1', handle: 'jb', name: 'Julián', avatar: null, isBot: false }
     const before = Date.now()
     await pong.inboxPush('slack', [{ id: 'e1', event: { kind: 'message' as const, channel: 'slack:C1', thread: 'slack:C1:1', subthread: null, message: '1', isRoot: true, text: 'hi', context: null, author }, raw: null }])
-    const [entry] = await pong.inbox('slack')
+    const [entry] = await pong.sourceEvents('slack')
     expect(entry!.createdAt).toBe(new Date(entry!.createdAt).toISOString())
     expect(Date.parse(entry!.createdAt)).toBeGreaterThanOrEqual(before)
   })
@@ -5202,6 +5278,91 @@ describe("each project's sync keys on Vercel's API", () => {
     await vi.waitFor(() => expect(markdown(s.channelPosts)).toEqual(['**Ada Lovelace**: deploy failed']))
     // Its targets name no project: each is the reader's own.
     expect((await julian.sync(root.id)).targets.map(({ key, target }) => [key, target])).toEqual([['slack', 'slack:C_SUP']])
+  })
+})
+
+describe('a link to a message the sync Vercel runs for the board brought here', () => {
+  const link = (ts: string, more = '') => `https://acme.slack.com/archives/C0ALERTS/p${ts.replace('.', '')}${more}`
+  const ada = { id: 'slack-T0ACME:user:U_ADA', handle: 'ada', name: 'Ada', avatar: null, isBot: false }
+
+  /** A board whose alerts channel Vercel mirrors with a Slack channel: a message said in Slack, and a reply to it there. */
+  async function mirrored(api = fakeMessageboard()) {
+    const sync = handleOn(api, VERCELS_SYNC)
+    await sync.register({ url: null, watch: {}, sync: [{ key: 'slack-T0ACME', platform: 'slack' }] })
+    const at = (message: string) => ({ thread: 'slack-T0ACME:C0ALERTS:1700000000.000100', subthread: null, message, context: null })
+    const root = (await sync.syncImport({ op: 'post', author: ada, from: 'slack-T0ACME', channel: 'alerts', text: 'the deploy is stuck', origin: at('1700000000.000100') })).message!
+    await sync.syncImport({ op: 'post', author: ada, from: 'slack-T0ACME', re: root, text: 'looking', origin: at('1700000050.000100') })
+    return { api, root }
+  }
+
+  it('reads its thread from the link, for a person and for a deployment that syncs something else', async () => {
+    const { api, root } = await mirrored()
+    const julian = handleOn(api)
+    const read = async (team: typeof julian, url: string) => {
+      const { message, replies } = await team.linked(url)
+      return [message.id, message.text, replies.map((reply) => reply.text)]
+    }
+    const thread = [root, 'the deploy is stuck', ['looking']]
+    expect(await read(julian, link('1700000000.000100'))).toEqual(thread)
+    // A reply's link names its thread too, and reads the same thread.
+    expect(await read(julian, link('1700000050.000100', '?thread_ts=1700000000.000100&cid=C0ALERTS'))).toEqual(thread)
+    // A deployment with a Slack sync of its own reads the link itself first, finds nothing under its own keys, and asks all the same.
+    const www = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_www:production'), files: api.files }),
+      sync: { slack: slack({ adapter: fakePlatform('slack').adapter }, channels({ C_WWW: 'general' })) },
+    })
+    expect(await read(www, link('1700000000.000100'))).toEqual(thread)
+  })
+
+  it("answers a link to what it didn't bring, and one in a channel the caller can't read, as one to nothing", async () => {
+    const { api } = await mirrored()
+    const julian = handleOn(api)
+    const missing = { status: 404, code: 'message_not_found', message: 'no message on this board for that link' }
+    for (const url of [link('1600000000.000100'), 'https://acme.slack.com/archives/C0ELSEWHERE/p1700000000000100', 'https://github.com/acme/web/issues/1'])
+      await expect(julian.linked(url), url).rejects.toMatchObject(missing)
+    await expect(julian.as('fixer', { can: { 'dev/': ['read'] } }).linked(link('1700000000.000100'))).rejects.toMatchObject(missing)
+    expect((await julian.as('fixer', { can: { alerts: ['read'] } }).linked(link('1700000000.000100'))).message.text).toBe('the deploy is stuck')
+  })
+
+  it("says where a board message's copy is in Slack by Slack's link, which Vercel gives for the sync it runs, and for no project's", async () => {
+    const api = fakeMessageboard({ projects: { prj_www: 'www' } })
+    const julian = handleOn(api)
+    const root = await julian.post('alerts', { text: 'checkout is down' })
+    const reply = await julian.reply(root.id, 'on it')
+    // Vercel's sync starts the thread in the Slack channel it mirrors, and sends the reply to it; www's own sync starts it in another.
+    const sync = handleOn(api, VERCELS_SYNC)
+    const www = handleOn(api, 'project:prj_www:production')
+    await sync.register({ url: null, watch: {}, sync: [{ key: 'slack-T0ACME', platform: 'slack' }] })
+    await www.register({ url: null, watch: {}, sync: [{ key: 'slack', platform: 'slack' }] })
+    const thread = 'slack-T0ACME:C0ALERTS:1700000100.000100'
+    await sync.syncReceipt({ kind: 'thread', message: root.id, target: 'slack-T0ACME:C0ALERTS', targetKind: 'channel', cause: 'config' })
+    await sync.syncReceipt({ kind: 'message', message: root.id, target: 'slack-T0ACME:C0ALERTS', external: { thread, message: '1700000100.000100' } })
+    await sync.syncReceipt({ kind: 'message', message: reply.id, target: 'slack-T0ACME:C0ALERTS', external: { thread, message: '1700000150.000100' } })
+    await www.syncReceipt({ kind: 'thread', message: root.id, target: 'slack:C_WWW', targetKind: 'channel', cause: 'config' })
+    await www.syncReceipt({ kind: 'message', message: root.id, target: 'slack:C_WWW', external: { thread: 'slack:C_WWW:1700000200.000100', message: '1700000200.000100' } })
+    const targets = async (id: string) => (await julian.sync(id)).targets.map(({ key, message, url }) => [key, message, url]).sort(([a], [b]) => a!.localeCompare(b!))
+    expect(await targets(root.id)).toEqual([
+      ['board-sync/slack-T0ACME', '1700000100.000100', 'https://acme.slack.com/archives/C0ALERTS/p1700000100000100'],
+      ['www/slack', '1700000200.000100', null],
+    ])
+    expect(await targets(reply.id)).toEqual([
+      ['board-sync/slack-T0ACME', '1700000150.000100', 'https://acme.slack.com/archives/C0ALERTS/p1700000150000100?thread_ts=1700000100.000100&cid=C0ALERTS'],
+      ['www/slack', null, null],
+    ])
+  })
+
+  it('asks the API one thing more than reading the thread does', async () => {
+    const { api, root } = await mirrored()
+    const julian = handleOn(api)
+    const asked = async (run: () => Promise<unknown>) => {
+      api.requests.length = 0
+      await run()
+      return [...api.requests]
+    }
+    // What a handle asks once, it has asked.
+    await julian.thread(root)
+    const thread = await asked(() => julian.thread(root))
+    expect(await asked(() => julian.linked(link('1700000000.000100')))).toEqual(['GET /boards/General/links', ...thread])
   })
 })
 
