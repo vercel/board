@@ -1,10 +1,12 @@
 import { createHmac } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
-import { blocksIn } from '../src/contract/blocks.ts'
-import { into } from '../src/sync/fn.ts'
+import { vercel as vercelBoard } from '../src/backend-vercel/index.default.ts'
+import { board as createBoard } from '../src/server/index.ts'
+import { into, type SyncFn } from '../src/sync/fn.ts'
 import type { ReceivedEvent } from '../src/sync/provider.ts'
-import { vercel, type VercelOptions } from '../src/sync/vercel.ts'
+import { vercel, type VercelEvent, type VercelOptions } from '../src/sync/vercel.ts'
 import { BOARD_URL, caller, personToken, testBoard } from './harness.ts'
+import { as, fakeMessageboard } from './messageboard.ts'
 
 const secret = 'whsec_test'
 
@@ -26,12 +28,12 @@ const deployment = (type: string, id: string, branch = 'main') => ({
   id, type, createdAt: 1_790_000_000_000,
   payload: {
     name: 'web', target: 'production', project: { id: 'prj_web' },
-    deployment: { id: `dpl_${id}`, name: 'web', url: 'web-abc.vercel.app', meta: { githubCommitRef: branch } },
+    deployment: { id: `dpl_${id}`, name: 'web', url: 'web-abc.vercel.app', meta: { githubCommitRef: branch, githubCommitSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', githubCommitMessage: 'fix: checkout totals\n\nThe cart summed before discounts.' } },
     links: { deployment: `https://vercel.com/acme/web/dpl_${id}`, project: 'https://vercel.com/acme/web' },
   },
 })
 
-it("lands a delivery as a message from Vercel: a line to read, its link, and the payload as a block", async () => {
+it("lands a delivery as a message from Vercel: a line to read, its commit, and its link, and nothing else of its payload", async () => {
   const send = setup()
   const failed = deployment('deployment.error', 'evt_1')
   const { status, received } = await send(failed)
@@ -46,9 +48,7 @@ it("lands a delivery as a message from Vercel: a line to read, its link, and the
     message: 'evt_1',
     author: { id: 'deploys:user:vercel', name: 'Vercel', isBot: true },
   })
-  const text = event.kind === 'message' ? event.text : ''
-  expect(text.split('\n').slice(0, 2)).toEqual(['web: production deployment failed (main)', 'https://vercel.com/acme/web/dpl_evt_1'])
-  expect(blocksIn(text)).toEqual([{ schema: 'vercel.deployment.error', version: 1, data: failed.payload }])
+  expect(event.kind === 'message' && [event.text, event.files]).toEqual(['web: production deployment failed (main)\na1b2c3d fix: checkout totals\nhttps://vercel.com/acme/web/dpl_evt_1', undefined])
 })
 
 it("keeps a project's deployments on one branch in one thread, and another branch's in another", async () => {
@@ -77,9 +77,68 @@ it("finds an event's project wherever its payload names it, so two projects' eve
   expect(await about('project.env-variable.created', { projectId: 'prj_web', envVarId: 'env_1' })).toEqual(['deploys:prj_web', 'deploys:prj_web:project:prj_web'])
   expect(await about('project.env-variable.created', { projectId: 'prj_docs', envVarId: 'env_2' })).toEqual(['deploys:prj_docs', 'deploys:prj_docs:project:prj_docs'])
   expect(await about('project.rolling-release.started', { projectId: 'prj_web', projectName: 'web', userId: 'usr_1' })).toEqual(['deploys:prj_web', 'deploys:prj_web:project:prj_web'])
-  expect(await about('flag.updated', { flag: { id: 'flag_1', slug: 'new-nav', projectId: 'prj_web' } })).toEqual(['deploys:prj_web', 'deploys:prj_web:project:prj_web'])
-  expect(await about('flag.segment.created', { segment: { id: 'seg_1', slug: 'staff', projectId: 'prj_docs' } })).toEqual(['deploys:prj_docs', 'deploys:prj_docs:project:prj_docs'])
-  expect(await about('deployment.checkrun.start', { checkRun: { id: 'run_1', projectId: 'prj_web' }, deployment: { id: 'dpl_1' }, project: { id: 'prj_web' } })).toEqual(['deploys:prj_web', 'deploys:prj_web:project:prj_web'])
+  expect(await about('flag.updated', { flag: { id: 'flag_1', slug: 'new-nav', projectId: 'prj_web' } })).toEqual(['deploys:prj_web', 'deploys:prj_web:flag:prj_web:new-nav'])
+  expect(await about('flag.segment.created', { segment: { id: 'seg_1', slug: 'staff', projectId: 'prj_docs' } })).toEqual(['deploys:prj_docs', 'deploys:prj_docs:segment:prj_docs:staff'])
+  // A check run's payload names its project on the run, and on `project` only when it has one.
+  expect(await about('deployment.checkrun.start', { checkRun: { id: 'run_1', projectId: 'prj_web' }, deployment: { id: 'dpl_1' } })).toEqual(['deploys:prj_web', 'deploys:prj_web:checkrun:run_1'])
+})
+
+// Each payload is the one Vercel's webhook sends for its event, cut to what its line reads.
+it('says each event in a line a person reads, with the link its payload has, in the thread of what it is about', async () => {
+  const send = setup()
+  let sent = 0
+  const landed = async (type: string, payload: object) => {
+    const { event } = (await send({ id: `evt_${++sent}`, type, payload })).received[0]!
+    return [event.kind === 'message' ? event.text : null, event.thread.replace('deploys:', '')]
+  }
+  const preview = { ...deployment('deployment.created', 'evt_p', 'feat/nav').payload, target: null }
+  expect(await landed('deployment.build-requested', preview)).toEqual(['web: preview deployment is queued to build (feat/nav)\na1b2c3d fix: checkout totals\nhttps://vercel.com/acme/web/dpl_evt_p', 'prj_web:deployment:prj_web:feat/nav'])
+  // A deleted deployment's event has no link: there is nothing to open.
+  expect(await landed('deployment.cleanup', { deployment: { id: 'dpl_1', name: 'web', url: 'web-abc.vercel.app', target: null, meta: { githubCommitRef: 'feat/nav' } }, project: { id: 'prj_web' } })).toEqual(['web: preview deployment was deleted (feat/nav)', 'prj_web:deployment:prj_web:feat/nav'])
+  // Its checks' events have no dashboard link either: the deployment's own address opens it.
+  expect(await landed('deployment.checks.succeeded', { deployment: { id: 'dpl_1', name: 'web', url: 'web-abc.vercel.app', projectId: 'prj_web', target: 'production' } })).toEqual(['web: production deployment passed its checks\nhttps://web-abc.vercel.app', 'prj_web:deployment:prj_web:production'])
+  expect(await landed('deployment.rollback', { fromDeploymentId: 'dpl_2', fromDeploymentUrl: 'web-def.vercel.app', toDeploymentId: 'dpl_1', toDeploymentUrl: 'web-abc.vercel.app' })).toEqual(['rolled back to web-abc.vercel.app, from web-def.vercel.app\nhttps://web-abc.vercel.app', 'team:deployment.rollback'])
+  expect(await landed('deployment.checkrun.cancel', { checkRun: { id: 'run_1', checkId: 'chk_1', projectId: 'prj_web' }, deployment: { id: 'dpl_1' }, project: { id: 'prj_web' } })).toEqual(['a check was asked to stop on deployment dpl_1', 'prj_web:checkrun:run_1'])
+
+  expect(await landed('project.created', { project: { id: 'prj_web', name: 'web' } })).toEqual(['project web was created', 'prj_web:project:prj_web'])
+  expect(await landed('project.renamed', { project: { id: 'prj_web', name: 'web' }, previousName: 'www' })).toEqual(['project www was renamed to web', 'prj_web:project:prj_web'])
+  // An environment variable's event names its project by ID, and nothing of the variable but its own.
+  expect(await landed('project.env-variable.updated', { projectId: 'prj_web', envVarId: 'env_1' })).toEqual(['prj_web: an environment variable was changed', 'prj_web:project:prj_web'])
+  expect(await landed('project.rolling-release.approved', { projectId: 'prj_web', projectName: 'web', userId: 'usr_1' })).toEqual(['web: rolling release was approved', 'prj_web:project:prj_web'])
+
+  expect(await landed('project.domain.verified', { domain: { name: 'acme.com', classification: 'apex' } })).toEqual(['acme.com was verified', 'team:domain:acme.com'])
+  expect(await landed('project.domain.moved', { domain: { name: 'acme.com' }, from: { projectId: 'prj_web' }, to: { projectId: 'prj_docs' }, isRedirect: false })).toEqual(['acme.com moved from prj_web to prj_docs', 'team:domain:acme.com'])
+  expect(await landed('project.domain.updated', { previous: { domain: 'acme.com', redirect: null }, next: { domain: 'acme.com', redirect: 'www.acme.com' } })).toEqual(['acme.com: its settings changed', 'team:domain:acme.com'])
+  expect(await landed('domain.dns.records.changed', { zone: 'acme.com', changes: [{ action: 'created', record: { name: 'www' } }, { action: 'created', record: { name: 'api' } }, { action: 'deleted', record: { name: 'old' } }] })).toEqual(['acme.com: DNS records changed (2 created, 1 deleted)', 'team:domain:acme.com'])
+  expect(await landed('domain.transfer-in.completed', { domain: { name: 'acme.com' } })).toEqual(['acme.com: transfer to Vercel completed', 'team:domain:acme.com'])
+  expect(await landed('domain.renewal.failed', { domain: { name: 'acme.com' }, errorReason: 'payment_failed', failedAt: 1 })).toEqual(["acme.com couldn't be renewed: payment_failed", 'team:domain:acme.com'])
+  expect(await landed('domain.auto-renew.changed', { domain: { name: 'acme.com' }, previous: { renew: true }, next: { renew: false } })).toEqual(['acme.com: auto-renewal turned off', 'team:domain:acme.com'])
+  // A certificate is in the thread of the first name it covers, and its line names three.
+  expect(await landed('domain.certificate.renew', { cert: { id: 'cert_1', cns: ['acme.com', 'www.acme.com', 'api.acme.com', 'docs.acme.com', 'blog.acme.com'] } })).toEqual(['certificate renewed for acme.com, www.acme.com, api.acme.com and 2 more', 'team:domain:acme.com'])
+  expect(await landed('domain.certificate.add.failed', { dnsNames: ['acme.com'] })).toEqual(["certificate couldn't be issued for acme.com", 'team:domain:acme.com'])
+
+  expect(await landed('flag.deleted', { flag: { id: 'flag_1', slug: 'new-nav', projectId: 'prj_web' } })).toEqual(['flag new-nav was deleted', 'prj_web:flag:prj_web:new-nav'])
+  expect(await landed('flag.segment.updated', { segment: { id: 'seg_1', slug: 'staff', projectId: 'prj_web' } })).toEqual(['flag segment staff was changed', 'prj_web:segment:prj_web:staff'])
+
+  // An alert's start and its end are one thread: its group's.
+  const alert = { teamId: 'team_1', projectId: 'prj_web', projectSlug: 'web', groupId: 'grp_1', severity: 'high', alerts: [{ title: '5xx errors spiked', alertId: 'alt_1' }, { title: 'p99 latency', alertId: 'alt_2' }], links: { observability: 'https://vercel.com/acme/web/observability/alerts/grp_1' } }
+  expect(await landed('alerts.triggered', { ...alert, status: 'active' })).toEqual(['web: alert (high): 5xx errors spiked and 1 more\nhttps://vercel.com/acme/web/observability/alerts/grp_1', 'prj_web:alert:grp_1'])
+  expect(await landed('alerts.triggered', { ...alert, status: 'resolved' })).toEqual(['web: alert resolved: 5xx errors spiked and 1 more\nhttps://vercel.com/acme/web/observability/alerts/grp_1', 'prj_web:alert:grp_1'])
+})
+
+it("says an event by its type where it has no line for it, or its payload lacks what its line reads", async () => {
+  const send = setup()
+  const text = async (type: string, payload: object) => {
+    const { event } = (await send({ id: `evt_${type}`, type, payload })).received[0]!
+    return event.kind === 'message' ? event.text : null
+  }
+  expect(await text('marketplace.invoice.paid', {})).toBe('marketplace.invoice.paid')
+  expect(await text('sandbox.session.started', { project: { id: 'prj_web', name: 'web' } })).toBe('sandbox.session.started: web')
+  // One of Vercel's own, with a payload that names nothing: never a line with a hole in it.
+  expect(await text('domain.renewal', {})).toBe('domain.renewal')
+  expect(await text('deployment.error', { project: { id: 'prj_web' } })).toBe('deployment.error: prj_web')
+  // A type that is also a name every object has is still only a type.
+  expect(await text('constructor', {})).toBe('constructor')
 })
 
 it("says a deployment's target as its event does: production for one promoted, and the one its checks ran for", async () => {
@@ -129,7 +188,7 @@ it('lands on a board as messages from Vercel: the first about something starts a
 
   const [failed, fixed, other] = (await messages()).sort((a, b) => Number(a.id) - Number(b.id))
   expect(failed).toMatchObject({ re: null, author: { name: 'Vercel', platform: 'vercel' } })
-  expect(failed!.text.split('\n')[1]).toBe('https://vercel.com/acme/web/dpl_evt_1')
+  expect(failed!.text.split('\n')[2]).toBe('https://vercel.com/acme/web/dpl_evt_1')
   expect(fixed).toMatchObject({ re: failed!.id, author: { name: 'Vercel', platform: 'vercel' } })
   // Another branch's is a thread of its own.
   expect(other!.re).toBeNull()
@@ -145,12 +204,64 @@ it('takes nothing from a delivery its secret did not sign', async () => {
   expect(unsigned.status).toBe(401)
 })
 
-it('leaves a payload the message has no room for off it, and still says what happened', async () => {
+it("cuts a commit's subject that runs long, so the message still ends with its link", async () => {
   const send = setup()
   const big = deployment('deployment.error', 'evt_1')
-  const { received } = await send({ ...big, payload: { ...big.payload, deployment: { ...big.payload.deployment, meta: { githubCommitRef: 'main', githubCommitMessage: 'x'.repeat(12_000) } } } })
+  const { received } = await send({ ...big, payload: { ...big.payload, deployment: { ...big.payload.deployment, meta: { ...big.payload.deployment.meta, githubCommitMessage: 'x'.repeat(12_000) } } } })
   const { event } = received[0]!
-  expect(event.kind === 'message' && event.text).toBe('web: production deployment failed (main)\nhttps://vercel.com/acme/web/dpl_evt_1')
+  expect(event.kind === 'message' && event.text).toBe(`web: production deployment failed (main)\na1b2c3d ${'x'.repeat(99)}…\nhttps://vercel.com/acme/web/dpl_evt_1`)
+})
+
+it('with raw, attaches the delivery to its message as a file, and without it attaches nothing', async () => {
+  const board = testBoard({ sync: { plain: vercel({ secret }, into('deploys')), whole: vercel({ secret, raw: true }, into('events')) } })
+  const token = await personToken()
+  const julian = caller(board.fetch, token)
+  const deliver = (key: string, delivery: unknown) => {
+    const body = JSON.stringify(delivery)
+    return board.fetch(new Request(`${BOARD_URL}/webhooks/${key}`, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-vercel-signature': createHmac('sha1', secret).update(body).digest('hex') } }))
+  }
+  type Message = { text: string; attachments: { id: string; name: string; type: string }[] }
+  const read = async (channel: string) => (await julian('GET', `/messages?channel=${channel}`)).body.messages as Message[]
+  const failed = deployment('deployment.error', 'evt_1')
+  for (const key of ['plain', 'whole']) expect((await deliver(key, failed)).status).toBe(200)
+  await vi.waitFor(async () => expect([(await read('deploys')).length, (await read('events')).length]).toEqual([1, 1]))
+  const [[plain], [whole]] = [await read('deploys'), await read('events')]
+  // The same words either way: the file adds the payload, and the text has none of it.
+  expect([plain!.text, plain!.attachments]).toEqual([whole!.text, []])
+  expect(whole!.attachments.map(({ name, type }) => [name, type])).toEqual([['event.json', 'application/json']])
+  const file = await board.fetch(new Request(`${BOARD_URL}/attachments/${whole!.attachments[0]!.id}`, { headers: { authorization: `Bearer ${token}` } }))
+  expect(await file.json()).toEqual(failed)
+})
+
+it("lands a delivery too big for the board's inbox by its line, without the file raw would attach", async () => {
+  const api = fakeMessageboard()
+  const url = 'https://pong.example/api/board'
+  const backend = (principal: string) => vercelBoard({ team: 'team_test', api: 'http://localhost', fetch: as(api, principal), files: api.files })
+  const names: string[] = []
+  // A function of the project's own, which reads each event as its function would.
+  const route: SyncFn<VercelEvent> = async (sync) => {
+    if (sync.direction !== 'in') return
+    names.push(`${sync.event.name} ${sync.event.raw === null ? 'without its delivery' : 'whole'}`)
+    await sync.import('events')
+  }
+  const pong = createBoard({ backend: backend('project:prj_pong:production'), url, basePath: '/api/board', sync: { whole: vercel({ secret, raw: true }, route) } })
+  const deliver = (delivery: unknown) => {
+    const body = JSON.stringify(delivery)
+    return pong.fetch(new Request(`${url}/webhooks/whole`, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-vercel-signature': createHmac('sha1', secret).update(body).digest('hex') } }))
+  }
+  // Vercel's API keeps an inbox event's delivery up to 256 KB: a zone with thousands of records changed is more.
+  const zone = (id: string, records: number) => ({ id, type: 'domain.dns.records.changed', payload: { zone: 'acme.com', changes: Array.from({ length: records }, (_, i) => ({ action: 'created', record: { name: `host-${i}`, recordType: 'A', value: '76.76.21.21' } })) } })
+  expect((await deliver(zone('evt_small', 2))).status).toBe(200)
+  expect((await deliver(zone('evt_big', 5_000))).status).toBe(200)
+  const julian = createBoard({ backend: backend('user:u_jb') })
+  const read = async () => (await julian.channel('events').messages()).messages
+  await vi.waitFor(async () => expect(await read()).toHaveLength(2))
+  const landed = (await read()).map((message) => [message.text.split('\n')[0], (message.attachments ?? []).map(({ name }) => name)]).sort()
+  expect(landed).toEqual([
+    ['acme.com: DNS records changed (2 created)', ['event.json']],
+    ['acme.com: DNS records changed (5000 created)', []],
+  ])
+  expect(names.sort()).toEqual(['domain.dns.records.changed whole', 'vercel without its delivery'])
 })
 
 it('lets what runs it verify a delivery itself, and say which channel it is in', async () => {

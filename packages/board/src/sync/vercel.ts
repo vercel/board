@@ -1,8 +1,6 @@
 // `@vercel/board/sync-vercel`: Vercel's own events, as its webhooks send them, onto a board.
 import { z } from 'zod'
-import { block } from '../contract/blocks.ts'
-import type { ExternalAuthor } from '../contract/external.ts'
-import { MESSAGE_TEXT_MAX } from '../contract/schemas.ts'
+import type { ExternalAuthor, ExternalFile } from '../contract/external.ts'
 import { envelope, eventSchema } from './events.ts'
 import type { SyncFn } from './fn.ts'
 import { SyncProvider, type Receive, type ResolvedTarget, type SyncContext } from './provider.ts'
@@ -17,8 +15,12 @@ export const VercelWebhook = z.looseObject({
 export type VercelWebhook = z.infer<typeof VercelWebhook>
 
 const [messageEvent] = eventSchema('vercel', 'event').options
-/** A Vercel event on its way in: `name` is the webhook's type (`deployment.error`), and `raw` the delivery. */
-export const VercelEvent = messageEvent.extend({ name: z.string().min(1), raw: VercelWebhook })
+/**
+ * A Vercel event on its way in: `name` is the webhook's type (`deployment.error`), and `raw` the
+ * delivery. `raw` is null for one too big for the board's inbox to keep, and its `name` is then
+ * `vercel`: what it says is still its message's text.
+ */
+export const VercelEvent = messageEvent.extend({ name: z.string().min(1), raw: VercelWebhook.nullable() })
 export type VercelEvent = z.infer<typeof VercelEvent>
 
 export type VercelOptions = {
@@ -32,37 +34,46 @@ export type VercelOptions = {
    * project's ID, or `team` for an event with none.
    */
   channel?: (request: Request, delivery: VercelWebhook) => string
+  /**
+   * Whether each event's message carries the delivery, as Vercel sent it, as a file: `event.json`.
+   * Without it, a message is the line that says what happened and its link, and nothing of the
+   * payload.
+   */
+  raw?: boolean
 }
 
 type Payload = {
   name?: unknown
   target?: unknown
-  url?: unknown
   projectId?: unknown
   projectName?: unknown
+  projectSlug?: unknown
+  previousName?: unknown
   project?: { id?: unknown; name?: unknown }
   deployment?: { id?: unknown; name?: unknown; url?: unknown; inspectorUrl?: unknown; projectId?: unknown; target?: unknown; meta?: Record<string, unknown> }
-  checkRun?: { projectId?: unknown }
-  flag?: { projectId?: unknown }
-  segment?: { projectId?: unknown }
+  checkRun?: { id?: unknown; projectId?: unknown }
+  flag?: { slug?: unknown; projectId?: unknown }
+  segment?: { slug?: unknown; projectId?: unknown }
   domain?: { name?: unknown }
-  links?: { deployment?: unknown; project?: unknown }
+  from?: { projectId?: unknown }
+  to?: { projectId?: unknown }
+  next?: { domain?: unknown; renew?: unknown }
+  zone?: unknown
+  changes?: unknown
+  cert?: { cns?: unknown }
+  dnsNames?: unknown
+  errorReason?: unknown
+  fromDeploymentUrl?: unknown
+  toDeploymentUrl?: unknown
+  status?: unknown
+  severity?: unknown
+  groupId?: unknown
+  alerts?: unknown
+  links?: { deployment?: unknown; project?: unknown; observability?: unknown }
 }
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
 const payloadOf = (delivery: VercelWebhook) => (delivery.payload ?? {}) as Payload
-
-/** What a deployment event says happened, after `<project>: <target> deployment`. */
-const DEPLOYMENT: Record<string, string> = {
-  'deployment.created': 'started',
-  'deployment.error': 'failed',
-  'deployment.succeeded': 'succeeded',
-  'deployment.ready': 'is ready',
-  'deployment.canceled': 'was canceled',
-  'deployment.promoted': 'was promoted',
-  'deployment.checks.failed': 'failed its checks',
-  'deployment.checks.succeeded': 'passed its checks',
-}
 
 /**
  * The project an event is about, wherever its payload names it: a deployment's events say
@@ -98,52 +109,217 @@ function branchOf({ deployment }: Payload): string | null {
   return text(meta.githubCommitRef) ?? text(meta.gitlabCommitRef) ?? text(meta.bitbucketCommitRef)
 }
 
-/**
- * What an event is about, which names its thread: a project's deployments on one branch (or to one
- * target, with no branch), a domain, a project, or with none of those, the event's own type. A
- * deployment's event that says neither its branch nor its target is its project's.
- */
-function subjectOf(delivery: VercelWebhook): string {
-  const payload = payloadOf(delivery)
-  const project = projectOf(payload)
-  const where = delivery.type.startsWith('deployment') ? (branchOf(payload) ?? targetOf(delivery.type, payload)) : null
-  if (project && where) return `deployment:${project}:${where}`
-  const domain = text(payload.domain?.name)
-  if (domain) return `domain:${domain}`
-  return project ? `project:${project}` : delivery.type
+/** What a line keeps of a commit's subject: one longer is cut, so a message's link always has room. */
+const SUBJECT_MAX = 100
+
+/** The commit a deployment was made from, as `git log --oneline` says one: the start of its SHA and its message's first line. */
+function commitOf({ deployment }: Payload): string | null {
+  const meta = deployment?.meta ?? {}
+  const sha = text(meta.githubCommitSha) ?? text(meta.gitlabCommitSha) ?? text(meta.bitbucketCommitSha)
+  if (!sha) return null
+  const subject = (text(meta.githubCommitMessage) ?? text(meta.gitlabCommitMessage) ?? text(meta.bitbucketCommitMessage) ?? '').split('\n')[0]!.trim()
+  const cut = subject.length > SUBJECT_MAX ? `${subject.slice(0, SUBJECT_MAX - 1)}…` : subject
+  return cut ? `${sha.slice(0, 7)} ${cut}` : sha.slice(0, 7)
 }
 
-/** One line a person reads, and the link that opens what it's about. */
-function summaryOf(delivery: VercelWebhook): { line: string; url: string | null } {
-  const payload = payloadOf(delivery)
-  const project = text(payload.name) ?? text(payload.deployment?.name) ?? text(payload.project?.name) ?? text(payload.projectName) ?? projectOf(payload)
-  const happened = DEPLOYMENT[delivery.type]
-  if (happened && project) {
+/** Up to three names in a line, and how many more there are. */
+function listed(names: unknown): string | null {
+  const all = Array.isArray(names) ? names.filter((name): name is string => text(name) !== null) : []
+  if (all.length === 0) return null
+  return all.length > 3 ? `${all.slice(0, 3).join(', ')} and ${all.length - 3} more` : all.join(', ')
+}
+
+/**
+ * What an event says, as a person reads it: its line, the link that opens what it is about, and
+ * what it is about, which names its thread. Null where the payload doesn't hold what the line
+ * needs: the event then lands by its type.
+ */
+type Told = { line: string; more?: string | null; url?: string | null; subject?: string | null }
+type Tell = (payload: Payload, type: string) => Told | null
+
+/**
+ * A deployment's event: `<project>: <target> deployment <what happened> (<branch>)`, its commit
+ * under it, in the thread of its project's branch, or of its target with none.
+ */
+const deployment =
+  (happened: string): Tell =>
+  (payload, type) => {
+    const name = text(payload.name) ?? text(payload.deployment?.name)
+    const target = targetOf(type, payload)
+    if (!name || !target) return null
     const branch = branchOf(payload)
+    const project = projectOf(payload)
+    const host = text(payload.deployment?.url)
     return {
-      line: `${project}: ${targetOf(delivery.type, payload) ?? 'preview'} deployment ${happened}${branch ? ` (${branch})` : ''}`,
-      url: text(payload.links?.deployment) ?? text(payload.deployment?.inspectorUrl),
+      line: `${name}: ${target} deployment ${happened}${branch ? ` (${branch})` : ''}`,
+      more: commitOf(payload),
+      // Its checks' events carry no link to the dashboard, and a deleted deployment has nowhere to open.
+      url: text(payload.links?.deployment) ?? text(payload.deployment?.inspectorUrl) ?? (type.startsWith('deployment.checks.') && host ? `https://${host}` : null),
+      subject: project ? `deployment:${project}:${branch ?? target}` : null,
     }
   }
-  const about = text(payload.domain?.name) ?? project
-  return { line: about ? `${delivery.type}: ${about}` : delivery.type, url: text(payload.links?.project) }
-}
 
-/** A schema's name from an event's type: `vercel.deployment.error` for `deployment.error`. */
-const schemaOf = (type: string) => `vercel.${type.toLowerCase().replace(/[^a-z0-9._-]/g, '-')}@1`
+/** A domain's event, in the domain's thread. */
+const domain =
+  (says: (name: string, payload: Payload) => string, named: (payload: Payload) => unknown = (payload) => payload.domain?.name): Tell =>
+  (payload) => {
+    const name = text(named(payload))
+    return name ? { line: says(name, payload), subject: `domain:${name}` } : null
+  }
+
+/** A certificate's event, in the thread of the first domain it is for. */
+const certificate =
+  (says: string, named: (payload: Payload) => unknown): Tell =>
+  (payload) => {
+    const names = listed(named(payload))
+    const first = Array.isArray(named(payload)) ? text((named(payload) as unknown[])[0]) : null
+    return names && first ? { line: `certificate ${says} ${names}`, subject: `domain:${first}` } : null
+  }
+
+/** A project's event, by the project's name where the payload has it and its ID where it doesn't, in the project's thread. */
+const project =
+  (says: (name: string, payload: Payload) => string): Tell =>
+  (payload) => {
+    const name = text(payload.project?.name) ?? text(payload.projectName) ?? projectOf(payload)
+    return name ? { line: says(name, payload), url: text(payload.links?.project) } : null
+  }
+
+/** A flag's or a segment's event, in a thread of its own. */
+const flag =
+  (kind: 'flag' | 'segment', happened: string): Tell =>
+  (payload) => {
+    const slug = text(payload[kind]?.slug)
+    if (!slug) return null
+    const owner = text(payload[kind]?.projectId)
+    return { line: `${kind === 'flag' ? 'flag' : 'flag segment'} ${slug} ${happened}`, subject: `${kind}:${owner ?? 'team'}:${slug}` }
+  }
 
 /**
- * A delivery as a message: the line a person reads, its link, and the payload as a block agents
- * read. A payload the message has no room for stays off it: the line and the link still say what
- * happened.
+ * A check run's event, which Vercel sends whoever runs the check: its payload has IDs and no
+ * names, so the line says the deployment's. One run's start and its end share a thread.
+ */
+const checkRun =
+  (happened: string): Tell =>
+  (payload) => {
+    const of = text(payload.deployment?.id)
+    const run = text(payload.checkRun?.id)
+    return of ? { line: `a check ${happened} on deployment ${of}`, subject: run ? `checkrun:${run}` : null } : null
+  }
+
+/** How many DNS records an event says were created, updated, and deleted. */
+function changed(changes: unknown): string | null {
+  if (!Array.isArray(changes)) return null
+  const counts = (['created', 'updated', 'deleted'] as const)
+    .map((action) => [changes.filter((change) => (change as { action?: unknown } | null)?.action === action).length, action] as const)
+    .filter(([count]) => count > 0)
+  return counts.length ? counts.map(([count, action]) => `${count} ${action}`).join(', ') : null
+}
+
+/** An alert: its first rule's title, how many more fired with it, and how severe the group is, in the alert's own thread, where its updates and its end land too. */
+const alert: Tell = (payload) => {
+  const alerts = Array.isArray(payload.alerts) ? payload.alerts : []
+  const title = text((alerts[0] as { title?: unknown } | undefined)?.title)
+  if (!title) return null
+  const name = text(payload.projectSlug) ?? projectOf(payload)
+  const more = alerts.length > 1 ? ` and ${alerts.length - 1} more` : ''
+  const severity = text(payload.severity)
+  const group = text(payload.groupId)
+  return {
+    line: `${name ? `${name}: ` : ''}${payload.status === 'resolved' ? 'alert resolved' : `alert${severity ? ` (${severity})` : ''}`}: ${title}${more}`,
+    url: text(payload.links?.observability),
+    subject: group ? `alert:${group}` : null,
+  }
+}
+
+/** What each of Vercel's events says. One with no entry here, or whose payload doesn't hold what its line needs, lands by its type. */
+const TELLS: Record<string, Tell> = {
+  'deployment.created': deployment('started'),
+  'deployment.build-requested': deployment('is queued to build'),
+  'deployment.succeeded': deployment('succeeded'),
+  'deployment.ready': deployment('is ready'),
+  'deployment.error': deployment('failed'),
+  'deployment.canceled': deployment('was canceled'),
+  'deployment.blocked': deployment('was blocked'),
+  'deployment.promoted': deployment('was promoted'),
+  'deployment.cleanup': deployment('was deleted'),
+  'deployment.checks.failed': deployment('failed its checks'),
+  'deployment.checks.succeeded': deployment('passed its checks'),
+  'deployment.checkrun.start': checkRun('was asked to run'),
+  'deployment.checkrun.cancel': checkRun('was asked to stop'),
+  'deployment.rollback': (payload) => {
+    const to = text(payload.toDeploymentUrl)
+    const from = text(payload.fromDeploymentUrl)
+    return to ? { line: `rolled back to ${to}${from ? `, from ${from}` : ''}`, url: `https://${to}` } : null
+  },
+
+  'project.created': project((name) => `project ${name} was created`),
+  'project.removed': project((name) => `project ${name} was removed`),
+  'project.renamed': project((name, { previousName }) => (text(previousName) ? `project ${text(previousName)} was renamed to ${name}` : `project ${name} was renamed`)),
+  'project.env-variable.created': project((name) => `${name}: an environment variable was added`),
+  'project.env-variable.updated': project((name) => `${name}: an environment variable was changed`),
+  'project.env-variable.deleted': project((name) => `${name}: an environment variable was removed`),
+  'project.rolling-release.started': project((name) => `${name}: rolling release started`),
+  'project.rolling-release.approved': project((name) => `${name}: rolling release was approved`),
+  'project.rolling-release.completed': project((name) => `${name}: rolling release completed`),
+  'project.rolling-release.aborted': project((name) => `${name}: rolling release was aborted`),
+
+  'project.domain.created': domain((name) => `${name} was added to a project`),
+  'project.domain.deleted': domain((name) => `${name} was removed from its project`),
+  'project.domain.verified': domain((name) => `${name} was verified`),
+  'project.domain.unverified': domain((name) => `${name} is no longer verified`),
+  'project.domain.updated': domain((name) => `${name}: its settings changed`, (payload) => payload.next?.domain),
+  'project.domain.moved': domain((name, { from, to }) => (text(from?.projectId) && text(to?.projectId) ? `${name} moved from ${text(from?.projectId)} to ${text(to?.projectId)}` : `${name} moved to another project`)),
+
+  'domain.dns.records.changed': domain((name, { changes }) => `${name}: DNS records changed${changed(changes) ? ` (${changed(changes)})` : ''}`, (payload) => payload.zone),
+  'domain.transfer-in.started': domain((name) => `${name}: transfer to Vercel started`),
+  'domain.transfer-in.completed': domain((name) => `${name}: transfer to Vercel completed`),
+  'domain.transfer-in.failed': domain((name) => `${name}: transfer to Vercel failed`),
+  'domain.renewal': domain((name) => `${name} was renewed`),
+  'domain.renewal.failed': domain((name, { errorReason }) => `${name} couldn't be renewed${text(errorReason) ? `: ${text(errorReason)}` : ''}`),
+  'domain.auto-renew.changed': domain((name, { next }) => `${name}: auto-renewal turned ${next?.renew === true ? 'on' : 'off'}`),
+  'domain.certificate.add': certificate('issued for', (payload) => payload.cert?.cns),
+  'domain.certificate.renew': certificate('renewed for', (payload) => payload.cert?.cns),
+  'domain.certificate.deleted': certificate('deleted for', (payload) => payload.cert?.cns),
+  'domain.certificate.add.failed': certificate("couldn't be issued for", (payload) => payload.dnsNames),
+  'domain.certificate.renew.failed': certificate("couldn't be renewed for", (payload) => payload.dnsNames),
+
+  'alerts.triggered': alert,
+
+  'flag.created': flag('flag', 'was created'),
+  'flag.updated': flag('flag', 'was changed'),
+  'flag.deleted': flag('flag', 'was deleted'),
+  'flag.segment.created': flag('segment', 'was created'),
+  'flag.segment.updated': flag('segment', 'was changed'),
+  'flag.segment.deleted': flag('segment', 'was deleted'),
+}
+
+/**
+ * An event as it lands: the line a person reads, the link that opens what it is about, and what it
+ * is about. An event this has no line for says its type and the domain or project it names, and is
+ * about that domain, that project, or with neither, its own type.
+ */
+function told(delivery: VercelWebhook): { line: string; more: string | null; url: string | null; subject: string } {
+  const payload = payloadOf(delivery)
+  const tell = Object.hasOwn(TELLS, delivery.type) ? TELLS[delivery.type]!(payload, delivery.type) : null
+  const named = text(payload.domain?.name)
+  const owner = projectOf(payload)
+  const subject = tell?.subject ?? (named ? `domain:${named}` : owner ? `project:${owner}` : delivery.type)
+  if (tell) return { line: tell.line, more: tell.more ?? null, url: tell.url ?? null, subject }
+  const about = named ?? text(payload.name) ?? text(payload.project?.name) ?? text(payload.projectName) ?? owner
+  return { line: about ? `${delivery.type}: ${about}` : delivery.type, more: null, url: text(payload.links?.project), subject }
+}
+
+/**
+ * A delivery as a message: the line a person reads, then what it has to add and its link, each on
+ * a line of its own. Nothing else of the payload: that is the file `raw` attaches.
  */
 function messageOf(delivery: VercelWebhook): string {
-  const { line, url } = summaryOf(delivery)
-  const head = url ? `${line}\n${url}` : line
-  if (!delivery.payload) return head
-  const data = block(schemaOf(delivery.type), delivery.payload)
-  return head.length + data.length + 2 > MESSAGE_TEXT_MAX ? head : `${head}\n\n${data}`
+  const { line, more, url } = told(delivery)
+  return [line, more, url].filter((part) => part !== null).join('\n')
 }
+
+/** The delivery as the file a message carries: JSON, as Vercel sent it. */
+const fileBody = (delivery: VercelWebhook) => new TextEncoder().encode(JSON.stringify(delivery, null, 2))
 
 const author = (key: string): ExternalAuthor => ({ id: `${key}:user:vercel`, handle: 'vercel', name: 'Vercel', avatar: null, isBot: true })
 
@@ -161,8 +337,9 @@ async function signed(secret: string, body: string, signature: string | null): P
 
 /**
  * Brings Vercel's events onto the board: `options` says how a delivery is verified, and `sync` what
- * each event does, like `into('deploys')`. Each lands as a message from Vercel, with its payload as
- * a block, in one thread per thing it's about. Nothing goes back: Vercel's events only come in.
+ * each event does, like `into('deploys')`. Each lands as a message from Vercel that says what
+ * happened, with its link, in one thread per thing it's about, and `raw: true` attaches the
+ * delivery to it as a file. Nothing goes back: Vercel's events only come in.
  */
 export function vercel(options: VercelOptions, sync: SyncFn<VercelEvent>): VercelProvider {
   return new VercelProvider(options, sync)
@@ -197,16 +374,23 @@ export class VercelProvider extends SyncProvider<VercelEvent> {
       event: {
         kind: 'message',
         channel,
-        thread: `${channel}:${subjectOf(delivery)}`.slice(0, 300),
+        thread: `${channel}:${told(delivery).subject}`.slice(0, 300),
         subthread: null,
         message: delivery.id,
         isRoot: false,
         text: messageOf(delivery),
         context: null,
         author: author(key),
+        ...(this.config.raw === true ? { files: [{ type: 'file', name: 'event.json', mimeType: 'application/json', size: fileBody(delivery).byteLength } satisfies ExternalFile] } : {}),
       },
     })
     return new Response(null, { status: 200 })
+  }
+
+  /** The delivery, as the inbox kept it: the file a message of Vercel's carries. */
+  override async fetchFile(_file: ExternalFile, raw?: unknown): Promise<Uint8Array | null> {
+    const delivery = VercelWebhook.safeParse(raw)
+    return delivery.success ? fileBody(delivery.data) : null
   }
 
   async resolveChannel(name: string): Promise<string> {
@@ -222,7 +406,9 @@ export class VercelProvider extends SyncProvider<VercelEvent> {
   }
 
   override event(context: SyncContext): VercelEvent {
-    const raw = VercelWebhook.parse(context.raw)
-    return VercelEvent.parse({ ...envelope(this.platform, context.key, context.event, raw, context.id), type: 'event', name: raw.type })
+    // An inbox may keep an event without a delivery too big for it: what it says is still its text.
+    const kept = VercelWebhook.safeParse(context.raw)
+    const raw = kept.success ? kept.data : null
+    return VercelEvent.parse({ ...envelope(this.platform, context.key, context.event, raw, context.id), type: 'event', name: raw?.type ?? this.platform })
   }
 }
