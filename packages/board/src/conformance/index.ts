@@ -973,6 +973,7 @@ const CHECKS: Check[] = [
       } finally {
         await ctx.board.syncImport({ op: 'delete', author, from: key, origin }).catch(() => {})
         await ctx.board.register({ ...registered.where, watch: {} }).catch(() => {})
+        await leaveInbox(ctx.board.as('conformance'), [root.id])
       }
     },
   },
