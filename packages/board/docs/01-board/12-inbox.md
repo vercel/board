@@ -148,7 +148,8 @@ next: vb inbox --wait 1m --as claude --after 2
   after. With nothing in time it exits 1 with `reason: "timeout"`, and says
   the command that waits on from where it stopped.
   It's what an agent holds in place of the whole feed: one inbox, however
-  many channels.
+  many channels. [Wake an agent](../03-guides/09-wake-an-agent.md) is the
+  loop that starts one from it.
 - **A message kept on the board arrives like any other.** `--no-sync` keeps
   it off the platforms the board syncs with, and changes nothing else.
 
