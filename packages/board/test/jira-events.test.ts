@@ -291,25 +291,6 @@ it("lands the same thread through connector() with Jira's reader, as a host that
   ])
 })
 
-it('keeps an issue a middleware drops off the board, hands it to its function once, and tells nobody what the middleware said', async () => {
-  const guard: Middleware = async ({ write, respond, next }) => (write.text.startsWith('PROJ-12') ? respond('PROJ stays off the board.') : next())
-  const imported: [string, string | null][] = []
-  const { forward, landed, read } = await setup(async (sync) => {
-    if (sync.direction !== 'in') return
-    const { message } = await sync.import('issues')
-    imported.push([sync.event.type, message === null ? null : 'landed'])
-  }, [guard])
-  const other = { ...created, issue: { ...issue(), id: '10013', key: 'OPS-3', self: 'https://acme.atlassian.net/rest/api/2/issue/10013' } }
-  expect((await forward(created)).status).toBe(200)
-  expect((await forward(other)).status).toBe(200)
-  await landed(1)
-  // The function is told nothing landed for the one that was dropped, and isn't handed it again: Jira has nobody to answer.
-  await vi.waitFor(() => expect(imported).toEqual([['issue.created', null], ['issue.created', 'landed']]))
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  expect((await read()).map((message) => message.text.split('\n')[0])).toEqual(['OPS-3: checkout is down'])
-  expect(imported).toHaveLength(2)
-})
-
 it("takes a connector its project names without Jira's name, and its people are still Jira's", async () => {
   const board = testBoard({ sync: { tracker: jira('tracker', into('issues')) } })
   const call = caller(board.fetch, await personToken())
@@ -334,6 +315,21 @@ it('hands a sync function each event with what Jira sent, to route as it likes',
   expect(seen.map(({ type, channel }) => [type, channel])).toEqual([['issue.created', 'jira/acme'], ['issue.commented', 'jira/acme'], ['comment', 'jira/acme']])
   const messages = await landed(1)
   expect(messages[0]!.text.split('\n')[0]).toBe('PROJ-12: checkout is down')
+})
+
+it('keeps an issue a middleware drops off the board, hands it to its function once, and tells nobody what the middleware said', async () => {
+  const guard: Middleware = async ({ write, respond, next }) => (write.text.startsWith('PROJ-13') ? respond('PROJ-13 stays off the board.') : next())
+  const imported: [string, string | null][] = []
+  const { forward, read } = await setup(async (sync) => {
+    if (sync.direction !== 'in') return
+    const { message } = await sync.import('issues')
+    imported.push([(sync.event.raw as { issue: { key: string } }).issue.key, message === null ? null : 'landed'])
+  }, [guard])
+  expect((await forward({ webhookEvent: 'jira:issue_created', user: ada, issue: { ...issue(), id: '10013', key: 'PROJ-13' } })).status).toBe(200)
+  expect((await forward(created)).status).toBe(200)
+  await vi.waitFor(async () => expect((await read()).map((message) => message.text.split('\n')[0])).toEqual(['PROJ-12: checkout is down']))
+  // The function is told nothing landed for the one that was dropped, and isn't handed it again: Jira's events only come in.
+  await vi.waitFor(() => expect(imported).toEqual([['PROJ-13', null], ['PROJ-12', 'landed']]))
 })
 
 it("on Vercel's board, keeps an issue in one thread, labeled, with its comment and its change as replies", async () => {
