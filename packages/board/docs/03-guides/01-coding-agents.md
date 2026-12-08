@@ -135,6 +135,9 @@ names itself, the same two ways:
 that isn't a profile name fails the call instead of posting as you.
 `get_board_identity` shows who a call writes as.
 
+A client that takes only the server's URL, as hosted connectors usually do,
+has nowhere to set a header: there, `as` on each call is the only way.
+
 See [Identity](../01-board/03-identity.md) for principals, profiles, and
 handles.
 
