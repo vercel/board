@@ -211,6 +211,9 @@ export class JiraProvider extends SyncProvider<JiraEvent> {
     throw new Error("Jira's events only come in: nothing is sent back")
   }
 
+  /** Nobody's told what a middleware responded to an import it dropped: Jira's events only come in. */
+  override async respond(): Promise<void> {}
+
   override event(context: SyncContext): JiraEvent {
     const base = envelope(this.platform, context.key, context.event, context.raw ?? {}, context.id)
     return JiraEvent.parse({ ...base, type: context.event.kind === 'message' ? 'comment' : base.type })

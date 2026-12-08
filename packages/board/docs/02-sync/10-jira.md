@@ -126,6 +126,9 @@ read before that. See [Connect events](./09-connect.md#who-may-send).
 
 - Jira's events only come in. A reply on the board stays on the board, and a
   root posted there opens no issue.
+- A [middleware](../01-board/08-middleware.md)'s answer isn't posted. When one
+  drops an event and responds, the event stays off the board and nobody in Jira
+  is told.
 - Every change Jira's history lists is a reply, a move in the backlog's order
   included. To leave some out, route with a function of your own.
 - A description or a comment lands as Jira sends it: in Jira's own markup, or

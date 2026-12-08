@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { vercel } from '../src/backend-vercel/index.default.ts'
 import { board as createBoard } from '../src/server/index.ts'
+import type { Middleware } from '../src/server/middleware.ts'
 import { into, type SyncFn } from '../src/sync/fn.ts'
 import { jira, JiraProvider, type JiraEvent } from '../src/sync/jira.ts'
 import { BOARD_URL, caller, personToken, PROJECT_ID, testBoard, testKeys, triggerToken, VERCEL_ISS } from './harness.ts'
@@ -27,8 +28,8 @@ afterAll(() => {
 
 type Message = { id: string; text: string; re: string | null; labels: Record<string, string>; author: { name: string } | null; deleted?: boolean }
 
-async function setup(sync: SyncFn<JiraEvent> = into('issues')) {
-  const board = testBoard({ sync: { jira: jira('jira/acme', sync) } })
+async function setup(sync: SyncFn<JiraEvent> = into('issues'), middleware: Middleware[] = []) {
+  const board = testBoard({ sync: { jira: jira('jira/acme', sync) }, middleware })
   const call = caller(board.fetch, await personToken())
   let sent = 0
   /** A Jira webhook as Connect forwards it: Jira's body, Connect's token, and Jira's own ID for the delivery. */
@@ -261,6 +262,21 @@ it('hands a sync function each event with what Jira sent, to route as it likes',
   expect(seen.map(({ type, channel }) => [type, channel])).toEqual([['issue.created', 'jira/acme'], ['issue.commented', 'jira/acme'], ['comment', 'jira/acme']])
   const messages = await landed(1)
   expect(messages[0]!.text.split('\n')[0]).toBe('PROJ-12: checkout is down')
+})
+
+it('keeps an issue a middleware drops off the board, hands it to its function once, and tells nobody what the middleware said', async () => {
+  const guard: Middleware = async ({ write, respond, next }) => (write.text.startsWith('PROJ-13') ? respond('PROJ-13 stays off the board.') : next())
+  const imported: [string, string | null][] = []
+  const { forward, read } = await setup(async (sync) => {
+    if (sync.direction !== 'in') return
+    const { message } = await sync.import('issues')
+    imported.push([(sync.event.raw as { issue: { key: string } }).issue.key, message === null ? null : 'landed'])
+  }, [guard])
+  expect((await forward({ webhookEvent: 'jira:issue_created', user: ada, issue: { ...issue(), id: '10013', key: 'PROJ-13' } })).status).toBe(200)
+  expect((await forward(created)).status).toBe(200)
+  await vi.waitFor(async () => expect((await read()).map((message) => message.text.split('\n')[0])).toEqual(['PROJ-12: checkout is down']))
+  // The function is told nothing landed for the one that was dropped, and isn't handed it again: Jira's events only come in.
+  await vi.waitFor(() => expect(imported).toEqual([['PROJ-13', null], ['PROJ-12', 'landed']]))
 })
 
 it("on Vercel's board, keeps an issue in one thread, labeled, with its comment and its change as replies", async () => {
