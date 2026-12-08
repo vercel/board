@@ -58,7 +58,8 @@ export type ChatTransport = Omit<ProviderOptions, 'uploadsFiles'> & {
   /** Adds the app to a channel so `read` can read it. */
   join?(target: string): Promise<SourceJoin>
   avatar?(message: ChatMessage): Promise<string | null>
-  fetchRoot?(thread: string): Promise<Omit<SyncRoot, 'raw'> & { raw?: unknown }>
+  /** `raw` is the payload of the reply that arrived in the thread. */
+  fetchRoot?(thread: string, raw: unknown): Promise<Omit<SyncRoot, 'raw'> & { raw?: unknown }>
   intercept?(key: string, headers: Headers, body: string): ReceivedEvent[]
   /** Edits and deletes in a webhook that the adapter doesn't emit itself, as the adapter would have. */
   missed?(headers: Headers, body: string): ChatInput[]
@@ -287,8 +288,8 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
   override async findByEmail(email: string) { return this.transport.findByEmail?.(email) ?? null }
   override mention(actor: Actor) { return this.transport.mention?.(actor) ?? null }
   override mentionById(id: string) { return this.transport.mentionById?.(id) ?? null }
-  override async fetchRoot(thread: string): Promise<SyncRoot | null> {
-    const root = await this.transport.fetchRoot?.(thread)
+  override async fetchRoot(thread: string, raw?: unknown): Promise<SyncRoot | null> {
+    const root = await this.transport.fetchRoot?.(thread, raw ?? null)
     return root ? { ...root, raw: root.raw ?? null } : null
   }
   override async fetchLink(link: ExternalLink, linker: { thread: string; message: string }): Promise<FetchedLink> {
