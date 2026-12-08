@@ -2,6 +2,7 @@ import { generateKeyPair, SignJWT } from 'jose'
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { vercel } from '../src/backend-vercel/index.default.ts'
 import { board as createBoard } from '../src/server/index.ts'
+import type { Middleware } from '../src/server/middleware.ts'
 import { connector, ConnectProvider, type ConnectEvent, type ConnectOptions } from '../src/sync/connect.ts'
 import { into, type SyncFn } from '../src/sync/fn.ts'
 import { BOARD_URL, caller, personToken, PROJECT_ID, TEAM_ID, testBoard, testKeys, triggerToken, VERCEL_ISS } from './harness.ts'
@@ -28,8 +29,8 @@ afterAll(() => {
 
 type Message = { id: string; text: string; re: string | null; by: { actor: string }; author: { name: string; handle: string } | null; attachments: { id: string; name: string; type: string }[]; blocks: unknown[] }
 
-async function setup(sync: SyncFn<ConnectEvent> = into('issues'), name = 'jira/acme', key = 'jira', options: ConnectOptions = {}) {
-  const board = testBoard({ sync: { [key]: connector(name, sync, options) } })
+async function setup(sync: SyncFn<ConnectEvent> = into('issues'), name = 'jira/acme', key = 'jira', options: ConnectOptions = {}, middleware: Middleware[] = []) {
+  const board = testBoard({ sync: { [key]: connector(name, sync, options) }, middleware })
   const token = await personToken()
   const call = caller(board.fetch, token)
   /** A trigger as Connect forwards it: the service's body, Connect's token, and what it names the event. */
@@ -134,6 +135,21 @@ it('keeps each event a thread of its own under the longest names, and refuses a 
   expect((await read()).map((message) => [message.text, message.re]).sort()).toEqual([['jira:issue_created', null], ['jira:issue_updated', null]])
 
   expect(() => connector(`jira/${'a'.repeat(124)}`, into('issues'))).toThrow(/up to 128 characters/)
+})
+
+it('keeps an event a middleware drops off the board, hands it to its function once, and tells nobody what the middleware said', async () => {
+  const guard: Middleware = async ({ write, respond, next }) => (write.text === 'jira:issue_deleted' ? respond('Deleted issues stay off the board.') : next())
+  const imported: [string, string | null][] = []
+  const { forward, read } = await setup(async (sync) => {
+    if (sync.direction !== 'in') return
+    const { message } = await sync.import('issues')
+    imported.push([sync.event.name, message === null ? null : 'landed'])
+  }, 'jira/acme', 'jira', {}, [guard])
+  expect((await forward('{}', { id: 'evt_1', type: 'jira:issue_deleted' })).status).toBe(200)
+  expect((await forward(created, { id: 'evt_2', type: 'jira:issue_created' })).status).toBe(200)
+  await vi.waitFor(async () => expect((await read()).map((message) => message.text)).toEqual(['jira:issue_created']))
+  // The function is told nothing landed for the one that was dropped, and isn't handed it again: a connector has nobody to answer.
+  await vi.waitFor(() => expect(imported).toEqual([['jira:issue_deleted', null], ['jira:issue_created', 'landed']]))
 })
 
 it("lands an event Connect couldn't name under its service's name, once for the same body", async () => {

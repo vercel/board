@@ -189,6 +189,9 @@ export class ConnectProvider extends SyncProvider<ConnectEvent> {
     throw new Error("A connector's events only come in: nothing is sent back")
   }
 
+  /** Nobody's told what a middleware responded to an import it dropped: a connector's events only come in. */
+  override async respond(): Promise<void> {}
+
   override event(context: SyncContext): ConnectEvent {
     // An inbox may keep an event without a delivery too big for it: its type is still its text.
     const kept = ConnectDelivery.safeParse(context.raw)
