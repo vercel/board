@@ -84,6 +84,14 @@ async function hashOf(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
+/**
+ * What a delivery's event after its first is kept under: a hash of the delivery's ID and the
+ * event's place in it. Not `evt:1`, which is an ID a service can give another delivery, and that
+ * one would be dropped as this one sent again. The place after the hash keeps it apart from the
+ * bare hash a delivery with no ID is kept under.
+ */
+const laterId = async (id: string, part: number): Promise<string> => `${await hashOf(`${id}\n${part}`)}:${part}`
+
 /** A header's value, when it says something. */
 const said = (request: Request, name: string): string | null => request.headers.get(name)?.trim() || null
 
@@ -162,10 +170,10 @@ export class ConnectProvider<E extends ProviderEvent = ConnectEvent> extends Syn
     const delivery: ConnectDelivery = { connector: this.connector, service, name, id, contentType, body }
     const channel = `${key}:${this.connector}`
     // One delivery can be more than one event, as a comment is its issue and itself: each is kept
-    // once, under the delivery's ID. One that is none is taken and dropped: its service has
-    // nothing to send again.
+    // once, the first under the delivery's ID. One that is none is taken and dropped: its service
+    // has nothing to send again.
     const events = this.reader ? this.reader(delivery, channel) : [await this.message(key, channel, delivery)]
-    for (const [part, event] of events.entries()) await emit({ dedupe: part === 0 ? id : `${id}:${part}`, raw: delivery, event })
+    for (const [part, event] of events.entries()) await emit({ dedupe: part === 0 ? id : await laterId(id, part), raw: delivery, event })
     return new Response(null, { status: 200 })
   }
 

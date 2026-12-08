@@ -192,6 +192,21 @@ it('lands a delivery once, however often Jira sends it', async () => {
   await landed(3)
 })
 
+it("lands a delivery whose ID is another's with a number after it: neither is the other sent again", async () => {
+  const { forward, landed } = await setup()
+  // A comment on an issue the board hasn't seen is two events under one ID: its issue, and itself.
+  await forward(commented('20001', 'still happening'), { id: 'd1' })
+  await landed(2)
+  const moved = updated([{ field: 'status', fromString: 'To Do', toString: 'In Progress' }], { status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } } })
+  await forward(moved, { id: 'd1:1' })
+  expect((await landed(3)).map((message) => message.text.split('\n')[0])).toEqual(['PROJ-12: checkout is down', 'still happening', 'status: To Do → In Progress'])
+  // And the other way around: a comment's second event, after a delivery named as it would be.
+  await forward(moved, { id: 'd2:1' })
+  await landed(4)
+  await forward(commented('20002', 'rolled back'), { id: 'd2' })
+  expect((await landed(5)).at(-1)!.text).toBe('rolled back')
+})
+
 it('reads a description and a comment Jira sends as a document for their text', async () => {
   const { forward, landed } = await setup()
   const doc = (...paragraphs: unknown[][]) => ({ type: 'doc', version: 1, content: paragraphs.map((content) => ({ type: 'paragraph', content })) })
