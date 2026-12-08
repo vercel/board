@@ -162,7 +162,8 @@ import type { ConnectReader } from '@vercel/board/sync-connect'
 
 export const pager: ConnectReader = (delivery, channel) => {
   if (delivery.name !== 'incident.opened') return []
-  const { incident, by } = JSON.parse(delivery.body)
+  const { incident, by } = parsed(delivery.body)
+  if (!incident || !by) return []
   return [{
     kind: 'lifecycle',
     channel,
@@ -177,6 +178,14 @@ export const pager: ConnectReader = (delivery, channel) => {
     author: { id: `pager:user:${by.id}`, handle: by.handle, name: by.name, avatar: null, isBot: false },
   }]
 }
+
+function parsed(body: string) {
+  try {
+    return JSON.parse(body) ?? {}
+  } catch {
+    return {}
+  }
+}
 ```
 
 - **A thread's ID starts with `channel`,** so no two connectors share one. The
@@ -184,6 +193,9 @@ export const pager: ConnectReader = (delivery, channel) => {
   has them.
 - **A delivery the reader returns nothing for is dropped.** Its service has
   nothing to send again.
+- **A reader that throws fails the request,** with a 500, and its service sends
+  the event again. Return nothing for an event the reader can't read, as the
+  sample does for a body that isn't JSON.
 - **A delivery lands once,** however many events the reader makes of it.
 - **Your function still decides.** `sync.event.kind` says what the reader made
   (`lifecycle`, `message`, `edited`, `deleted`), and `sync.event.name` and

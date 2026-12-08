@@ -239,6 +239,23 @@ it('with a reader, hands a sync function each event it made, by its kind, with t
   await vi.waitFor(async () => expect((await read()).map((message) => message.text.split('\n')[0])).toEqual(['INC-7: db is down']))
 })
 
+it('with a reader that throws, fails the request, so its service sends the event again, and lands it once the reader reads it', async () => {
+  let broken = true
+  const flaky: ConnectReader = (delivery, channel) => {
+    if (broken) throw new Error("can't read this one")
+    return pager(delivery, channel)
+  }
+  const { forward, read } = await setup(into('issues'), 'pager/acme', 'pager', { read: flaky })
+  expect((await forward(opened, { id: 'evt_1', type: 'incident.opened' })).status).toBe(500)
+  // Give a message the time to show up, were one coming.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(await read()).toEqual([])
+  // The same delivery again, as a service sends one that failed: nothing of the first try was kept, so it lands.
+  broken = false
+  expect((await forward(opened, { id: 'evt_1', type: 'incident.opened' })).status).toBe(200)
+  await vi.waitFor(async () => expect((await read()).map((message) => message.text.split('\n')[0])).toEqual(['INC-7: db is down']))
+})
+
 it('with raw, attaches the event to its message as its service sent it, under the text its function wrote or its type', async () => {
   const { forward, read, file } = await setup(async (sync) => {
     if (sync.direction !== 'in') return
