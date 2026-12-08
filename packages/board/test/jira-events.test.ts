@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { vercel } from '../src/backend-vercel/index.default.ts'
 import { board as createBoard } from '../src/server/index.ts'
+import type { Middleware } from '../src/server/middleware.ts'
+import { ConnectProvider } from '../src/sync/connect.ts'
 import { into, type SyncFn } from '../src/sync/fn.ts'
-import { jira, JiraProvider, type JiraEvent } from '../src/sync/jira.ts'
+import { jira, jiraEvents, JiraProvider, type JiraEvent } from '../src/sync/jira.ts'
 import { BOARD_URL, caller, personToken, PROJECT_ID, testBoard, testKeys, triggerToken, VERCEL_ISS } from './harness.ts'
 import { as, fakeMessageboard } from './messageboard.ts'
 
@@ -25,23 +27,24 @@ afterAll(() => {
   vi.unstubAllEnvs()
 })
 
+/** What Connect sends beside a Jira webhook's body: its token, and Jira's ID and type for the delivery under its own names. */
+const connectHeaders = (payload: unknown, id: string, token: string | null) => ({
+  'content-type': 'application/json',
+  'x-trigger-event-id': id,
+  'x-trigger-event-type': String((payload as { webhookEvent?: unknown }).webhookEvent),
+  ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+})
+
 type Message = { id: string; text: string; re: string | null; labels: Record<string, string>; author: { name: string } | null; deleted?: boolean }
 
-async function setup(sync: SyncFn<JiraEvent> = into('issues')) {
-  const board = testBoard({ sync: { jira: jira('jira/acme', sync) } })
+async function setup(sync: SyncFn<JiraEvent> = into('issues'), middleware: Middleware[] = []) {
+  const board = testBoard({ sync: { jira: jira('jira/acme', sync) }, middleware })
   const call = caller(board.fetch, await personToken())
   let sent = 0
-  /** A Jira webhook as Connect forwards it: Jira's body, Connect's token, and Jira's own ID for the delivery. */
+  /** A Jira webhook as Connect forwards it: Jira's body, Connect's token, and the ID and the type Connect names the delivery with, which are Jira's own. */
   const forward = async (payload: unknown, options: { token?: string | null; id?: string } = {}) => {
     const token = options.token === undefined ? await triggerToken('jira/acme') : options.token
-    return board.fetch(new Request(`${BOARD_URL}/webhooks/jira`, {
-      method: 'POST', body: JSON.stringify(payload),
-      headers: {
-        'content-type': 'application/json',
-        'x-atlassian-webhook-identifier': options.id ?? `delivery-${++sent}`,
-        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
-      },
-    }))
+    return board.fetch(new Request(`${BOARD_URL}/webhooks/jira`, { method: 'POST', body: JSON.stringify(payload), headers: connectHeaders(payload, options.id ?? `delivery-${++sent}`, token) }))
   }
   const read = async () => (await call('GET', '/messages?channel=issues')).body.messages as Message[]
   /** The channel once it holds `count` messages, oldest first. */
@@ -238,13 +241,68 @@ it('refuses a request Connect did not forward for this connector', async () => {
 it("takes an event its host vouches for, with no token of Connect's", async () => {
   // A host that gets Connect's events another way, and checked each before handing it over.
   class Hosted extends JiraProvider {
-    protected override async forwarded() {}
+    protected override async forwarded() {
+      return { service: 'jira' }
+    }
   }
   const board = testBoard({ sync: { jira: new Hosted({ connector: 'jira/acme' }, into('issues')) } })
   const call = caller(board.fetch, await personToken())
-  const sent = await board.fetch(new Request(`${BOARD_URL}/webhooks/jira`, { method: 'POST', body: JSON.stringify(created), headers: { 'content-type': 'application/json', 'x-atlassian-webhook-identifier': 'd1' } }))
+  const sent = await board.fetch(new Request(`${BOARD_URL}/webhooks/jira`, { method: 'POST', body: JSON.stringify(created), headers: connectHeaders(created, 'd1', null) }))
   expect(sent.status).toBe(200)
   await vi.waitFor(async () => expect(((await call('GET', '/messages?channel=issues')).body.messages as Message[]).map((message) => message.text.split('\n')[0])).toEqual(['PROJ-12: checkout is down']))
+})
+
+it("lands the same thread through connector() with Jira's reader, as a host that vouches for a connector's events runs it", async () => {
+  // A host that gets Connect's events another way, and runs one provider for every service: the service's reader is all that is Jira's.
+  class Hosted extends ConnectProvider {
+    protected override async forwarded() {
+      return { service: 'jira' }
+    }
+  }
+  const board = testBoard({ sync: { jira: new Hosted('jira/acme', into('issues'), { read: jiraEvents }) } })
+  const call = caller(board.fetch, await personToken())
+  const moved = updated([{ field: 'status', fromString: 'To Do', toString: 'Done' }], { status: { name: 'Done', statusCategory: { key: 'done' } } })
+  for (const [id, payload] of [['d1', created], ['d2', commented('20001', 'rolling back the 09:00 deploy')], ['d3', moved]] as const)
+    expect((await board.fetch(new Request(`${BOARD_URL}/webhooks/jira`, { method: 'POST', body: JSON.stringify(payload), headers: connectHeaders(payload, id, null) }))).status).toBe(200)
+  const read = async () => (await call('GET', '/messages?channel=issues')).body.messages as Message[]
+  await vi.waitFor(async () => expect(await read()).toHaveLength(3))
+  const messages = await read()
+  const root = messages.find((message) => message.re === null)!
+  expect([root.text, root.author?.name]).toEqual(['PROJ-12: checkout is down\nhttps://acme.atlassian.net/browse/PROJ-12\n\n500s on /pay since 09:00', 'Ada Lovelace'])
+  expect(root.labels).toMatchObject({ issue: 'PROJ-12', state: 'completed', status: 'done', priority: 'high' })
+  expect(messages.filter((message) => message !== root).map(({ text, re, author }) => [text, re, author?.name]).sort()).toEqual([
+    ['rolling back the 09:00 deploy', root.id, 'Grace Hopper'],
+    ['status: To Do → Done', root.id, 'Grace Hopper'],
+  ])
+})
+
+it('keeps an issue a middleware drops off the board, hands it to its function once, and tells nobody what the middleware said', async () => {
+  const guard: Middleware = async ({ write, respond, next }) => (write.text.startsWith('PROJ-12') ? respond('PROJ stays off the board.') : next())
+  const imported: [string, string | null][] = []
+  const { forward, landed, read } = await setup(async (sync) => {
+    if (sync.direction !== 'in') return
+    const { message } = await sync.import('issues')
+    imported.push([sync.event.type, message === null ? null : 'landed'])
+  }, [guard])
+  const other = { ...created, issue: { ...issue(), id: '10013', key: 'OPS-3', self: 'https://acme.atlassian.net/rest/api/2/issue/10013' } }
+  expect((await forward(created)).status).toBe(200)
+  expect((await forward(other)).status).toBe(200)
+  await landed(1)
+  // The function is told nothing landed for the one that was dropped, and isn't handed it again: Jira has nobody to answer.
+  await vi.waitFor(() => expect(imported).toEqual([['issue.created', null], ['issue.created', 'landed']]))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect((await read()).map((message) => message.text.split('\n')[0])).toEqual(['OPS-3: checkout is down'])
+  expect(imported).toHaveLength(2)
+})
+
+it("takes a connector its project names without Jira's name, and its people are still Jira's", async () => {
+  const board = testBoard({ sync: { tracker: jira('tracker', into('issues')) } })
+  const call = caller(board.fetch, await personToken())
+  const token = await triggerToken('tracker', { trigger: { uid: 'jira/shared', projectUid: 'tracker', service: 'jira' } })
+  expect((await board.fetch(new Request(`${BOARD_URL}/webhooks/tracker`, { method: 'POST', body: JSON.stringify(created), headers: connectHeaders(created, 'd1', token) }))).status).toBe(200)
+  await vi.waitFor(async () => expect(((await call('GET', '/messages?channel=issues')).body.messages as Message[]).map((message) => [message.text.split('\n')[0], message.author?.name])).toEqual([['PROJ-12: checkout is down', 'Ada Lovelace']]))
+  const authors = (await call('GET', '/actors')).body.actors as { name: string; platform?: string }[]
+  expect(authors.find((actor) => actor.name === 'Ada Lovelace')?.platform).toBe('jira')
 })
 
 it('hands a sync function each event with what Jira sent, to route as it likes', async () => {
@@ -274,7 +332,7 @@ it("on Vercel's board, keeps an issue in one thread, labeled, with its comment a
   const forward = async (id: string, payload: unknown) =>
     pong.fetch(new Request(`${url}/webhooks/jira`, {
       method: 'POST', body: JSON.stringify(payload),
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${await triggerToken('jira/acme', { project_id: 'prj_pong' })}`, 'x-atlassian-webhook-identifier': id },
+      headers: connectHeaders(payload, id, await triggerToken('jira/acme', { project_id: 'prj_pong' })),
     }))
   expect((await forward('d1', created)).status).toBe(200)
   expect((await forward('d2', commented('20001', 'rolling back the 09:00 deploy'))).status).toBe(200)
