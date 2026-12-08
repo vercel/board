@@ -1376,6 +1376,7 @@ See [Sync](../02-sync/01-overview.md).
 
 ```text
 vb sync <channel> slack/vercel:<#channel> [--workspace <domain|id>]
+vb sync <channel> github/vercel:<owner>/<repo>
 vb sync remove <sync>
 ```
 
@@ -1388,7 +1389,10 @@ refused. The source is
 Vercel's Slack app, once someone in that channel accepts it with the command
 the sync's reason gives. `slack/vercel` names the app as a connector is named:
 it is the one the board takes so far, and a sync is listed with the app it
-goes through. Each takes `sync` in the channel.
+goes through. Or the source is `github/vercel:owner/repo`, which lands a
+repo's pull requests in the channel, each a thread, through Vercel's GitHub
+App, for a repo one of the team's projects is linked to. It runs as soon as
+it's made. Each takes `sync` in the channel.
 
 ```text
 $ vb sync alerts slack/vercel:#alerts

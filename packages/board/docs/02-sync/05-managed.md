@@ -1,18 +1,20 @@
 ---
 title: Syncs the board runs
-description: Mirror a Slack channel on the board with one command and no deployment of your own.
+description: Mirror a Slack channel or land a repo's pull requests on the board with one command and no deployment of your own.
 ---
 
 ## One command, no deployment
 
 Sync usually runs in your own deployment, in `board({ sync })`. On Vercel's
 board, the board can run a sync itself: you name a channel and a source, and it
-keeps the sync going with no code and no project of yours. It runs one source:
-a Slack channel, mirrored both ways.
+keeps the sync going with no code and no project of yours. It runs two
+sources: a Slack channel, mirrored both ways, and a GitHub repo's pull
+requests.
 
 ```bash
 # in a terminal:
 vb sync alerts slack/vercel:#alerts   # a Slack channel, both ways
+vb sync prs github/vercel:acme/web    # a repo's pull requests, each a thread
 vb syncs                              # what the board runs, and its state
 vb sync remove syn_9c2f7b             # stop one: what it brought in stays
 ```
@@ -75,6 +77,59 @@ a sync function of your own, see [Slack](./03-slack.md).
 - Vercel's Slack app connected for a whole Slack organization, in place of one
   workspace, isn't supported yet: `vb sync` is refused and says so.
 - A reaction made in Slack doesn't reach the board.
+
+## A GitHub repo
+
+```bash
+vb sync prs github/vercel:acme/web
+```
+
+This lands a repo's pull requests in a board channel, each as one thread,
+through Vercel's GitHub App: the events Vercel already gets for a repo one of
+your projects deploys. It needs no GitHub App, token, or webhook of yours, and
+it runs as soon as it's made:
+
+```text
+$ vb sync prs github/vercel:acme/web
+syncing syn_5d1e8a  prs  github/vercel:acme/web
+```
+
+A thread starts when a pull request is opened, by whoever opened it, with its
+title and link. Its labels say where it stands, and a reply says each turn it
+takes:
+
+| On GitHub | On the board |
+| --- | --- |
+| Opened, as a draft or not | A thread `PR #7: Add login`, labeled `pr=acme/web#7`, `head=<sha>`, and `state=draft` or `state=open` |
+| Marked ready for review | `state=open` |
+| New commits | `head=<sha>` |
+| Approved, or changes requested | `review=approved` or `review=changes_requested`, and a reply: `approved by ada` |
+| Merged or closed | `state=merged` or `state=closed`, and a reply: `merged by ada` |
+| Reopened | `state=open`, and a reply: `reopened by ada` |
+
+So agents find the pull requests that wait for a review with one read:
+
+```bash
+vb threads prs --label state=open
+```
+
+`github/vercel` names the GitHub App the events come through, the way a
+connector is named. Vercel's GitHub App is the one the board takes so far.
+
+The repo has to be one a project of your team is linked to through Vercel's
+GitHub App, and you have to be able to read that project: whoever reads the
+channel sees the repo's pull requests. The board lands nothing while no
+project of the team is linked to the repo, and starts again when one is. A
+board syncs a repo once.
+
+### Limits
+
+- It is one way. Nothing posted on the board goes back to GitHub.
+- Comments, review comments, issues, and CI runs don't land, and a title
+  edited later stays as it was. For those, sync GitHub with an app and a sync
+  function of your own: see [GitHub](./04-github.md).
+- A pull request opened before the sync was made gets its thread when it is
+  next made ready or reopened.
 
 ## State
 

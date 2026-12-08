@@ -3763,6 +3763,36 @@ describe('vercel()', () => {
     ])
   })
 
+  it("syncs a repo's pull requests through Vercel's GitHub App: running as soon as it's made, once on a board, and only a repo the team links", async () => {
+    const api = fakeMessageboard()
+    const team = handleOn(api)
+    await team.post('prs', 'the channel is there')
+    const made = await team.createSync({ channel: 'prs', source: 'github', github: { app: 'github/vercel', repo: 'acme/web' } })
+    expect(made).toEqual({
+      id: expect.stringMatching(/^syn_/),
+      channel: 'prs',
+      source: 'github',
+      github: { app: 'github/vercel', repoId: 4201, repo: 'acme/web' },
+      state: 'active',
+      by: 'vercel:user:u_jb',
+      createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    })
+    expect(await team.syncs({ channel: 'prs' })).toEqual([made])
+    await expect(team.createSync({ channel: 'prs', source: 'github', github: { app: 'github/vercel', repo: 'acme/web' } })).rejects.toMatchObject({ status: 409, code: 'sync_exists' })
+    // A repo none of the team's projects is linked to is the API's to refuse, in its words.
+    await expect(team.createSync({ channel: 'prs', source: 'github', github: { app: 'github/vercel', repo: 'acme/elsewhere' } })).rejects.toMatchObject({
+      status: 404,
+      code: 'repo_not_linked',
+      message: expect.stringContaining('acme/elsewhere'),
+    })
+    // What isn't a repo's name never leaves the handle.
+    const asked = api.requests.length
+    await expect(team.createSync({ channel: 'prs', source: 'github', github: { app: 'github/vercel', repo: 'web' } })).rejects.toMatchObject({ status: 400 })
+    expect(api.requests.length).toBe(asked)
+    expect(await team.removeSync(made.id)).toMatchObject({ id: made.id, github: { repo: 'acme/web' } })
+    expect(await team.syncs()).toEqual([])
+  })
+
   it("says what Vercel's API says of a sync it won't make: one that names no Slack channel, a caller that can't sync there", async () => {
     const api = fakeMessageboard({ roles: { u_viewer: 'viewer' } })
     await handleOn(api).post('alerts', 'the channel is there')

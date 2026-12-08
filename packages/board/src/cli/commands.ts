@@ -608,13 +608,14 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
       {
         name: 'source',
         required: false,
-        description: "what the board syncs the channel with: slack/vercel:#channel, a Slack channel through Vercel's Slack app (on Vercel's board)",
+        description: "what the board syncs the channel with, on Vercel's board: slack/vercel:#channel, a Slack channel, or github/vercel:owner/repo, a repo's pull requests",
       },
     ],
     options: [option('workspace')],
     examples: [
       { name: 'list where a thread is synced', value: 'sync 812' },
       { name: 'mirror a Slack channel both ways, once someone there agrees', value: 'sync alerts slack/vercel:#alerts' },
+      { name: "land a repo's pull requests, each a thread", value: 'sync prs github/vercel:acme/web' },
     ],
     runsWithoutSubcommand: true,
     subcommands: [

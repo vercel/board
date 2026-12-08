@@ -236,7 +236,7 @@ export const SchedulesQuery = z.object({
  * The sources a board that runs syncs itself brings in: `slack`, a Slack channel mirrored both
  * ways through Vercel's Slack app.
  */
-export const MANAGED_SYNC_SOURCES = ['slack'] as const
+export const MANAGED_SYNC_SOURCES = ['slack', 'github'] as const
 
 /**
  * A sync the board runs itself: one source into one channel, with no deployment of yours.
@@ -245,6 +245,11 @@ export const MANAGED_SYNC_SOURCES = ['slack'] as const
  * with the `app` as a connector is named (`slack/vercel` is Vercel's Slack app, the one the board
  * takes so far), the `channel`'s name or ID, and the `workspace`'s domain or ID for a team with
  * more than one. It is `pending` until someone in that channel agrees.
+ *
+ * A `github` sync names the GitHub App a repo's events come through and the repo: `github`, with
+ * the `app` as a connector is named (`github/vercel` is Vercel's GitHub App, the one the board
+ * takes so far) and the `repo` as `owner/repo`. Its pull requests land in the channel, each a
+ * thread, and it is `active` as soon as it's made.
  */
 export const ManagedSyncBody = z
   .object({
@@ -256,6 +261,14 @@ export const ManagedSyncBody = z
         app: z.string().max(100).regex(/^slack\/[^\s/:]+$/, 'name the Slack app as a connector is named: slack/vercel'),
         channel: z.string().min(1).max(100),
         workspace: z.string().min(1).max(100).optional(),
+      })
+      .strict()
+      .optional(),
+    github: z
+      .object({
+        // Any app's name is sent on: which ones the board takes a repo's events through is the board's to say.
+        app: z.string().max(100).regex(/^github\/[^\s/:]+$/, 'name the GitHub App as a connector is named: github/vercel'),
+        repo: z.string().max(140).regex(/^[^\s/]+\/[^\s/]+$/, 'name the repo as owner/repo'),
       })
       .strict()
       .optional(),
@@ -917,6 +930,12 @@ export type ManagedSyncView = {
    * sync was made: a rename in Slack leaves it behind.
    */
   slack?: { app: string; workspace: string; channel: string; name?: string }
+  /**
+   * The GitHub App a `github` sync's events come through, as a connector is named (`github/vercel`
+   * is Vercel's GitHub App), GitHub's ID for the repo, and the repo's name when the sync was made:
+   * a rename on GitHub leaves it behind.
+   */
+  github?: { app: string; repoId: number; repo: string }
   /**
    * `active` while it runs. `pending` until its source agrees to it, as a Slack channel must, and
    * `paused` once its source is gone, as a Slack channel Vercel's Slack app can no longer reach
