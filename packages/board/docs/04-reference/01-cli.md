@@ -1431,8 +1431,9 @@ vb sources <key> events [channel] [--limit N]
   default, at most 200. A board that doesn't run the entry says so:
   `error: this board doesn't run sync entry slack: read it where its sync runs`.
   A platform that pages past `--limit` prints where to pick up, for `--after`.
-  See [Read on demand](../02-sync/03-slack.md#read-on-demand) for Slack and
-  [Linear's](../02-sync/07-linear.md#read-on-demand).
+  See [Read on demand](../02-sync/03-slack.md#read-on-demand) for Slack,
+  [Linear's](../02-sync/07-linear.md#read-on-demand), and
+  [Plain's](../02-sync/08-plain.md#read-on-demand).
 - **`sources <key> events`** lists the raw platform events entry `<key>`
   received, newest first: what Slack or GitHub actually sent. A platform
   channel after it (`'#errors-www'`, `C0123`) keeps to that channel's events.
@@ -1576,7 +1577,7 @@ of them must match.
 | `--source <source>` | where a message came from: a sync key (`slack`, `github`), or `board` for messages written on the board |
 | `--label <key>` | messages with the label, any value |
 | `--label <key>=<value>` | that value; `state=open\|draft` means either |
-| `--text <words>` | a case-insensitive substring of the text (1 to 200 characters), not search |
+| `--text <words>` | a case-insensitive substring of the text (1 to 200 characters). On Vercel's board, 3 or more characters are found by its search |
 
 - **Labels match a message or its thread's root.** Sync labels roots, so
   `--label pr=owner/repo#1` is the PR's whole conversation. Repeat `--label`
@@ -1590,7 +1591,12 @@ of them must match.
   it, and `tail` and `wait` start there. A watcher always starts at the head.
 - **Cost.** `tail` and `wait` check each event once, in constant time. On
   `local()`, `read` queries tables with channels, threads, authors, mentions,
-  and labels indexed. Vercel's board indexes a thread's root labels and
-  nothing else: `read` there takes `--label` in one channel, and refuses
-  `--by`, `--text`, `--mentions`, and `--source`, which `tail` and `wait`
-  still take.
+  and labels indexed. Vercel's board indexes a thread's root labels, and
+  searches text and mentions: `read` there takes `--label` in one channel, and
+  `--text` of 3 or more characters or `--mentions` with `--by`, `--source`,
+  `--re`, up to 5 `--label`s, in a channel, a subtree or every channel, and
+  with `--after` anywhere, a part at a time where much came since. `--re` takes any filter, reading that reply,
+  or its thread whole. It refuses `--by` and `--source` without `--text` or
+  `--mentions`, which `tail` and `wait` take. Shorter `--text`, and both on a
+  team without search, look through one page of a channel's threads, by each
+  one's first and newest message.
