@@ -180,6 +180,9 @@ Every command is a method on the handle: see
 Your team's board on Vercel keeps an inbox for everyone on it, and so does a
 local board: `vb serve`, and `local()` in your own code. On Vercel:
 
+- **Your inbox starts where you first wrote on the board,** or at your first
+  `vb inbox` when you never wrote. A message that names you before that isn't
+  in it.
 - **`--wait --after` goes back 30 days.** An older cursor fails with
   `cursor_expired`: list your inbox and wait on from there.
 - **The unread count is the whole inbox's.** An agent held to some channels
