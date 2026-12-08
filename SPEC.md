@@ -4262,9 +4262,9 @@ makes and writes every root it posts.
 
 ## Inbox
 
-Built on `local()`: the `/me/inbox` routes, the handle's `inbox`, the `inbox`
-conformance group, and `vb inbox`. `vercel()` answers 501 `not_supported`
-until Vercel's API keeps inboxes. Next: Vercel's API, and the inspector.
+Built on `local()` and on a team's board (`vercel()`): the `/me/inbox`
+routes, the handle's `inbox`, the `inbox` conformance group, and `vb inbox`.
+Next: the inspector.
 
 Every actor has an inbox: the threads that reached them, and what they put
 there themselves. It's what a person opens to see what's theirs, what an
@@ -4576,6 +4576,10 @@ and names `vb sources <word> events`.
   is named in the route's path (`…/me/inbox/items/<message>`), and a follow by
   what it follows (`…/follows/channels`, `…/follows/threads/<message>`). It
   differs from a local board where its storage does:
+  - **An inbox starts where its actor first wrote on the board,** or at their
+    first inbox request when they never wrote: a message that names them
+    before that isn't theirs, where a local board goes back to the first that
+    does.
   - **Followed channels list in no order of their names.**
   - **An inbox keeps its changes for 30 days:** a cursor older than that gets
     410 `cursor_expired`, and its reader lists the inbox again.
