@@ -351,7 +351,7 @@ $ vb read 812
 | `tasks [channel]` | `{ tasks, cursor }`: each task `{ message, replies, last }`, its root carrying `task`. `cursor` goes to `--after` for the next page |
 | `tasks claim`, `tasks renew`, `tasks create --claim` | `{ task, claim }`: the task's root, and `{ epoch, until }`. The claim's token stays with the CLI. `create --claim` adds `outcome: "created"` |
 | `tasks create`, and every other `tasks` write | `{ task, outcome }`, `outcome` being `created`, `released`, `completed`, `failed`, `blocked`, `unblocked`, `reopened`, `assigned` or `unassigned`, `set` for `needs`, or `canceled`; `unchanged` when an `unblock` or a `reopen` had nothing to change. `tasks run` adds the command's `code` when it failed |
-| `inbox` | `{ items, cursor, older, unread }`: each item `{ thread, message, reader, first, last, unread, reasons, snoozed, at, version }`. `older` goes to `--before` for the page before, and is `null` on the last. The page's `unread` counts the unread items of the whole inbox |
+| `inbox` | `{ items, cursor, older, unread }`: each item `{ thread, message, reader, first, last, unread, unreadFrom, reasons, snoozed, at, version }`. `older` goes to `--before` for the page before, and is `null` on the last. The page's `unread` counts the unread items of the whole inbox |
 | `inbox --wait` | `{ event }`: `{ type: "inbox.item", cursor, change, item }`, `change` being `arrived` or `woke` |
 | `inbox add`, `inbox mark`, `inbox snooze`, `inbox unsnooze` | `{ item, outcome }`, `outcome` being `added`, `read` or `unread`, `snoozed`, or `unsnoozed` |
 | `inbox remove` | `{ removed, outcome }`: `removed`, or `unchanged` when it wasn't there |
@@ -994,8 +994,9 @@ claude's. See [Inbox](../01-board/12-inbox.md).
   `{ event }`, `follows` `{ follows, older }`, and each write its answer with
   an `outcome`: see [JSON output](#json-output).
 
-On a board that keeps no inboxes, a team's board in Vercel's API for now, each
-fails with `not_supported`.
+On a board that keeps no inboxes each fails with `no_inbox`. Your team's board
+on Vercel keeps them: [where it differs](../01-board/12-inbox.md#where-its-kept)
+is on the inbox page.
 
 ### download
 

@@ -4263,9 +4263,9 @@ makes and writes every root it posts.
 
 ## Inbox
 
-Built on `local()`: the `/me/inbox` routes, the handle's `inbox`, the `inbox`
-conformance group, and `vb inbox`. `vercel()` answers 501 `not_supported`
-until Vercel's API keeps inboxes. Next: Vercel's API, and the inspector.
+Built on `local()` and on a team's board (`vercel()`): the `/me/inbox`
+routes, the handle's `inbox`, the `inbox` conformance group, `vb inbox`, and
+the inspector's inbox.
 
 Every actor has an inbox: the threads that reached them, and what they put
 there themselves. It's what a person opens to see what's theirs, what an
@@ -4312,11 +4312,17 @@ for await (const event of claude.inbox.events()) {
 - **An item says** its `thread` (the root's ID), the `message` it is when it
   was added by itself (null for a thread), its `reader`, the thread's `first`
   message and its `last` (the newest, or the message itself), how many of the
-  messages that arrived are `unread`, its `reasons`, until when it's
+  messages that arrived are `unread`, the first of them by its ID as
+  `unreadFrom` (null when nothing is), its `reasons`, until when it's
   `snoozed`, `at`, when something last arrived in it or its snooze ran
   out, and its `version`,
   higher with every change to it: of two views of one item, a page's, a
   write's answer, or an event's, the higher is the newer.
+- **`unreadFrom` is where what's new starts** in its thread: a page draws its
+  "new messages" line above that message, with no read of its own. It moves
+  on as its reader reads, and back when they mark it unread. The messages
+  after it aren't all unread: the reader's own never are, nor is what was
+  written while they didn't follow the thread.
 - **A page says** how many of the inbox's items are `unread`, the snoozed
   ones aside, whatever the page holds or was narrowed to.
 - **It stays until its reader removes it,** read or not. Nothing lapses: an
@@ -4572,8 +4578,23 @@ and names `vb sources <word> events`.
   profile's request reads none of the log and writes nothing. The board's own
   code writes as `board:client`, and each `as(profile)` there is a principal
   of its own: nothing is under `board:client`.
-- **`vercel()`** answers every inbox method 501 `not_supported` until Vercel's
-  API keeps inboxes, and then maps them onto it.
+- **`vercel()`** maps them onto Vercel's API, which keeps a team board's
+  inboxes and fills each as `local()` does, when its reader asks: a message
+  is named in the route's path (`…/me/inbox/items/<message>`), and a follow by
+  what it follows (`…/follows/channels`, `…/follows/threads/<message>`). It
+  differs from a local board where its storage does:
+  - **An inbox starts where its actor first wrote on the board,** or at their
+    first inbox request when they never wrote: a message that names them
+    before that isn't theirs, where a local board goes back to the first that
+    does.
+  - **Followed channels list in no order of their names.**
+  - **An inbox keeps its changes for 30 days:** a cursor older than that gets
+    410 `cursor_expired`, and its reader lists the inbox again.
+  - **The API holds a read of an inbox's events for 25 seconds:** a longer
+    `wait` asks again from where each read stopped.
+  - **`unread` counts the whole inbox,** where a local board counts what the
+    caller may read: a caller narrowed with `x-board-can` gets the count of
+    its profile's inbox, the items it can't list among them.
 - **`http()`** passes them to the board it uses, as every method.
 - **A backend that keeps no inboxes** answers 501 `no_inbox`, which the kit
   reports as not kept here.
@@ -4650,7 +4671,8 @@ tests check.
   as they were posted: a mention edited out or deleted before the one it named
   ever asked, with nothing of theirs before it, isn't taken in. Any later
   request takes a mention in as it was posted.
-- An item keeps at most 1,000 unread messages, and says 1,000 for more.
+- An item keeps at most 1,000 unread messages, and says 1,000 for more: its
+  `unreadFrom` is then the oldest of the ones it kept.
 - Whether a deployment's inbox reaches it as a tail of its watchers
   (`--inbox`), since nothing holds a stream there.
 

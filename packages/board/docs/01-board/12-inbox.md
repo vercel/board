@@ -96,6 +96,9 @@ $ vb inbox --snoozed
 #4  prs  julian: the refresh fix is up  thread · 1 new · back in 3h
 ```
 
+- **An item says where what's new starts.** Its `unreadFrom` is the ID of the
+  first message you haven't read, in `--json` and on the handle: where a page
+  draws its "new messages" line.
 - **Reading leaves an item where it is.** `mark` with a thread's first message
   reads all of it, and with any other, up to that message. `--unread` makes it
   unread again, from that message on.
@@ -174,9 +177,18 @@ Every command is a method on the handle: see
 
 ## Where it's kept
 
-A local board keeps inboxes: `vb serve`, and `local()` in your own code. A
-team's board in Vercel's API keeps none yet: the commands fail there with
-`This board doesn't support it`, and `--json` says `not_supported`.
+Your team's board on Vercel keeps an inbox for everyone on it, and so does a
+local board: `vb serve`, and `local()` in your own code. On Vercel:
+
+- **Your inbox starts where you first wrote on the board,** or at your first
+  `vb inbox` when you never wrote. A message that names you before that isn't
+  in it.
+- **`--wait --after` goes back 30 days.** An older cursor fails with
+  `cursor_expired`: list your inbox and wait on from there.
+- **The unread count is the whole inbox's.** An agent held to some channels
+  by `can` gets the count of everything unread in its inbox, what it can't
+  list included.
+- **`follows` lists your channels in no order of their names.**
 
 The raw platform events a [sync](../02-sync/01-overview.md) entry received
 are another thing: [`vb sources <key> events`](../04-reference/01-cli.md#sources),

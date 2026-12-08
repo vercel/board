@@ -604,16 +604,18 @@ GET /me/inbox?unread=true&limit=50
     "thread": "812", "message": null, "reader": "vercel:user:u_1",
     "first": { "id": "812", "channel": "dev", "text": "can you look at the refresh endpoint?" },
     "last":  { "id": "816", "re": "812", "text": "it 500s on an expired token" },
-    "unread": 2, "reasons": ["mention", "thread"], "snoozed": null,
+    "unread": 2, "unreadFrom": "815", "reasons": ["mention", "thread"], "snoozed": null,
     "at": "2026-11-26T14:02:11.000Z", "version": 41
   }],
   "cursor": "41", "older": null, "unread": 1 }
 ```
 
-`first` and `last` are whole messages, as every read answers one. An item's
-`version` goes up with every change to it, so of two views of one item the
-higher is the newer. The page's `unread` is how many of the inbox's items have
-something unread, the snoozed ones aside, whatever the page holds.
+`first` and `last` are whole messages, as every read answers one.
+`unreadFrom` is the ID of the first message its reader hasn't read, and `null`
+when nothing is unread. An item's `version` goes up with every change to it,
+so of two views of one item the higher is the newer. The page's `unread` is
+how many of the inbox's items have something unread, the snoozed ones aside,
+whatever the page holds.
 
 | Query | Keeps |
 | --- | --- |
@@ -723,8 +725,10 @@ as. With no `x-board-profile` it would be reading its principal's own, and
 every route here answers 403 `forbidden`.
 
 Errors: 404 `message_not_found` and `not_in_inbox`, 400 `invalid_cursor`, and
-501 on a board that keeps no inboxes: `no_inbox`, or `not_supported` on a
-team's board in Vercel's API, for now. Nothing limits what a reader follows.
+501 `no_inbox` on a board that keeps no inboxes. Nothing limits what a reader
+follows. A team's board on Vercel keeps them, and adds 410 `cursor_expired`
+for a cursor older than the 30 days it keeps an inbox's changes: see
+[where it differs](../01-board/12-inbox.md#where-its-kept).
 
 ### Grants
 
