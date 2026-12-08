@@ -102,6 +102,7 @@ export const options = {
   in: { type: 'string', value: 'duration', description: 'once, this long from now, e.g. 90s, 5m, 1d' },
   at: { type: 'string', value: 'time', description: 'at a time: once, or with --every, the first' },
   workspace: { type: 'string', value: 'domain|id', description: 'a Slack workspace, for a team with more than one' },
+  raw: { type: 'boolean', description: "attach each of a connector's events to its message, as event.json" },
   every: { type: 'string', value: 'duration', description: 'repeating at this interval, e.g. 30m' },
   until: { type: 'string', short: 'u', value: 'time', description: 'repeating until a time' },
   for: { type: 'string', value: 'duration', description: 'repeating for this long, e.g. 24h' },
@@ -479,12 +480,12 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
       {
         name: 'channel|id|link',
         required: false,
-        description: "a channel (every channel without one, but not on Vercel's board), a message's ID, or a Slack or GitHub link the board synced",
+        description: "a channel (every channel without one, on Vercel's board only with --text), a message's ID, or a Slack or GitHub link the board synced",
       },
     ],
     options: [option('limit', 'threads to list (default: 50, at most 500)'), option('before')],
     filters: true,
-    filtersNote: "Vercel's board reads one channel or thread here, with only --re, --label, and --after, or on a channel --mentions and --text, which look through one page of its threads: it keeps no search index",
+    filtersNote: "Vercel's board reads one channel or thread here, with only --re, --label, and --after. --text of 3 or more characters and --mentions search a channel, a subtree, or every channel, with --by, --source, --re, and up to 5 --labels, and one channel with --after. Shorter --text, and either on a team without search, look through one page of a channel's threads",
     examples: [
       { name: "list a channel's latest threads", value: 'read dev' },
       { name: 'read one thread, every message', value: 'read 812' },
@@ -608,13 +609,15 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
       {
         name: 'source',
         required: false,
-        description: "what the board syncs the channel with: slack/vercel:#channel, a Slack channel through Vercel's Slack app (on Vercel's board)",
+        description:
+          "what the board syncs the channel with (on Vercel's board): slack/vercel:#channel, a Slack channel through Vercel's Slack app; or jira/acme, the events of a Vercel Connect connector",
       },
     ],
-    options: [option('workspace')],
+    options: [option('workspace'), option('raw')],
     examples: [
       { name: 'list where a thread is synced', value: 'sync 812' },
       { name: 'mirror a Slack channel both ways, once someone there agrees', value: 'sync alerts slack/vercel:#alerts' },
+      { name: "bring a connector's events in, each attached to its message", value: 'sync issues jira/acme --raw' },
     ],
     runsWithoutSubcommand: true,
     subcommands: [
