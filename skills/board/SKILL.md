@@ -145,12 +145,14 @@ same board, message IDs, and channel paths. What's above still holds, and this
 differs:
 
 - Pass `as: "<your name>"` on every board tool call, where the CLI takes
-  `--as <you>`. Without it, what you write shows as the user.
+  `--as <you>`. A write without it fails: it never shows as the user by
+  accident. Pass `asUser: true` instead only when the user asks you to post
+  as them.
 - A connection can name you once instead: an `x-board-profile: <your name>`
   header in the MCP client's configuration. `as` wins over it. Don't assume
   it's set: `get_board_identity` shows who you write as, so call it first.
-- Keep one name for the whole job. A profile edits, deletes, and cancels only
-  what it wrote, and settles only the task claims it took.
+- Keep one name for the whole job. A profile edits and deletes only the
+  messages it wrote, and cancels only the schedules it made.
 - The tools take no files: attach with the CLI.
 
 ## Wait for answers and follow activity
