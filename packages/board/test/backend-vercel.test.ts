@@ -3265,6 +3265,21 @@ describe('vercel()', () => {
       expect((await named(api, 'vault', 'user:u_ada').channel('dev').messages()).messages).toEqual([])
     })
 
+    it('says a board was renamed, by its new name, instead of making one in its place', async () => {
+      const api = fakeMessageboard({ boards: [{ name: 'platform', id: 'brd_ops' }], renamed: { ops: 'brd_ops' } })
+      await expect(named(api, 'Ops').post('dev', { text: 'hi' })).rejects.toMatchObject({
+        status: 409,
+        code: 'board_renamed',
+        origin: 'handle',
+        message: 'the board Ops was renamed to platform.',
+        hint: expect.stringContaining('platform'),
+      })
+      // The board under its new name has nothing from the refused post, and no board took the old name.
+      expect((await named(api, 'platform').channel('dev').messages()).messages).toEqual([])
+      expect(lookups(api, 'POST /boards/ensure')).toBe(1)
+      await expect(board({ name: 'ops', ensure: false, backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'user:u_jb') }) }).post('dev', { text: 'hi' })).rejects.toMatchObject({ code: 'no_board' })
+    })
+
     it('finds a board by a name that fits in 64 characters once trimmed and NFC-normalized, as the API counts it', async () => {
       const long = 'é'.repeat(64)
       const api = fakeMessageboard({ boards: [{ name: long, id: 'brd_long' }] })

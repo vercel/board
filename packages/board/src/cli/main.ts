@@ -1022,6 +1022,8 @@ function failureOf(error: unknown): Failure {
         return own('not_found', 'board_not_found', [{ instruction: 'Check the name, or make it', argv: rerun('--ensure') }])
       case 'board_name_taken':
         return own('conflict', 'board_name_taken')
+      case 'board_renamed':
+        return own('conflict', 'board_renamed')
       case 'board_not_granted':
         return own('permission', 'board_not_granted')
       case 'watchers_need_project':
