@@ -163,7 +163,8 @@ export class ConnectProvider extends SyncProvider<ConnectEvent> {
   /** Who a connector's events are by: the connector itself, since only its service knows who did what. */
   private author(): ExternalAuthor {
     const name = this.connector.slice(this.connector.indexOf('/') + 1)
-    return { id: `${this.platform}:user:${slug(name)}`, handle: slug(this.platform), name: this.connector, avatar: null, isBot: true }
+    // Its handle is its own part of the name, as a person's is on their platform: Vercel's board shows it under the service, so `jira/acme`.
+    return { id: `${this.platform}:user:${slug(name)}`, handle: slug(name), name: this.connector, avatar: null, isBot: true }
   }
 
   /** The event's body, as the inbox kept it: the file a message of this connector's carries. */
@@ -187,6 +188,9 @@ export class ConnectProvider extends SyncProvider<ConnectEvent> {
   async post(): Promise<never> {
     throw new Error("A connector's events only come in: nothing is sent back")
   }
+
+  /** Nobody's told what a middleware responded to an import it dropped: a connector's events only come in. */
+  override async respond(): Promise<void> {}
 
   override event(context: SyncContext): ConnectEvent {
     // An inbox may keep an event without a delivery too big for it: its type is still its text.

@@ -1,4 +1,4 @@
-import type { BoardEventView, GrantView, ManagedSyncView, Me, MessageView, PrincipalView, ScheduleView, SourceRead, SyncedView, TaskView, ThreadSummaryView } from '../api/routes.ts'
+import type { BoardEventView, FollowView, GrantView, InboxItemView, ManagedSyncView, Me, MessageView, PrincipalView, ScheduleView, SourceRead, SyncedView, TaskView, ThreadSummaryView } from '../api/routes.ts'
 import { displayEmoji } from '../contract/emoji.ts'
 import { fileSize } from '../contract/files.ts'
 import { byVercelBot, displayText } from '../contract/bots.ts'
@@ -217,6 +217,41 @@ export function formatTasks(tasks: ThreadSummaryView[]): string {
   return table(rows.map((row, at) => [...row, tasks[at]!.message.task ? taskNote(tasks[at]!.message, tasks[at]!.message.task!, room) : '']))
 }
 
+/** The fewest columns an inbox row's text gets, however wide the rest of its row. */
+const INBOX_TEXT_MIN = 24
+
+/**
+ * An inbox's items, one a row: the ID that names it, its channel, who wrote its thread's first
+ * message and that message's first line (for a message added by itself, its own), then why it's
+ * there, how much of it is unread, and for a snoozed one, how long until it's back. The text is cut
+ * so a row fits 80 columns.
+ */
+export function formatInbox(items: InboxItemView[], options: { handles?: Map<string, string> } = {}): string {
+  const handles = handlesOf(items.flatMap((item) => [item.first, item.last]), options.handles)
+  const cells = items.map((item) => {
+    const shown = inboxShown(item)
+    const note = [item.reasons.join(', '), ...(item.unread > 0 ? [`${item.unread} new`] : []), ...(item.snoozed ? [`back in ${leaseLeft(item.snoozed)}`] : [])].join(' · ')
+    return { id: `#${item.message ?? item.thread}`, channel: item.first.channel, shown, note }
+  })
+  const widest = (of: (cell: (typeof cells)[number]) => string) => cells.reduce((most, cell) => Math.max(most, of(cell).length), 0)
+  const taken = widest((cell) => cell.id) + 2 + widest((cell) => cell.channel) + 2 + 2 + widest((cell) => cell.note)
+  const room = Math.max(INBOX_TEXT_MIN, 80 - taken)
+  return table(
+    cells.map((cell) => {
+      const text = `${authorName(cell.shown)}: ${firstLine(cell.shown, room, handles)}`
+      return [cell.id, cell.channel, text.length > room ? `${text.slice(0, room - 1)}…` : text, cell.note]
+    }),
+  )
+}
+
+/** The message an inbox item's row shows: its thread's first, or for a message added by itself, that message. */
+export const inboxShown = (item: InboxItemView): MessageView => (item.message === null ? item.first : item.last)
+
+/** What a reader follows, one a row: the channel, or the thread by its ID, and whether they asked, posted in it, or were mentioned in it. */
+export function formatFollows(follows: FollowView[]): string {
+  return table(follows.map((follow) => [follow.channel !== undefined ? follow.channel : `#${follow.thread}`, follow.by]))
+}
+
 /** Threads in order, each root followed by its replies. */
 export function formatThreads(messages: MessageView[], known: Map<string, string> = new Map(), mentioned: Map<string, string> = new Map()): string {
   const names = new Map([...known, ...messages.map((m) => [m.by.actor, authorName(m)] as const)])
@@ -371,7 +406,11 @@ const until = (iso: string, now: number) => {
  * made it says it. One that isn't running says so last, and why.
  */
 export function formatManagedSync(sync: ManagedSyncView): string {
-  const what = sync.slack ? `${sync.slack.app}:${sync.slack.name ? `#${sync.slack.name}` : sync.slack.channel}` : sync.source
+  const what = sync.slack
+    ? `${sync.slack.app}:${sync.slack.name ? `#${sync.slack.name}` : sync.slack.channel}`
+    : sync.connect
+      ? `${sync.connect.connector}${sync.connect.raw ? ' --raw' : ''}`
+      : sync.source
   const held = sync.state === 'active' ? [] : [sync.reason ? `${sync.state}: ${sync.reason}` : sync.state]
   return [sync.id, sync.channel, what, ...held].join('  ')
 }

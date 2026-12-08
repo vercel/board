@@ -6,7 +6,7 @@ import { ExternalAuthor, externalMessageKey, isThreadTarget, PREVIEW_REMOVED } f
 import type { ExternalEvent, ExternalFile, ExternalLink, ExternalSnapshot, Origin } from '../contract/external.ts'
 import { fileSize, importedFileName, typeOf } from '../contract/files.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, toStorable, type Attachment } from '../contract/schemas.ts'
-import type { BoardEventView, InboxItem, LinkView, MessageView, SyncThreadView } from '../api/routes.ts'
+import type { BoardEventView, LeasedSourceEvent, LinkView, MessageView, SyncThreadView } from '../api/routes.ts'
 import type { Method, Protocol } from '../api/protocol.ts'
 import { afterRetry } from '../server/attempts.ts'
 import type { Caller, InboxDelivery, ProtocolMethods } from '../server/backend.ts'
@@ -427,7 +427,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     return ran
   }
 
-  async function runItem(key: string, item: InboxItem) {
+  async function runItem(key: string, item: LeasedSourceEvent) {
     let error: string | undefined
     try {
       await inbound(key, { event: item.event, raw: item.raw }, { id: item.id, attempt: item.attempt + 1 })
@@ -564,7 +564,8 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         data = fetched
       } catch (error) {
         if (attempt < FILE_ATTEMPTS) throw error
-        console.warn(`[board] couldn't fetch ${file.name ?? 'a file'} from ${platform.platform}:`, describe(error))
+        // Without its name: whoever wrote the message named the file, and logs outlive what a channel shows. The note says it.
+        console.warn(`[board] couldn't fetch a file from ${platform.platform}:`, describe(error))
         notes.push(fileNote(file, `${platform.platform} wouldn't hand it over`))
         continue
       }
@@ -699,7 +700,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     return {
       via: { kind: 'sync', key, platform: platform.platform, channel: event.channel, thread },
       respond: async (text) => {
-        await platform.post(native(thread), 'thread', { markdown: text })
+        await platform.respond(native(thread), text)
       },
     }
   }

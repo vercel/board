@@ -51,6 +51,7 @@ export default defineConfig([
       'sync-slack': 'src/sync/slack.ts',
       'sync-github': 'src/sync/github.ts',
       'sync-linear': 'src/sync/linear.ts',
+      'sync-plain': 'src/sync/plain.ts',
       'sync-connect': 'src/sync/connect.ts',
       'sync-jira': 'src/sync/jira.ts',
       cli: 'src/cli/bin.ts',

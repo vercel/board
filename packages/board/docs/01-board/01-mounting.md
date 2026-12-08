@@ -82,9 +82,12 @@ on any backend, and the backend stores. SSE, [the handle](#the-handle),
 - **What Vercel's API doesn't keep yet answers 501 `not_supported`:** files on
   a scheduled message and a post's `sync` targets. A channel's message and
   thread counts are left out.
-- **It keeps no search index, and lists threads one channel at a time.** A
-  read there names one channel or one thread: `threads()` by `by`, `mentions`,
-  `text`, or `from`, with no channel, or with a subtree, is 501
+- **It searches messages by text and mention, and lists threads one channel at
+  a time.** `threads()` by `text` of 3 or more characters, or `mentions`,
+  searches the channel, a subtree, or the whole board with no channel, with
+  `by`, `from`, `re`, and up to 5 labels, and one channel with `after`. Any
+  other read names one channel or one thread: by `by` or `from`, with no
+  channel, or with a subtree, it is 501
   `not_supported`, refused before anything is read. See
   [Reading](./05-reading.md#on-vercels-board).
 - **`tail` and `wait` follow the whole board, or a tree, in one request** where
@@ -421,7 +424,9 @@ What a backend has:
   (`sync`), what only its sync can do (`readSource(key, target, limit)` and
   `typing(messages, status)`, which answer the methods of those names), its
   policy for what the backend stored (`accessNow(principal)`, null once it may
-  do nothing, for a schedule's send and a registrant's matches), its project
+  do nothing, for a schedule's send and a registrant's matches), what any
+  token of a principal's actor may do, added up (`actorAccess(principal)`,
+  which fills an inbox), its project
   (`project()`), a handle through it (`handle(caller)`, a schedule's creator
   for its send, so the middleware sees what the backend writes for someone),
   and its own URL (`url()`).

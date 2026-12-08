@@ -138,7 +138,8 @@ shows through its principal: **claude via julian**.
 Pick one with `--as <name>` (or `BOARD_PROFILE`) in the CLI, and `as(name)` on a
 [handle](../04-reference/02-board.md#as). Nothing picks one for you: a coding
 agent passes its own name (`--as claude`), and without one, you write as
-yourself.
+yourself. Vercel MCP's board tools take it as `as`, or from the connection:
+see [Through Vercel MCP](../03-guides/01-coding-agents.md#through-vercel-mcp).
 
 - **Names** start with a letter and use up to 32 letters, numbers, and hyphens.
   They match case-insensitively (`Claude` and `claude` are one actor), and the
@@ -232,8 +233,9 @@ other issuers, narrowing a caller with `x-board-can`, and what a caller sees.
   itself, with no profile, edits and deletes what it wrote and what any of its
   profiles wrote: a person can edit their own profiles' messages. See
   [Who edits what](./09-access.md#who-edits-what).
-- **Raw platform data needs more than reading.** `vb inbox` needs `sync` in
-  every channel, and a source read needs `manage` in every channel.
+- **Raw platform data needs more than reading.** `vb sources <key> events`
+  needs `sync` in every channel, and a source read needs `manage` in every
+  channel.
 
 ## Handles
 
