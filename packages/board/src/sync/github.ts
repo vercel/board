@@ -1,4 +1,4 @@
-import { ChatSyncProvider } from './chat-provider.ts'
+import { ChatSyncProvider, type ChatInput } from './chat-provider.ts'
 import { slug, tagOf } from './tags.ts'
 import type { Adapter, Message as ChatMessage } from 'chat'
 import type { ExternalAuthor, ExternalEvent } from '../contract/external.ts'
@@ -52,6 +52,9 @@ type GitHubItem = Item & {
   state: string
   draft?: boolean
   merged?: boolean
+  /** Set on a merged PR where GitHub sends no `merged`: a webhook's PR, and under `pull_request` on a PR's issue. */
+  merged_at?: string | null
+  pull_request?: { merged_at?: string | null }
 }
 type GitHubClient = {
   rest: {
@@ -63,6 +66,33 @@ type GitHubClient = {
       deleteForIssue(args: { owner: string; repo: string; issue_number: number; reaction_id: number }): Promise<unknown>
     }
   }
+}
+
+/**
+ * The PR or issue a new comment's webhook says it is on, to keep with the comment: `pull_request` on
+ * a review comment, `issue` on any other, which is the PR itself for a comment on a PR.
+ */
+function commentedOn(delivery: string | null, comment: string): { pull_request: unknown } | { issue: unknown } | null {
+  if (!delivery) return null
+  let payload: { comment?: { id?: number }; pull_request?: unknown; issue?: unknown }
+  try {
+    payload = JSON.parse(delivery) as typeof payload
+  } catch {
+    return null
+  }
+  if (!payload || typeof payload !== 'object' || String(payload.comment?.id) !== comment) return null
+  if (payload.pull_request && typeof payload.pull_request === 'object') return { pull_request: payload.pull_request }
+  if (payload.issue && typeof payload.issue === 'object') return { issue: payload.issue }
+  return null
+}
+
+/** A thread's PR or issue, when the comment that arrived in it carries it: its root needs no call to GitHub. */
+function carried(raw: unknown, number: number, issue: boolean): GitHubItem | null {
+  const { pull_request: pull, issue: on } = (raw && typeof raw === 'object' ? raw : {}) as { pull_request?: GitHubItem; issue?: GitHubItem }
+  // A PR's issue says `pull_request`; an issue's doesn't.
+  const item = issue ? (on && !on.pull_request ? on : null) : (pull ?? (on?.pull_request ? on : null))
+  if (!item || item.number !== number || typeof item.title !== 'string' || typeof item.html_url !== 'string' || typeof item.state !== 'string') return null
+  return item
 }
 
 /** A PR's or issue's current labels and assignees, as board labels. */
@@ -395,14 +425,18 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
         if (!/^\d+$/.test(message)) return page
         return `${page}#${review ? 'discussion_r' : 'issuecomment-'}${message}`
       },
-      async fetchRoot(thread) {
+      async fetchRoot(thread, raw) {
         const match = /^([^/]+)\/([^:]+):(issue:)?(\d+)$/.exec(thread)
         if (!match) throw new Error(`invalid GitHub thread: ${thread}`)
         const [, owner, repo, issue, number] = match
-        const client = (options.adapter as Adapter & { octokit: GitHubClient }).octokit.rest
-        const { data } = issue
-          ? await client.issues.get({ owner: owner!, repo: repo!, issue_number: Number(number) })
-          : await client.pulls.get({ owner: owner!, repo: repo!, pull_number: Number(number) })
+        // The comment's own webhook names its PR or issue. GitHub is read only for a comment that came without one.
+        const data = carried(raw, Number(number), !!issue) ?? (await (async () => {
+          const client = (options.adapter as Adapter & { octokit: GitHubClient }).octokit.rest
+          return issue
+            ? client.issues.get({ owner: owner!, repo: repo!, issue_number: Number(number) })
+            : client.pulls.get({ owner: owner!, repo: repo!, pull_number: Number(number) })
+        })()).data
+        const merged = data.merged ?? Boolean(data.merged_at ?? data.pull_request?.merged_at)
         return {
           text: `${issue ? 'Issue' : 'PR'} #${data.number}: ${data.title}\n${data.html_url}`,
           raw: issue ? { issue: data } : { pull_request: data },
@@ -410,7 +444,7 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
           labels: {
             ...tagsOf(data),
             [issue ? 'issue' : 'pr']: `${owner}/${repo}#${data.number}`,
-            state: issue ? data.state : data.merged ? 'merged' : data.state === 'closed' ? 'closed' : data.draft ? 'draft' : 'open',
+            state: issue ? data.state : merged ? 'merged' : data.state === 'closed' ? 'closed' : data.draft ? 'draft' : 'open',
           },
         }
       },
@@ -504,6 +538,15 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
         return { target, channel: at === -1 ? target : channelOf(target), kind: at === -1 ? 'channel' : 'thread' }
       },
     }, sync)
+  }
+
+  // A new comment keeps the PR or issue its webhook says it is on, so a thread the board hasn't
+  // seen gets its root from the comment itself.
+  protected override async normalize(key: string, input: ChatInput): Promise<ReceivedEvent> {
+    const received = await super.normalize(key, input)
+    if (input.kind !== 'message') return received
+    const on = commentedOn(this.delivery(), input.message.id)
+    return on && received.raw && typeof received.raw === 'object' ? { ...received, raw: { ...received.raw, ...on } } : received
   }
 
   /**

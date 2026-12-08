@@ -145,7 +145,11 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
    * GitHub's needs a login, and for anything that isn't a user's ID.
    */
   mentionById(_id: string): string | null { return null }
-  async fetchRoot(_thread: string): Promise<SyncRoot | null> { return null }
+  /**
+   * The root of a thread the board hasn't seen, when a reply arrives in it. `raw` is that reply's
+   * own payload: a platform that names the root there needs no call to answer.
+   */
+  async fetchRoot(_thread: string, _raw?: unknown): Promise<SyncRoot | null> { return null }
   async fetchFile(_file: ExternalFile): Promise<Uint8Array | null> { return null }
   /** The platform's own link to an event's message, or null when it has none. */
   async permalink(_event: E): Promise<string | null> { return null }

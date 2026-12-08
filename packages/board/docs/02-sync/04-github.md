@@ -158,10 +158,15 @@ is the PR's whole conversation. Label changes are ordinary events: a PR leaving
 ## Comments on PRs the board hasn't seen
 
 A comment on a PR or issue that opened before you mapped the repo still lands.
-The board fetches the PR or issue through the adapter's `octokit`, creates its root
-with its author, state, labels, and assignees, then posts the comment as a reply. A
-failed fetch retries the event. A [function](./02-functions.md) that doesn't call
-`import` skips the fetch too.
+GitHub's webhook for a comment carries its PR or issue, so the board creates the
+root from it, with its author, state, labels, and assignees, then posts the comment
+as a reply. Nothing is read from GitHub. A [function](./02-functions.md) gets it
+with the comment's event: `event.raw.pull_request` on a review comment,
+`event.raw.issue` on any other.
+
+A comment stored without it, as a board that drops a large payload stores one,
+still reads GitHub: the board fetches the PR or issue through the adapter's
+`octokit`, and a failed fetch retries the event.
 
 ## Vercel's deployment comment
 

@@ -794,7 +794,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           await setExtraLabels(event.author, rootId)
           return result(await post({ ...reply, re: rootId }))
         }
-        const fetched = await platform.fetchRoot(native(event.thread))
+        const fetched = await platform.fetchRoot(native(event.thread), raw)
         if (fetched === null) {
           const draft = rootDraft({ text: event.text, labels: {}, author: event.author, raw })
           return result(await post({ ...base, channel, text: clampText(withNotes(overrides.text ?? draft.text, notes), attachments.length > 0), labels: labels(draft.labels) }))
