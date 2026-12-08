@@ -5196,6 +5196,17 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       } while (cursor)
       return { boards, defaultBoardId }
     },
+    /**
+     * Makes one of the team's boards, as `POST /boards` does: a name another board on the team has is
+     * refused, where ensuring it would answer that board. It may take the name a board was just renamed
+     * from, which ensuring refuses for a while. `private` starts it open to its maker alone.
+     */
+    async createBoard(name: string, options: { private: boolean }): Promise<VercelBoardListed> {
+      const { board } = await request<{ board: VercelBoardListed }>({ profile: null }, 'POST', '/boards', {
+        body: { operationId: operationId(), name: boardNameOf(name), ...(options.private ? { private: true } : {}) },
+      })
+      return board
+    },
     // Vercel's API posts each send, so board()'s middleware screens a schedule when it's made.
     sendsSchedulesHere: false,
     // One deployment of a project holds each of its sync keys, as Vercel's API says when it registers.

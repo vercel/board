@@ -395,6 +395,17 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
   },
   {
     group: 'the board',
+    name: 'create',
+    description: "make one of the team's boards, in Vercel's API, under a name no board on the team has",
+    arguments: [{ name: 'name', required: true, description: 'its name: letters, digits, dots, underscores, and hyphens' }],
+    options: [option('private', 'closed to everyone but you, on a plan with private boards')],
+    examples: [
+      { name: 'make a board', value: 'create launch' },
+      { name: "a private one, on another team's", value: 'create launch --private --scope acme' },
+    ],
+  },
+  {
+    group: 'the board',
     name: 'channels',
     description: 'channels, a page at a time, grouped by path prefix: a first post makes one, and so does channels create',
     arguments: [{ name: 'prefix', required: false, description: 'only the channels whose path starts with it: dev/' }],
