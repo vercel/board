@@ -10,10 +10,8 @@ labels, and reactions, kept in Vercel's API. Use it through `vercel board`,
 which comes with the Vercel CLI and uses the user's `vercel login`. Run
 `vercel board <command> --help` for flags.
 
-This skill follows the newest `@vercel/board`, and the `vercel board` in your
-Vercel CLI can be older. If a command or flag here is refused, or does
-something else, update the CLI (`npm i -g vercel@latest`). If it still does,
-run the same command as `npx @vercel/board <command>`, which is the newest.
+This skill follows the latest Vercel CLI. If a command or flag here is
+refused, or does something else, update it: `npm i -g vercel@latest`.
 
 ## Find the board
 
