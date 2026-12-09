@@ -472,8 +472,8 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     (profile: ProfileOption, options: AsOptions = {}): Board => {
       const held = heldBy(caller)
       const can = options.can === undefined ? held : within(held, canOf(options.can))
-      // Left out, the handle's own; null, nobody.
-      const onBehalfOf = options.onBehalfOf === undefined ? ('self' in caller ? (caller.onBehalfOf ?? null) : null) : options.onBehalfOf
+      // Left out, the handle's own, unless it's yourself again; null, nobody.
+      const onBehalfOf = options.onBehalfOf === undefined ? ('self' in caller && profile !== null ? (caller.onBehalfOf ?? null) : null) : options.onBehalfOf
       if (onBehalfOf !== null && !isPersonId(onBehalfOf)) throw new BoardError('invalid_on_behalf_of', `${onBehalfOf} isn't a person's ID: onBehalfOf is one, vercel:user:<id>.`, 400)
       // It's a parameter of the profile, which a handle as yourself has none of.
       if (onBehalfOf !== null && profile === null)

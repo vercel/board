@@ -135,7 +135,9 @@ export function createHttp(url: string | undefined, options: HttpOptions, enviro
   const holders = new Map<string, BoardClient>()
   /** The token's holder, with `profile` (`undefined`: the environment's), narrowed to `can` when a handle is, for whom it acts for. */
   function holder(profile: ProfileOption | undefined, can: string | undefined, onBehalfOf: string | undefined): BoardClient {
-    const key = JSON.stringify([profile ?? (profile === null ? null : '\u0000'), can ?? null, onBehalfOf ?? null])
+    // One that acts for a person isn't kept: a deployment may act for any number of them.
+    if (onBehalfOf !== undefined) return sdk(profile, can, onBehalfOf)
+    const key = JSON.stringify([profile ?? (profile === null ? null : '\u0000'), can ?? null])
     let client = holders.get(key)
     if (!client) holders.set(key, (client = sdk(profile, can, onBehalfOf)))
     return client

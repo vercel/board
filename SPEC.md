@@ -2063,8 +2063,8 @@ const reply = await team.wait({ re: msg.id, after: msg.id }, { timeout: '30m' })
   by their principal ID: its schedules run for them. Left out, it's the
   handle's own; `null` is nobody. A value that isn't a person's ID fails at
   once, 400 `invalid_on_behalf_of` (`origin: 'handle'`), before any request,
-  as does one on `as(null)`, or inherited by it: it's a parameter of the
-  profile. Over `http()` and on `vercel()` its requests carry it in
+  as does one on `as(null)`, which drops the handle's: it's a parameter of
+  the profile. Over `http()` and on `vercel()` its requests carry it in
   `x-board-profile`; on `local()` the board's own code states it with no kind
   to check.
 - **`sandboxPolicy({ profile?, can?, token?, restOfHost? })` hands the board to a

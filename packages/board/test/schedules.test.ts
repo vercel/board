@@ -682,8 +682,8 @@ describe('scheduled messages on behalf of a person', () => {
     expect((await board.schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(null)
     // It's said by a profile: as yourself, there's none to say it.
     expect(() => board.as(null, { onBehalfOf: ADA })).toThrow(expect.objectContaining({ code: 'invalid_on_behalf_of', origin: 'handle' }))
-    expect(() => triage.as(null)).toThrow(expect.objectContaining({ code: 'invalid_on_behalf_of', origin: 'handle' }))
-    expect(triage.as(null, { onBehalfOf: null })).toBeDefined()
+    // Back to yourself, it names no one.
+    expect((await triage.as(null).schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(null)
   })
 
   it('list for the person they run for, who may cancel them as themselves where they can post and read', async () => {
