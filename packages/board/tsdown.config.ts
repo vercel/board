@@ -51,8 +51,10 @@ export default defineConfig([
       'sync-slack': 'src/sync/slack.ts',
       'sync-github': 'src/sync/github.ts',
       'sync-linear': 'src/sync/linear.ts',
+      'sync-plain': 'src/sync/plain.ts',
       'sync-vercel': 'src/sync/vercel.ts',
       'sync-connect': 'src/sync/connect.ts',
+      'sync-jira': 'src/sync/jira.ts',
       cli: 'src/cli/bin.ts',
       // `@vercel/board/cli`: the CLI for another one to embed, as `vercel board`, without `inspect`
       // or `serve`.

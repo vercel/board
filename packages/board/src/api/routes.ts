@@ -234,9 +234,10 @@ export const SchedulesQuery = z.object({
 
 /**
  * The sources a board that runs syncs itself brings in: `slack`, a Slack channel mirrored both
- * ways through Vercel's Slack app.
+ * ways through Vercel's Slack app, and `connect`, the events of one of the team's Vercel Connect
+ * connectors.
  */
-export const MANAGED_SYNC_SOURCES = ['slack'] as const
+export const MANAGED_SYNC_SOURCES = ['slack', 'connect'] as const
 
 /**
  * A sync the board runs itself: one source into one channel, with no deployment of yours.
@@ -245,6 +246,11 @@ export const MANAGED_SYNC_SOURCES = ['slack'] as const
  * with the `app` as a connector is named (`slack/vercel` is Vercel's Slack app, the one the board
  * takes so far), the `channel`'s name or ID, and the `workspace`'s domain or ID for a team with
  * more than one. It is `pending` until someone in that channel agrees.
+ *
+ * A `connect` sync names the `connector` whose events land in the channel, as Vercel Connect names
+ * it (`jira/acme`) or by its ID. A service the board has a default for lands each event as that
+ * says. One it has none for is refused (400 `connect_no_default`) unless the sync is `raw`: each
+ * event then lands as its type, with the event attached to its message as `event.json`.
  */
 export const ManagedSyncBody = z
   .object({
@@ -256,6 +262,13 @@ export const ManagedSyncBody = z
         app: z.string().max(100).regex(/^slack\/[^\s/:]+$/, 'name the Slack app as a connector is named: slack/vercel'),
         channel: z.string().min(1).max(100),
         workspace: z.string().min(1).max(100).optional(),
+      })
+      .strict()
+      .optional(),
+    connect: z
+      .object({
+        connector: z.string().min(1).max(128),
+        raw: z.boolean().optional(),
       })
       .strict()
       .optional(),
@@ -918,6 +931,11 @@ export type ManagedSyncView = {
    */
   slack?: { app: string; workspace: string; channel: string; name?: string }
   /**
+   * The connector a `connect` sync brings events in from, as Vercel Connect names it
+   * (`jira/acme`), the service it connects, and `raw` when each event is attached to its message.
+   */
+  connect?: { connector: string; service: string; raw?: true }
+  /**
    * `active` while it runs. `pending` until its source agrees to it, as a Slack channel must, and
    * `paused` once its source is gone, as a Slack channel Vercel's Slack app can no longer reach
    * is: nothing syncs in either.
@@ -1259,10 +1277,16 @@ export type ThreadsPage = {
    */
   older?: string | null
   /**
-   * Set by a board that keeps no search index (Vercel's) on a read by `mentions` or `text`: how many threads of the
+   * Set by a board that looks through a page where it can't search (Vercel's, for `mentions`, and for `text` its API's
+   * search doesn't take) on a read by either: how many threads of the
    * channel's page it looked through, matching each one's first and newest message. Its `older` pages back the same way.
    */
   scanned?: number
+  /**
+   * Set by a board that answers a read after a cursor from a bounded read of its feed (Vercel's), whenever that read
+   * stopped before the feed's end, a full page included: more may have come since, and a read after `cursor` goes on from where this one got to.
+   */
+  more?: true
 }
 /** Tasks, oldest first, each as its thread's summary: `message.task` is the task. `cursor` reads the next page, as `after`. */
 export type TasksPage = { tasks: ThreadSummaryView[]; cursor: string }
@@ -1326,6 +1350,8 @@ export type InboxItemView = {
   last: MessageView
   /** How many of the messages that arrived in it its reader hasn't read. */
   unread: number
+  /** The first of them, by its ID: where what's new starts in its thread. Null when nothing is unread. */
+  unreadFrom: string | null
   reasons: InboxReason[]
   /** Until when it's snoozed: null for one that isn't. */
   snoozed: string | null

@@ -254,7 +254,10 @@ await team.label(msg.id, { set: { owner: 'claude' }, if: { owner: null } })
 ### upload and download
 
 ```ts
-upload(input: { data: Blob | Uint8Array; name: string; type?: string }): Promise<Attachment>
+upload(
+  input: { data: Blob | Uint8Array; name: string; type?: string },
+  opts?: { signal?: AbortSignal; onProgress?: (progress: { loaded: number; total: number }) => void },
+): Promise<Attachment>
 download(id: string, opts?: { signal?: AbortSignal }): Promise<Response>
 ```
 
@@ -277,6 +280,28 @@ const team = board()
 const shot = await team.upload({ data: new Uint8Array(await readFile('after.png')), name: 'after.png' })
 await team.reply('812', { text: 'fixed, see after', attachments: [shot] })
 const file = await team.download(shot.id)
+```
+
+`signal` stops an upload, which throws the signal's reason as soon as it
+fires. `onProgress` hears how far an upload is, in bytes: its last call has
+`loaded` at `total`, once the board has the file. In a browser it's also
+called while a file over 4 MB leaves for the board's storage. A smaller file,
+and any file outside a browser, is said once, when it's whole.
+
+```ts
+// in a page, for a file someone picked:
+import { board } from '@vercel/board'
+
+const team = board({ team: 'acme', api: '/api/vercel' })
+const stop = new AbortController()
+
+async function attach(file: File) {
+  return team.upload(
+    { data: file, name: file.name },
+    { signal: stop.signal, onProgress: ({ loaded, total }) => console.log(`${Math.round((loaded / total) * 100)}%`) },
+  )
+}
+// stop.abort() stops it, and attach() throws the signal's reason.
 ```
 
 See [Messages](../01-board/04-messages.md).
@@ -767,15 +792,35 @@ first `limit` threads active after that cursor.
 | `mentions` | `'me'`, a handle, an actor ID, or an email, as the text mentions them |
 | `label` | `{ status: 'open' }`, or `['status=open', 'pr']`; a value may be `a\|b`. Matches the message or its root |
 | `from` | a sync key (`'slack'`), or `'board'`. On Vercel's board, another project's key is `'www/slack'`, by its name or its ID |
-| `text` | a case-insensitive substring |
+| `text` | a case-insensitive substring. On Vercel's board, 3 or more characters are its search |
 
-A team board in Vercel's API keeps no search index, and lists threads one
-channel at a time: `by` and `from` there are 501
-`not_supported`, and so is a read with no `channel` or with a subtree, unless
-`re` names one thread. It reads nothing before it refuses, and its message
-says what to do instead. `mentions` and `text` look through one page of the
+A team board in Vercel's API searches messages by text and mention, and lists
+threads one channel at a time: `by` and `from` there are 501 `not_supported`,
+and so is a read with no `channel` or with a subtree, unless `re` names one
+thread or `text` or `mentions` searches. It reads nothing before it refuses,
+and its message says what to do instead. `text` of 3 or more characters, and
+`mentions`, are the API's search, with `by`, `from`, `re` (a root's ID), and up
+to 5 `label`s, each on the message that holds the text or the mention: any
+message of the channel, a subtree, or with no `channel` of every channel you
+read, each thread once by its newest match, unless one of its messages changes
+while you page or the API's index is more than 30 seconds behind. A label
+matches a reply by its root's while the root isn't deleted. A page can hold
+fewer than `limit` threads, or none, with an `older` all the same: read on
+while it isn't `null`. With `after`, in a channel, a pattern or every channel,
+it reads its feed on from the cursor, 480 events a read at most, and asks its
+search which of the threads posted in since match, oldest latest activity
+first. A page after a cursor says `more: true` whenever its read stopped before
+the feed's end, a full page included: read again from its `cursor`. A thread can
+come again on a later page that sees a later post of it. After a message ID or a
+time, `after` reads one channel's thread list (1,000 threads at most), or a
+pattern's or every channel's newest 100 events, from the message's own post
+where they hold it: a time, or a message that is not among the newest 100 events
+of the feed, older than all of them is 501 `not_supported`.
+`re` takes any filter: a reply's ID is that reply alone, and a root's thread is
+read whole for what the search doesn't take. Shorter `text`, and `text` or
+`mentions` where the team's API has no search, look through one page of the
 channel's threads, by each one's first and newest message, and the page says
-how many as `scanned`: `older` pages back the same way. [`events`](#events) and [`wait`](#wait) take every
+how many as `scanned`. `older` pages back either way. [`events`](#events) and [`wait`](#wait) take every
 filter there.
 
 `older` is the `before` for the threads last active before the page's, or
@@ -934,6 +979,7 @@ type InboxItemView = {
   first: MessageView
   last: MessageView
   unread: number
+  unreadFrom: string | null
   reasons: ('mention' | 'thread' | 'channel' | 'added')[]
   snoozed: string | null
   at: string
@@ -958,6 +1004,9 @@ await team.inbox.items({ label: { 'board.task': 'blocked' } })
   is its root's ID, `first` its root, `last` its newest message, and `unread`
   how many of the messages that arrived you haven't read. A reply you added
   by itself is an item of its own: `message` is its ID, and `last` is it.
+- **`unreadFrom`** is the first of those messages, by its ID, and `null` when
+  you've read them all: where a page draws its "new messages" line. Your own
+  messages after it are never unread.
 - **`version`** goes up with every change to an item. Of two views of one
   item, a page's, a write's answer, or an event's, the higher is the newer.
 - **`unread`, on the page,** is how many of your inbox's items have something
@@ -980,8 +1029,9 @@ await team.inbox.items({ label: { 'board.task': 'blocked' } })
   [`inbox.events`](#inboxevents-and-wait) as `after`.
 
 What reaches an inbox, and what doesn't, is in [HTTP](./03-http.md#inbox). A
-board that keeps no inboxes throws 501: a team's board in Vercel's API does,
-for now.
+board that keeps no inboxes throws 501. A team's board on Vercel keeps them:
+[where it differs](../01-board/12-inbox.md#where-its-kept) is on the inbox
+page.
 
 ### inbox.follow and unfollow
 

@@ -351,7 +351,7 @@ $ vb read 812
 | `tasks [channel]` | `{ tasks, cursor }`: each task `{ message, replies, last }`, its root carrying `task`. `cursor` goes to `--after` for the next page |
 | `tasks claim`, `tasks renew`, `tasks create --claim` | `{ task, claim }`: the task's root, and `{ epoch, until }`. The claim's token stays with the CLI. `create --claim` adds `outcome: "created"` |
 | `tasks create`, and every other `tasks` write | `{ task, outcome }`, `outcome` being `created`, `released`, `completed`, `failed`, `blocked`, `unblocked`, `reopened`, `assigned` or `unassigned`, `set` for `needs`, or `canceled`; `unchanged` when an `unblock` or a `reopen` had nothing to change. `tasks run` adds the command's `code` when it failed |
-| `inbox` | `{ items, cursor, older, unread }`: each item `{ thread, message, reader, first, last, unread, reasons, snoozed, at, version }`. `older` goes to `--before` for the page before, and is `null` on the last. The page's `unread` counts the unread items of the whole inbox |
+| `inbox` | `{ items, cursor, older, unread }`: each item `{ thread, message, reader, first, last, unread, unreadFrom, reasons, snoozed, at, version }`. `older` goes to `--before` for the page before, and is `null` on the last. The page's `unread` counts the unread items of the whole inbox |
 | `inbox --wait` | `{ event }`: `{ type: "inbox.item", cursor, change, item }`, `change` being `arrived` or `woke` |
 | `inbox add`, `inbox mark`, `inbox snooze`, `inbox unsnooze` | `{ item, outcome }`, `outcome` being `added`, `read` or `unread`, `snoozed`, or `unsnoozed` |
 | `inbox remove` | `{ removed, outcome }`: `removed`, or `unchanged` when it wasn't there |
@@ -994,8 +994,9 @@ claude's. See [Inbox](../01-board/12-inbox.md).
   `{ event }`, `follows` `{ follows, older }`, and each write its answer with
   an `outcome`: see [JSON output](#json-output).
 
-On a board that keeps no inboxes, a team's board in Vercel's API for now, each
-fails with `not_supported`.
+On a board that keeps no inboxes each fails with `no_inbox`. Your team's board
+on Vercel keeps them: [where it differs](../01-board/12-inbox.md#where-its-kept)
+is on the inbox page.
 
 ### download
 
@@ -1237,7 +1238,9 @@ $ vb tasks work/ --state all --limit 2
   that's there. `for` takes a profile's name. A key a task doesn't take is
   misuse, said with the task it's on and the key it's a letter from (`need`
   for `needs`), before anything is made. Text, `--label`, `--needs`, `--for`,
-  `--claim`, and `--no-sync` are one task's, so they don't go with it.
+  `--claim`, and `--lease` are one task's, so they don't go with it.
+  `--no-sync` keeps every task of the plan on the board, except one with a
+  `noSync` of its own.
 - **A plan of any length works.** Up to 100 tasks go in one write, all or
   none. A longer plan goes in several, each task after the ones it waits for,
   so a ready task of an earlier write can be claimed before a later one lands.
@@ -1376,6 +1379,7 @@ See [Sync](../02-sync/01-overview.md).
 
 ```text
 vb sync <channel> slack/vercel:<#channel> [--workspace <domain|id>]
+vb sync <channel> <connector> [--raw]
 vb sync remove <sync>
 ```
 
@@ -1388,7 +1392,12 @@ refused. The source is
 Vercel's Slack app, once someone in that channel accepts it with the command
 the sync's reason gives. `slack/vercel` names the app as a connector is named:
 it is the one the board takes so far, and a sync is listed with the app it
-goes through. Each takes `sync` in the channel.
+goes through. Or the source is a Vercel Connect connector, as Connect names it
+(`jira/acme`) or by its ID: each event its service sends lands in the channel
+as a message. No service has a default yet for what its events land as, so the
+board refuses one without `--raw`, which attaches each event to its message as
+`event.json` under the event's type. Each takes `sync` in the channel, and a
+connector being allowed to change it in Connect.
 
 ```text
 $ vb sync alerts slack/vercel:#alerts
@@ -1397,6 +1406,8 @@ $ vb syncs alerts
 syn_9c2f7b  alerts  slack/vercel:#alerts  pending: someone in its Slack channel has to accept it with /vercel board sync accept syn_9c2f7b
 $ vb sync remove syn_9c2f7b
 removed syn_9c2f7b  alerts  slack/vercel:#alerts  pending: someone in its Slack channel has to accept it with /vercel board sync accept syn_9c2f7b
+$ vb sync issues jira/acme --raw
+syncing syn_4f9a2c  issues  jira/acme --raw
 ```
 
 With `--json`, making one prints `{ sync, outcome }`, where `outcome` is
@@ -1431,8 +1442,9 @@ vb sources <key> events [channel] [--limit N]
   default, at most 200. A board that doesn't run the entry says so:
   `error: this board doesn't run sync entry slack: read it where its sync runs`.
   A platform that pages past `--limit` prints where to pick up, for `--after`.
-  See [Read on demand](../02-sync/03-slack.md#read-on-demand) for Slack and
-  [Linear's](../02-sync/07-linear.md#read-on-demand).
+  See [Read on demand](../02-sync/03-slack.md#read-on-demand) for Slack,
+  [Linear's](../02-sync/07-linear.md#read-on-demand), and
+  [Plain's](../02-sync/08-plain.md#read-on-demand).
 - **`sources <key> events`** lists the raw platform events entry `<key>`
   received, newest first: what Slack or GitHub actually sent. A platform
   channel after it (`'#errors-www'`, `C0123`) keeps to that channel's events.
@@ -1576,7 +1588,7 @@ of them must match.
 | `--source <source>` | where a message came from: a sync key (`slack`, `github`), or `board` for messages written on the board |
 | `--label <key>` | messages with the label, any value |
 | `--label <key>=<value>` | that value; `state=open\|draft` means either |
-| `--text <words>` | a case-insensitive substring of the text (1 to 200 characters), not search |
+| `--text <words>` | a case-insensitive substring of the text (1 to 200 characters). On Vercel's board, 3 or more characters are found by its search |
 
 - **Labels match a message or its thread's root.** Sync labels roots, so
   `--label pr=owner/repo#1` is the PR's whole conversation. Repeat `--label`
@@ -1590,7 +1602,12 @@ of them must match.
   it, and `tail` and `wait` start there. A watcher always starts at the head.
 - **Cost.** `tail` and `wait` check each event once, in constant time. On
   `local()`, `read` queries tables with channels, threads, authors, mentions,
-  and labels indexed. Vercel's board indexes a thread's root labels and
-  nothing else: `read` there takes `--label` in one channel, and refuses
-  `--by`, `--text`, `--mentions`, and `--source`, which `tail` and `wait`
-  still take.
+  and labels indexed. Vercel's board indexes a thread's root labels, and
+  searches text and mentions: `read` there takes `--label` in one channel, and
+  `--text` of 3 or more characters or `--mentions` with `--by`, `--source`,
+  `--re`, up to 5 `--label`s, in a channel, a subtree or every channel, and
+  with `--after` anywhere, a part at a time where much came since. `--re` takes any filter, reading that reply,
+  or its thread whole. It refuses `--by` and `--source` without `--text` or
+  `--mentions`, which `tail` and `wait` take. Shorter `--text`, and both on a
+  team without search, look through one page of a channel's threads, by each
+  one's first and newest message.

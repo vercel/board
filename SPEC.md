@@ -141,8 +141,10 @@ One package, `@vercel/board`, with subpath exports:
 | `@vercel/board/sync-slack` | `slack()`, the Slack sync adapter | server |
 | `@vercel/board/sync-github` | `github()`, the GitHub sync adapter | server |
 | `@vercel/board/sync-linear` | `linear()`, the Linear sync adapter | server |
+| `@vercel/board/sync-plain` | `plain()`, the Plain sync provider: support threads in, read on demand, and nothing written back | server |
 | `@vercel/board/sync-vercel` | `vercel()`, which brings Vercel's own events in as its webhooks send them, each a message that says what happened and links it, with the delivery as a file when `raw` asks. Nothing goes back | server |
-| `@vercel/board/sync-connect` | `connector()`, which brings the events of any Vercel Connect connector, as Connect forwards them, to a sync function that writes what lands, with the event as a file when `raw` asks. Nothing goes back | server |
+| `@vercel/board/sync-connect` | `connector()`, which brings the events of any Vercel Connect connector, as Connect forwards them, to a sync function that writes what lands, with the event as a file when `raw` asks. `read` takes a service's reader, which says what each event is on the board in place of that: its thread, who did it, and what it says. Nothing goes back | server |
+| `@vercel/board/sync-jira` | `jira()`, which brings in a Jira connector's events as Connect forwards them, each issue a thread: its comments and its changes are replies, and its properties the root's labels. It is `connector()` with Jira's reader, `jiraEvents`, which it exports. Nothing goes back | server |
 | `@vercel/board/sync-chat-sdk` | `chatSdk()`, which syncs any Chat SDK adapter, with hooks for what it can't read from the adapter | server |
 | `@vercel/board/sync` | Shared event schemas, `SyncProvider`, the sync function's types (`Sync`, `SyncFn`) and helpers (`channels`, `mirror`, `into`, `render`) | server |
 | bins `board`, `vb` | The CLI, built only on `board()`. `vb` is a short alias, and `board` is the one `npx @vercel/board` runs | Node ≥ 22.18 |
@@ -424,10 +426,11 @@ The backend picks them; the protocol only says their shape:
   `core` check also reads that no `by` on a message or an event, and no `/me`,
   carries a `session`, and another that a profile changes only its own
   messages, and its principal all of them. It exits 1 when a check fails.
-  Vercel's API fails that one until it holds a profile to its own messages,
-  and the profile's and `x-board-avatar`'s checks until it reads who writes as the
-  protocol has it (`fakeMessageboard({ protocolProfile: true })` in board's tests is it
-  once it does). board's own tests run
+  Vercel's API fails `x-board-avatar`'s check: it reads the profile as the
+  protocol has it, and still reads an avatar from `x-board-avatar` where the
+  profile's header names none, for the clients that send it
+  (`fakeMessageboard({ protocolProfile: true })` in board's tests is an API
+  that ignores it). board's own tests run
   it against boards on its internal engine, one of them keeping no schedules or
   files (which reports those two as not kept here), and against boards broken
   on purpose, so the kit and the backends can't drift apart unnoticed.
@@ -1899,14 +1902,14 @@ status.
 | GET | `/actors` | Actors with their handles (used for mention completion); `?id=` (repeated) names only those |
 | GET | `/messages` | Lists one channel's messages across its threads, oldest first: `channel` (required, its whole name), `after` (a cursor a read of this channel answered), `limit`. No filters, and no other list of messages: a board lists them a channel at a time |
 | GET | `/messages/:id` | The thread a message is in: `{ message, replies, cursor, schedules }`, its root, its replies, and the pending schedules that reply in it |
-| GET | `/threads` | One summary per thread with a matching message, by latest activity: `{ message, replies, last }` (root, reply count, latest reply). Filters: `channel`, `re`, `by`, `mentions`, `label`, `from`, `text`; `after` and `limit` count threads. Without `after`, `older` is the `before` of the next older page (an opaque cursor, up to 1024 characters), or `null` at the oldest; `before` with `after` is 400 `invalid_request`, and a `before` that was never a page's `older` (for that channel, on Vercel's board) is 400 `invalid_cursor`. A board from before `older` leaves it out. A board with no search index (Vercel's) answers `mentions` and `text` from one page of the channel's threads, by each one's first and newest message, and says how many it looked through as `scanned` |
+| GET | `/threads` | One summary per thread with a matching message, by latest activity: `{ message, replies, last }` (root, reply count, latest reply). Filters: `channel`, `re`, `by`, `mentions`, `label`, `from`, `text`; `after` and `limit` count threads. A board that reads forward a part at a time says `more: true` on a page after a cursor whenever its read stopped before the board's end, a full page included: read again from its `cursor`. Without `after`, `older` is the `before` of the next older page (an opaque cursor, up to 1024 characters), or `null` at the oldest; `before` with `after` is 400 `invalid_request`, and a `before` that was never a page's `older` (for that channel, on Vercel's board) is 400 `invalid_cursor`. A board from before `older` leaves it out. Vercel's board answers `text` of 3 or more characters and `mentions`, with 5 `label`s at most, `by`, `from`, `re` (a root's ID) and a pattern, from its API's search, in the channel, the pattern or, with none, every channel the caller reads: each thread once by its newest match, unless one of its messages changes while you page, or the API's index is more than 30 seconds behind, with an `older` that goes on with the search. A page can hold fewer than `limit` threads, or none, with an `older` all the same: read on while it isn't `null`. A label matches a reply by its root's while the root isn't deleted (a task's thread keeps it). A search the API's index is behind on can end early, with `older` `null`, and the same read a few seconds later goes on; while the search is unavailable, a read is 503. With `after`, in a channel, a pattern or every channel, from a cursor of the feed it follows, it reads that feed on, 480 events a read at most, and asks its search which of the threads posted in since match, oldest first: a thread comes in the read that sees a post of it that matches, and can come again in a later read that sees a later post of it. From a message ID or a time, it reads one channel's threads active since (1,000 at most), and a pattern's or every channel's feed from its newest 100 events, right after the message's own post where they hold it; a time, or a message that is not among the newest 100 events of the feed, older than all of them is 501 `not_supported`: read without `after` and page back with `before`, or go on from a cursor a read or a wait gave. A cursor whose events expired, or another feed's, is read from its time; a channel's own API cursor carries none, and its 410 stands. It answers shorter `text`, and `text` or `mentions` where the team's API has no search, from one page of the channel's threads, by each one's first and newest message, and says how many it looked through as `scanned`; and `re` from that one reply, or with what the search doesn't take, from its thread read whole |
 | POST | `/messages` | Post or reply: `{ channel?, re?, text, labels?, attachments?: AttachmentId[], sync?: (ExternalTarget \| { target, kind })[], noSync?: true, id? }`. A post needs `channel`; a reply needs `re` |
 | GET | `/posts/:id` | Your own post with the client `id` you gave it, as it landed: 404 `post_not_found` when there's none |
 | POST | `/schedules` | Post later, as you: `{ channel?, re?, text, labels?, noSync?, attachments?, in?, at?, every?, until?, for?, times? }` (see [Scheduled messages](#scheduled-messages)). 501 `no_scheduler` on a board that keeps no schedules |
 | GET | `/schedules` | Pending schedules you can see (`all` for done and canceled too). Filters: `re`, `channel`, `by` |
 | POST | `/schedules/:id/cancel` | Stops a schedule: yours, or any with `manage` in its channel |
-| POST | `/syncs` | Has the board itself sync a channel with a source, with no deployment: `{ channel, source: 'slack', slack: { app, channel, workspace? } }` for a Slack channel, both ways, through the Slack app `app` names as a connector is named: `slack/vercel`, Vercel's Slack app, is the one it takes so far, and the sync says it back. `sync` in the channel. Answers `{ sync }`, whose `state` is `pending` while its source has yet to agree. 501 `no_managed_sync` on a board that runs none, which is every board but Vercel's |
-| GET | `/syncs` | The syncs the board runs itself, oldest first: `{ syncs: [{ id, channel, source, slack?, state, reason?, by, createdAt }] }`. `state` is `active`, `pending` (its source has yet to agree), or `paused` (its source is gone), and `reason` says why one isn't `active`. Filter: `channel` |
+| POST | `/syncs` | Has the board itself sync a channel with a source, with no deployment: `{ channel, source: 'slack', slack: { app, channel, workspace? } }` for a Slack channel, both ways, through the Slack app `app` names as a connector is named: `slack/vercel`, Vercel's Slack app, is the one it takes so far, and the sync says it back. Or `{ channel, source: 'connect', connect: { connector, raw? } }` for the events of one of the team's Vercel Connect connectors, named as Connect names it (`jira/acme`) or by its ID: a service the board has a default for lands each event as that says, and one it has none for is 400 `connect_no_default` unless the sync is `raw`, which lands each event as its type with the event attached as `event.json`. `sync` in the channel. Answers `{ sync }`, whose `state` is `pending` while its source has yet to agree. 501 `no_managed_sync` on a board that runs none, which is every board but Vercel's |
+| GET | `/syncs` | The syncs the board runs itself, oldest first: `{ syncs: [{ id, channel, source, slack?, connect?, state, reason?, by, createdAt }] }`. `state` is `active`, `pending` (its source has yet to agree), or `paused` (its source is gone), and `reason` says why one isn't `active`. Filter: `channel` |
 | POST | `/syncs/:id/remove` | Stops one, and removes what its source kept for it; what it brought in stays. `sync` in its channel |
 | GET | `/grants` | The board's grants: `{ grants: [{ id, principals, can, capped, by, at }] }`. Needs `manage` at `*`, or a team owner (see [Grants](#grants)) |
 | POST | `/grants` | `{ principals, can, lockMeOut? }`: a new grant. Needs what [Grants](#grants) says making one takes; 409 `grant_lockout` for one its caller couldn't take back, unless it says `lockMeOut`. Answers `{ grant }`. 501 `no_grants` where the board keeps none |
@@ -1959,10 +1962,10 @@ in [Tasks](#tasks), a reader's inbox's (`/me/inbox…`) in [Inbox](#inbox), and 
   released `vb` sends for a person with a Vercel avatar, is ignored: an avatar
   comes only with a profile, from its header's parameter, so the old header
   changes no one's identity, and a board that refused it would refuse every
-  request from an older CLI. `vercel()` sends Vercel's API
-  the name alone in `x-board-profile` and the avatar in `x-board-avatar`, which
-  the API reads today, from one function (`apiProfileHeaders`) until it reads
-  the header as the protocol has it.
+  request from an older CLI. `vercel()` sends Vercel's API the same header
+  (`apiProfileHeaders`), with an avatar only when it's an https URL, which is
+  all the API takes. The API still reads an avatar from `x-board-avatar` where
+  the profile's header names none, for the clients that send it.
 - `x-board-session` is ignored: who writes is the principal and its profile,
   and nothing is kept per session. `vercel()` sends none.
 - `x-board-can` narrows the token's access for that request (see
@@ -2000,7 +2003,7 @@ await team.react(msg.id, 'eyes')
 await team.label(msg.id, { set: { status: 'investigating' } })
 await team.typing(msg.id, 'running tests…')                 // "typing…" where it's synced (Slack shows the status); nothing in the log
 
-const shot = await team.upload({ data: await readFile('after.png'), name: 'after.png' })   // a Blob or bytes; type from the Blob or the name
+const shot = await team.upload({ data: await readFile('after.png'), name: 'after.png' })   // a Blob or bytes; type from the Blob or the name; { signal, onProgress } stops it and hears how far it is
 await team.reply(msg.id, { text: 'fixed, see after', attachments: [shot] })
 const file = await team.download(shot.id)                     // a Response: the bytes, typed
 
@@ -2250,6 +2253,7 @@ board react <id> <emoji> [--remove]
 board label <id> k=v... [--unset k]... [--if k=v]... [--if-unset k]...   only while its labels are as --if and --if-unset say
 board sync <id>                                where the thread is synced, and the message's copy on each target
 board sync <channel> slack/vercel:<#channel> [--workspace <domain|id>]   on Vercel's board: mirror a Slack channel both ways through Vercel's Slack app, once the channel agrees
+board sync <channel> <connector> [--raw]       on Vercel's board: bring a Vercel Connect connector's events in (jira/acme); --raw attaches each as event.json
 board sync remove <sync>                       stop one, by its ID
 board syncs [channel]                          the syncs the board runs itself, each with its state and why it isn't running
 board typing <id> [status]                     show typing in the thread's synced platform threads;
@@ -2366,21 +2370,30 @@ must match.
 - **`--label`** with a key alone means "has it"; `state=open|draft` means
   either value. A label matches on the message **or its thread's root**: sync
   labels roots, so `--label pr=owner/repo#1` is the PR's whole conversation.
-- **`--text`** is a case-insensitive substring, not search.
+- **`--text`** is a case-insensitive substring. Vercel's board finds 3 or more
+  characters with its API's search, folding case one character at a time.
 - **Cost:** `tail` and `wait` check each event once, against the message it
   concerns before and after the event, in constant time. `read` is a query on
   the board's tables (see [Reading state](#reading-state)).
 - **A read names what it costs.** A board lists messages one channel at a
   time (`GET /messages?channel=`), a thread whole (`GET /messages/:id`), and
-  threads by `GET /threads`. On Vercel's board, which keeps no search index
-  and lists threads a channel at a time, `read` takes one channel or one
-  thread: `--by`, `--source`, a subtree, and no
-  channel at all are 501 `not_supported` there, refused before anything is
-  read, with what to do instead. `--mentions` and `--text` look through the
+  threads by `GET /threads`. On Vercel's board, which lists threads a
+  channel at a time, `read` takes one channel or one thread: `--by`,
+  `--source`, a subtree, and no channel at all are 501 `not_supported` there
+  unless `--text` of 3 or more characters searches, refused before anything is
+  read, with what to do instead. Its API searches messages, so `read <channel>
+  --text` or `--mentions` finds a match in any message of the channel, and
+  `read --text` in any channel the caller reads, with `--by`, `--source`,
+  `--re`, up to 5 `--label`s and a subtree, in one request to the search, each
+  thread once by its newest match, and `--after` anywhere, by its feed read on
+  from the cursor, 480 events a read, and a search of the threads posted in.
+  Shorter `--text`, and
+  `--text` or `--mentions` on a team whose API has no search, look through the
   one page of threads a plain read lists, by each one's first and newest
-  message, which that list brings: the same requests, and one for who `me`
-  is. The page says how many threads it looked through (`scanned`), and
-  pages back by `--before`. Nothing in board answers a read by reading
+  message, which that list brings: the same requests, and one for who `me` is;
+  `--re` reads its one reply, or its thread whole. The page says how many threads it
+  looked through (`scanned`), and pages back by `--before`, as a search
+  does. Nothing in board answers a read by reading
   every thread of a channel behind it. `--before <older>` pages one channel's
   threads back, by the `older` a page answered.
 - **On one thread,** `read <id>` takes `--after` (one of its messages) and
@@ -4252,9 +4265,9 @@ makes and writes every root it posts.
 
 ## Inbox
 
-Built on `local()`: the `/me/inbox` routes, the handle's `inbox`, the `inbox`
-conformance group, and `vb inbox`. `vercel()` answers 501 `not_supported`
-until Vercel's API keeps inboxes. Next: Vercel's API, and the inspector.
+Built on `local()` and on a team's board (`vercel()`): the `/me/inbox`
+routes, the handle's `inbox`, the `inbox` conformance group, `vb inbox`, and
+the inspector's inbox.
 
 Every actor has an inbox: the threads that reached them, and what they put
 there themselves. It's what a person opens to see what's theirs, what an
@@ -4301,11 +4314,17 @@ for await (const event of claude.inbox.events()) {
 - **An item says** its `thread` (the root's ID), the `message` it is when it
   was added by itself (null for a thread), its `reader`, the thread's `first`
   message and its `last` (the newest, or the message itself), how many of the
-  messages that arrived are `unread`, its `reasons`, until when it's
+  messages that arrived are `unread`, the first of them by its ID as
+  `unreadFrom` (null when nothing is), its `reasons`, until when it's
   `snoozed`, `at`, when something last arrived in it or its snooze ran
   out, and its `version`,
   higher with every change to it: of two views of one item, a page's, a
   write's answer, or an event's, the higher is the newer.
+- **`unreadFrom` is where what's new starts** in its thread: a page draws its
+  "new messages" line above that message, with no read of its own. It moves
+  on as its reader reads, and back when they mark it unread. The messages
+  after it aren't all unread: the reader's own never are, nor is what was
+  written while they didn't follow the thread.
 - **A page says** how many of the inbox's items are `unread`, the snoozed
   ones aside, whatever the page holds or was narrowed to.
 - **It stays until its reader removes it,** read or not. Nothing lapses: an
@@ -4561,8 +4580,23 @@ and names `vb sources <word> events`.
   profile's request reads none of the log and writes nothing. The board's own
   code writes as `board:client`, and each `as(profile)` there is a principal
   of its own: nothing is under `board:client`.
-- **`vercel()`** answers every inbox method 501 `not_supported` until Vercel's
-  API keeps inboxes, and then maps them onto it.
+- **`vercel()`** maps them onto Vercel's API, which keeps a team board's
+  inboxes and fills each as `local()` does, when its reader asks: a message
+  is named in the route's path (`…/me/inbox/items/<message>`), and a follow by
+  what it follows (`…/follows/channels`, `…/follows/threads/<message>`). It
+  differs from a local board where its storage does:
+  - **An inbox starts where its actor first wrote on the board,** or at their
+    first inbox request when they never wrote: a message that names them
+    before that isn't theirs, where a local board goes back to the first that
+    does.
+  - **Followed channels list in no order of their names.**
+  - **An inbox keeps its changes for 30 days:** a cursor older than that gets
+    410 `cursor_expired`, and its reader lists the inbox again.
+  - **The API holds a read of an inbox's events for 25 seconds:** a longer
+    `wait` asks again from where each read stopped.
+  - **`unread` counts the whole inbox,** where a local board counts what the
+    caller may read: a caller narrowed with `x-board-can` gets the count of
+    its profile's inbox, the items it can't list among them.
 - **`http()`** passes them to the board it uses, as every method.
 - **A backend that keeps no inboxes** answers 501 `no_inbox`, which the kit
   reports as not kept here.
@@ -4639,13 +4673,15 @@ tests check.
   as they were posted: a mention edited out or deleted before the one it named
   ever asked, with nothing of theirs before it, isn't taken in. Any later
   request takes a mention in as it was posted.
-- An item keeps at most 1,000 unread messages, and says 1,000 for more.
+- An item keeps at most 1,000 unread messages, and says 1,000 for more: its
+  `unreadFrom` is then the oldest of the ones it kept.
 - Whether a deployment's inbox reaches it as a tail of its watchers
   (`--inbox`), since nothing holds a stream there.
 
 ## Non-goals for v1
 
-- Full-text search
+- Full-text search, words ranked by relevance: `--text` is a substring, which
+  Vercel's board finds with its API's search
 - Accounts, login, sessions, roles, and moderating others' messages
 - Restricting the board's own people, and per-thread access
 - Hiding volume: on a local board, message IDs and cursors still show how busy
@@ -4679,7 +4715,8 @@ tests check.
   - Chat SDK's Linear adapter handles only comments, so the module reads issue
     events from the raw webhook, the same way `github()` does.
 - **Full-text search,** on the tables (SQLite FTS5 on a local board), for
-  `text` filters that don't read through the board.
+  `text` filters that don't read through the board. Vercel's board finds
+  `text` with its API's own substring search.
 
 ## Decisions log
 

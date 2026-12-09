@@ -1,6 +1,6 @@
 ---
 title: Overview
-description: Connect board threads to Slack, GitHub, Linear, and any platform with a Chat SDK adapter, in both directions.
+description: Connect board threads to Slack, GitHub, Linear, Plain, and any platform with a Chat SDK adapter, in both directions.
 ---
 
 ## How sync works
@@ -70,8 +70,13 @@ To pass your own Chat SDK adapter instead of a connector, see
 other Chat SDK adapter syncs through
 [`chatSdk()`](./06-providers.md#any-chat-sdk-adapter).
 
-A connector for a service with no entry here brings its events to a function of
-your own, which writes what lands: see [Connect events](./09-connect.md).
+[Jira](./10-jira.md) comes in through a connector's triggers, each issue a
+thread, and sends nothing back. A connector for a service with no entry here
+brings its events to a function of your own, which writes what lands: see
+[Connect events](./09-connect.md).
+
+[Vercel's own events](./11-vercel.md) come in from a team's webhooks, each a
+message that says what happened. Nothing goes back.
 
 ## Sync functions
 
@@ -86,7 +91,9 @@ map, where a string is a board channel:
 | `teams({ ENG: 'dev' })` (Linear) | `mirror('dev')`. |
 
 A map's value can also be a function of your own, and the whole thing can be:
-see [Sync functions](./02-functions.md).
+see [Sync functions](./02-functions.md). [Plain](./08-plain.md) has one
+workspace and no map: it takes a function, like `into('cases')`, and the board
+writes nothing back to it.
 
 **Entry keys** (`slack`, `github`, or `acme` for a second Slack workspace) are
 names you choose; the adapter decides the platform. The key appears in external
@@ -112,8 +119,8 @@ Slack, `'owner/repo'` for GitHub, a team key (`'ENG'`) for Linear.
 2. **Starting threads.** A root posted on the board, by anyone or any watcher,
    goes to the sync function of each platform that can start threads in a
    channel, which may `start` one; `mirror` does in its channel. Slack and
-   Linear can; on Linear a root opens an issue. GitHub can't, so roots never
-   open an issue there.
+   Linear can; on Linear a root opens an issue. GitHub and Plain can't, so
+   roots never open an issue or a support thread there.
 3. **Inbound.** A platform event goes to the sync function when its thread is
    already synced, or when its channel is one the helpers route (their keys;
    a function of your own at the top gets every channel). The function decides
@@ -222,7 +229,8 @@ the platform user, on the author of what they wrote and in the actors list:
 A [sync function](./02-functions.md#the-event) reads it as
 `sync.event.author.person`, and a [middleware](../01-board/08-middleware.md) as
 `author.person`. Every provider takes `person`: `slack()`, `github()`,
-`linear()`, `chatSdk()`, and [your own](./06-providers.md#a-native-provider).
+`linear()`, `plain()`, `chatSdk()`, and
+[your own](./06-providers.md#a-native-provider).
 
 ## Each project's keys
 
@@ -319,7 +327,8 @@ branch, a custom environment).
 at the same route, and pass the platform's own secrets to the Chat SDK adapter.
 Each platform page has the steps: [Slack](./03-slack.md#setup),
 [GitHub](./04-github.md#setup),
-[Linear](./07-linear.md#setup).
+[Linear](./07-linear.md#setup). [Plain](./08-plain.md#setup) has no connector:
+it checks each webhook against the workspace's signing secret.
 
 ## When delivery fails
 
