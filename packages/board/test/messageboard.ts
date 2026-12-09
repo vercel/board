@@ -207,9 +207,10 @@ const owns = (actor: Actor, by: Actor) => samePrincipal(by.principal, actor.prin
 
 /**
  * Who a request is: its bearer names a principal, or is a credential `tokens` maps to one. Its
- * profile is what `x-board-profile` names, with `x-board-avatar` and `x-board-session` beside it, as
- * Vercel's API reads them today; `protocol` reads them as board's protocol has it: the profile and
- * its avatar in one structured `x-board-profile`, and the other two ignored.
+ * profile is what `x-board-profile` names, as board's protocol has it, with its avatar. As Vercel's
+ * API does for the clients that send them, it also reads an avatar from `x-board-avatar` where the
+ * profile's header names none, and a session from `x-board-session`; `protocol` ignores those two,
+ * as board's protocol does.
  */
 function actorOf(request: Request, tokens: Record<string, string> = {}, protocol = false, repositories: Record<string, string> = REPOSITORIES): Actor {
   const bearer = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? ''
@@ -237,24 +238,16 @@ function actorOf(request: Request, tokens: Record<string, string> = {}, protocol
     session: request.headers.get('x-board-session') ?? undefined,
   }
   let onBehalfOf: string | null = null
-  const profileHeader = request.headers.get('x-board-profile')
   if (protocol) {
     // What released clients still send, read by nothing: an avatar comes with a profile's header, and no session is kept.
     avatar = undefined
     session = undefined
   }
-  if (profileHeader !== null && protocol) {
+  // A value with no `;` and no quote is the name, as the API read it before it took the avatar there.
+  if (name !== undefined && (protocol || /[;"]/.test(name))) {
     try {
-      const parsed = parseProfileHeader(profileHeader)
-      ;({ name, avatar, onBehalfOf } = { name: parsed.name, avatar: parsed.avatar ?? undefined, onBehalfOf: parsed.onBehalfOf })
-    } catch (error) {
-      throw new Refused(400, error instanceof InvalidOnBehalfOf ? 'invalid_on_behalf_of' : 'invalid_profile', (error as Error).message)
-    }
-  } else if (profileHeader !== null && /;\s*on-behalf-of=/.test(profileHeader)) {
-    // As today, the whole header is the name, unless it says whom it acts for: then its name and that person, and the avatar still from x-board-avatar.
-    try {
-      const parsed = parseProfileHeader(profileHeader)
-      ;({ name, onBehalfOf } = { name: parsed.name, onBehalfOf: parsed.onBehalfOf })
+      const parsed = parseProfileHeader(name)
+      ;({ name, avatar, onBehalfOf } = { name: parsed.name, avatar: parsed.avatar ?? avatar, onBehalfOf: parsed.onBehalfOf })
     } catch (error) {
       throw new Refused(400, error instanceof InvalidOnBehalfOf ? 'invalid_on_behalf_of' : 'invalid_profile', (error as Error).message)
     }
@@ -3364,10 +3357,10 @@ export function fakeMessageboard(
     /** A deployment's handle is `project:prj_pong:production`, as Vercel's API named one before it named it by its project (`pong`). */
     projectIdHandles?: boolean
     /**
-     * Who writes is read as board's protocol has it, as Vercel's API will once it conforms: the profile and its avatar
-     * in one structured `x-board-profile` (`fixer;avatar="https://…"`), and `x-board-avatar` and `x-board-session`
-     * ignored, as released clients still send them. Without it, as the API reads them today: the name alone in `x-board-profile`, the avatar in
-     * `x-board-avatar`, and a session it keeps on the actor.
+     * Who writes is read as board's protocol has it and nothing more: the profile and its avatar in one structured
+     * `x-board-profile` (`fixer;avatar="https://…"`), and `x-board-avatar` and `x-board-session` ignored, as released
+     * clients still send them. Without it, as Vercel's API reads them: the same header, an avatar from `x-board-avatar`
+     * where that header names none, and a session it keeps on the actor.
      */
     protocolProfile?: boolean
     /**
