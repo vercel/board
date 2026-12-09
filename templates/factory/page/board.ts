@@ -880,16 +880,36 @@ export const makeTask = (re: string, options: { needs: string[]; for: string | n
 
 // --- mirrors: a channel the board itself syncs with a Slack channel ------------------------
 
+/** False once the board said it runs no syncs itself (a local one, a backend of your own): it isn't asked again. */
+let managed = true
+/** How long until a first read that failed is tried again, and the timer that waits for it. */
+let syncsWait = 2_500
+let syncsRetry: ReturnType<typeof setTimeout> | undefined
+
+/** Whether the board may run syncs itself: true until it says it doesn't. */
+export const runsSyncs = () => managed
+
 /**
  * The syncs the board runs itself, in one read: a board keeps a hundred at most. A board that runs
- * none (a local one, a backend of your own) refuses, and the page then offers no mirror. A read
- * that fails later leaves what the page already knows.
+ * none refuses (`no_managed_sync`), and the page then offers no mirror. Any other failure is a read
+ * to try again: one that fails later leaves what the page already knows, and one that fails before
+ * the page knows any is asked again by itself, a little later each time, up to a minute apart.
  */
 export async function loadSyncs() {
+  if (!managed) return
   try {
     const syncs = await team.syncs()
     set((s) => ({ ...s, syncs }))
-  } catch {}
+  } catch (error) {
+    if (error instanceof BoardError && error.code === 'no_managed_sync') managed = false
+    else if (state.syncs === null && syncsRetry === undefined) {
+      syncsWait = Math.min(syncsWait * 2, 60_000)
+      syncsRetry = setTimeout(() => {
+        syncsRetry = undefined
+        void loadSyncs()
+      }, syncsWait)
+    }
+  }
 }
 
 /**

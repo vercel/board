@@ -26,16 +26,15 @@ export const acceptCommand = (sync: ManagedSyncView): string => `/vercel board s
 
 /**
  * A mirror is accepted, and stopped, in Slack, and nothing in the feed says so: the page reads the
- * board's syncs again each time it's looked at. Once, in the app.
+ * board's syncs again each time it's looked at, unless the board said it runs none. A first read
+ * that failed is read again here too. Once, in the app.
  */
-export function useMirrors(state: State) {
-  const runs = state.syncs !== null
+export function useMirrors() {
   const last = useRef(0)
   useEffect(() => {
-    if (!runs) return
     // Coming back fires both events at once: one read, not two.
     const again = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - last.current < 1_000) return
+      if (!board.runsSyncs() || document.visibilityState !== 'visible' || Date.now() - last.current < 1_000) return
       last.current = Date.now()
       void board.loadSyncs()
     }
@@ -45,7 +44,7 @@ export function useMirrors(state: State) {
       removeEventListener('focus', again)
       document.removeEventListener('visibilitychange', again)
     }
-  }, [runs])
+  }, [])
 }
 
 function CopyLine({ text }: { text: string }) {

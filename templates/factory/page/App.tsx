@@ -178,7 +178,7 @@ export function App({ team, base = '', shared = false, home: Home }: { team: Boa
   const [naming, setNaming] = useState(board.needsName)
   // Mentions of you notify from the first live event on.
   useEffect(() => notifyMentions(), [])
-  useMirrors(state)
+  useMirrors()
   useEffect(() => {
     if (!naming) board.boot().catch((error: Error) => setFailed(error.message))
   }, [naming])
