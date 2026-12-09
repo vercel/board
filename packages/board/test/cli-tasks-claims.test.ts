@@ -53,7 +53,7 @@ describe("vb tasks, with the claim it keeps", () => {
     expect(await vb(['tasks', 'claim', id, '--as', long])).toMatchObject({
       code: 2,
       stdout: '',
-      stderr: `error: Can't claim task #${id}. The board doesn't take that profile.\n  as: ${long}: profile names are up to 128 characters, parts joined by /: letters, numbers, and hyphens, starting with a letter; after a /, _ and a leading number too\n`,
+      stderr: `error: Can't claim task #${id}. The board doesn't take that profile.\n  as: ${long}: profile names are up to 128 characters, parts joined by /: letters, numbers, and hyphens, starting with a letter; after a /, _ and a leading number too, ending with a letter or number\n`,
     })
     expect(failure(await vb(['tasks', 'claim', id, '--as', long, '--json']))).toMatchObject({
       reason: 'invalid_profile',
