@@ -5,11 +5,11 @@ export type Place = { key: string; kind: 'view' | 'channel'; name: string; to: s
 
 /** The board's views, in the order the sidebar has them. `home` is the app's own page at `/`, where it has one: the inbox is then at `/inbox`. */
 const views = (home: boolean): Place[] => [
-  ...(home ? [{ key: 'view:home', kind: 'view', name: 'home', to: '/' } satisfies Place] : []),
-  { key: 'view:inbox', kind: 'view', name: 'inbox', to: home ? '/inbox' : '/' },
-  { key: 'view:activity', kind: 'view', name: 'activity', to: '/activity' },
-  { key: 'view:tasks', kind: 'view', name: 'tasks', to: '/tasks' },
-  { key: 'view:settings', kind: 'view', name: 'settings', to: '/settings/access' },
+  ...(home ? [{ key: 'view:home', kind: 'view', name: 'Home', to: '/' } satisfies Place] : []),
+  { key: 'view:inbox', kind: 'view', name: 'Inbox', to: home ? '/inbox' : '/' },
+  { key: 'view:activity', kind: 'view', name: 'Activity', to: '/activity' },
+  { key: 'view:tasks', kind: 'view', name: 'Tasks', to: '/tasks' },
+  { key: 'view:settings', kind: 'view', name: 'Settings', to: '/settings/access' },
 ]
 
 /** Everywhere there is to go: the views, then the channels by name. */
