@@ -1391,10 +1391,11 @@ const CHECKS: Check[] = [
       if (!ctx.withHeaders) return NO_HEADERS
       const { root } = needRoot(ctx)
       const later = { text: 'conformance: later', noSync: true, in: '1d' }
-      const named = await ctx.withHeaders({ 'x-board-on-behalf-of': ctx.me.principal }).schedule({ re: root.id }, later).catch((error: unknown) => error)
+      const named = ctx.withHeaders({ 'x-board-on-behalf-of': ctx.me.principal }).schedule({ re: root.id }, later)
       // One a board took anyway is canceled before the check fails.
-      if (!(named instanceof Error)) await ctx.board.cancelSchedule(named.id).catch(() => {})
-      await rejects(named instanceof Error ? Promise.reject(named) : Promise.resolve(named), 403, 'on_behalf_of_not_allowed', 'a schedule by a person that names someone in x-board-on-behalf-of')
+      const taken = await named.then((schedule) => schedule, () => null)
+      if (taken) await ctx.board.cancelSchedule(taken.id).catch(() => {})
+      await rejects(named, 403, 'on_behalf_of_not_allowed', 'a schedule by a person that names someone in x-board-on-behalf-of')
       // Empty names no one.
       const schedule = await ctx.withHeaders({ 'x-board-on-behalf-of': '' }).schedule({ re: root.id }, later)
       try {
