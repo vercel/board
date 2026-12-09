@@ -1,10 +1,10 @@
 import { own } from '../contract/own.ts'
 import type { ActorsState, Actor } from '../contract/folds.ts'
-import { PersonId, toStorable, type Author } from '../contract/schemas.ts'
+import { toStorable, type Author } from '../contract/schemas.ts'
 import type { Via } from '../contract/profiles.ts'
 import { parseCan } from './access.ts'
 import type { Claims, Principal } from './auth.ts'
-import { badRequest, HttpError } from './errors.ts'
+import { badRequest } from './errors.ts'
 import { InvalidOnBehalfOf, parseProfileHeader } from '../contract/profile-header.ts'
 
 /** Agents whose marks the board serves at `/avatars/<name>`, for a caller to pass as an avatar. */
@@ -41,19 +41,8 @@ export function claimsOf(headers: Headers): Claims {
   return { profile, avatar, scope, onBehalfOf }
 }
 
-/** `value`, when it's a person's principal ID: a 400 `invalid_on_behalf_of` for anything else. */
-export function personId(value: string, origin?: 'handle'): string {
-  if (!PersonId.safeParse(value).success)
-    throw new HttpError(400, 'invalid_on_behalf_of', `x-board-profile's on-behalf-of is a person's ID in quotes, "vercel:user:<id>".`, origin ? { origin } : {})
-  return value
-}
-
-/** Refuses a person it names from a caller that isn't a deployment: a person's own credential already writes as them. */
-export function onBehalfOfFrom(principal: Pick<Principal, 'kind'>, named: string | null): string | null {
-  if (named !== null && principal.kind !== 'deployment')
-    throw new HttpError(403, 'on_behalf_of_not_allowed', "Only a deployment states on-behalf-of: a person's own token already writes as them.")
-  return named
-}
+/** Whether `value` is a person's principal ID, as `on-behalf-of` names one: `vercel:user:u_ada`, or `local:user:ada` under `vb serve`'s issuer. */
+export const isPersonId = (value: string) => /^(vercel|local):user:[\x21-\x7e]+$/.test(value) && !value.includes('+')
 
 /**
  * `x-board-profile`'s profile, its avatar, and the person it acts for (`on-behalf-of`), checked: a
@@ -69,7 +58,8 @@ function profileOf(header: string | null): { profile: string | null; avatar: str
   }
   if (!PROFILE.test(parsed.name)) throw badRequest('profile names start with a letter and use up to 32 letters, numbers, and hyphens', 'invalid_profile')
   if (parsed.avatar !== null && !isAvatarUrl(parsed.avatar)) throw badRequest('avatars must be https URLs (http only on localhost)', 'invalid_profile')
-  return { profile: parsed.name, avatar: parsed.avatar, onBehalfOf: parsed.onBehalfOf === null ? null : personId(parsed.onBehalfOf) }
+  if (parsed.onBehalfOf !== null && !isPersonId(parsed.onBehalfOf)) throw badRequest(`x-board-profile's on-behalf-of is a person's ID in quotes, "vercel:user:<id>".`, 'invalid_on_behalf_of')
+  return { profile: parsed.name, avatar: parsed.avatar, onBehalfOf: parsed.onBehalfOf }
 }
 
 /**

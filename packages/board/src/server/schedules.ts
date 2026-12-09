@@ -165,17 +165,6 @@ export const createdBy = (schedule: Schedule, identity: { principal: Pick<Grante
   identity.principal.access.can('post', schedule.channel) &&
   (schedule.blind || identity.principal.access.readable(schedule.channel))
 
-/**
- * Whether `identity` is the person a schedule runs for, as far as canceling it goes: that person, as
- * themselves with no profile, where they may post and read now.
- */
-export const runsFor = (schedule: Schedule, identity: { principal: Pick<Granted, 'id' | 'access'>; author: { profile: string | null } }) =>
-  schedule.onBehalfOf !== null &&
-  identity.principal.id === schedule.onBehalfOf &&
-  identity.author.profile === null &&
-  identity.principal.access.can('post', schedule.channel) &&
-  identity.principal.access.readable(schedule.channel)
-
 export const scheduleView = (schedule: Schedule, actors: ActorsState): ScheduleView => {
   const author = actors.byId[schedule.as.actor.id] ?? schedule.as.actor
   const via = viaOfRecord({ id: schedule.as.actor.id, handle: author.handle, via: 'via' in author ? author.via : undefined })
@@ -198,7 +187,7 @@ export const scheduleView = (schedule: Schedule, actors: ActorsState): ScheduleV
     canceled: schedule.canceled && { ...schedule.canceled, by: authorView(schedule.canceled.by) },
     by: authorView(schedule.as.author),
     author: { kind: author.kind, handle: author.handle, name: author.name, avatar: author.avatar, ...(via ? { via } : {}) },
-    onBehalfOf: schedule.onBehalfOf ?? null,
+    onBehalfOf: schedule.onBehalfOf,
     createdAt: schedule.createdAt,
   }
 }
@@ -530,7 +519,10 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
       const schedule = state.byId[id]
       const missing = () => notFound(`schedule not found: s${id}`, 'schedule_not_found')
       if (!schedule) throw missing()
-      if (!createdBy(schedule, identity) && !runsFor(schedule, identity)) authorize(identity.principal.access, 'manage', schedule.channel, missing)
+      // The person it runs for, as themselves with no profile, where they may post and read now.
+      const { principal, author } = identity
+      const theirs = principal.id === schedule.onBehalfOf && author.profile === null && principal.access.can('post', schedule.channel) && principal.access.readable(schedule.channel)
+      if (!createdBy(schedule, identity) && !theirs) authorize(identity.principal.access, 'manage', schedule.channel, missing)
       const canceled = schedule.next !== null
       if (canceled) await session.append({ type: 'schedule.canceled', payload: { id, by: identity.author, reason: 'canceled' } })
       const { state: after } = await session.state(schedulesReducer)

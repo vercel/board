@@ -10,7 +10,7 @@ import type { Watcher } from './watcher.ts'
 import { HttpError } from './errors.ts'
 import { canText, compileAccess, InvalidCan, parseCan, type Can } from './access.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
-import { personId } from './actors.ts'
+import { isPersonId } from './actors.ts'
 import { boardPolicy, canHeader, PROTOCOL_ROUTES, withoutToken, type SandboxInput, type SandboxPolicy, type SandboxPolicyOptions, type SandboxReach } from './sandbox.ts'
 
 /**
@@ -463,16 +463,6 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     return { self: name, profile, ...(can !== undefined ? { can } : {}), ...(onBehalfOf !== null ? { onBehalfOf } : {}), origin: { via: { kind: 'client', name } } }
   }
 
-  /** The person `onBehalfOf` names, checked for shape now: a 400 `invalid_on_behalf_of` before any request. */
-  function personOf(onBehalfOf: string): string {
-    try {
-      return personId(onBehalfOf, 'handle')
-    } catch (error) {
-      if (error instanceof HttpError) throw new BoardError(error.code, error.message, error.status, { origin: 'handle' })
-      throw error
-    }
-  }
-
   /**
    * `as()` on a handle as `caller`: another profile, held to what that handle holds, and to `can`
    * when it's given, and stopped by what stops that handle.
@@ -483,7 +473,8 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
       const held = heldBy(caller)
       const can = options.can === undefined ? held : within(held, canOf(options.can))
       // Left out, the handle's own; null, nobody.
-      const onBehalfOf = options.onBehalfOf === undefined ? ('self' in caller ? (caller.onBehalfOf ?? null) : null) : options.onBehalfOf === null ? null : personOf(options.onBehalfOf)
+      const onBehalfOf = options.onBehalfOf === undefined ? ('self' in caller ? (caller.onBehalfOf ?? null) : null) : options.onBehalfOf
+      if (onBehalfOf !== null && !isPersonId(onBehalfOf)) throw new BoardError('invalid_on_behalf_of', `${onBehalfOf} isn't a person's ID: onBehalfOf is one, vercel:user:<id>.`, 400)
       // It's a parameter of the profile, which a handle as yourself has none of.
       if (onBehalfOf !== null && profile === null)
         throw new BoardError('invalid_on_behalf_of', "onBehalfOf is said by a profile, and as(null) names none: pass the profile that acts for them, as('triage', { onBehalfOf }).", 400, { origin: 'handle' })

@@ -100,12 +100,6 @@ export const Emoji = z
 /** `vercel:user:u_abc123`, or `vercel:user:u_abc123+claude` for a profile. */
 export const ActorId = z.string().min(1).max(256)
 
-/**
- * A person's principal ID: `vercel:user:u_abc123`, or `local:user:ada` under `vb serve`'s issuer.
- * No profile, and printable ASCII with no comma, quote, or backslash, so it goes in a header's string as it is.
- */
-export const PersonId = ActorId.regex(/^(vercel|local):user:[\x21-\x7e]+$/, "a person's ID is vercel:user:<id>").regex(/^[^,+\]"\\]+$/, "a person's ID is vercel:user:<id>")
-
 /** What an actor is: a `person`, an `agent` acting for a principal (`--as claude`), a deployment, a workflow, or a platform user (`external`). */
 export const ActorKind = z.enum([
   'person',

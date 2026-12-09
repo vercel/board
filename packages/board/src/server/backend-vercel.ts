@@ -285,7 +285,7 @@ export type VercelEnvironment = {
 }
 
 /** Who a call to the API is: the profile it writes as, and the `can` a handle's `as()` narrowed it to, sent as `x-board-can`. */
-type Who = { profile: { name: string; avatar?: string } | null; can?: string; onBehalfOf?: string }
+type Who = { profile: { name: string; avatar?: string } | null; can?: string; onBehalfOf?: string | null }
 
 const PROFILE = /^[A-Za-z][A-Za-z0-9-]{0,31}$/
 /** A GitHub repository as `owner/name`. */
@@ -358,7 +358,7 @@ const SANDBOX_TASK_ROUTES: readonly SandboxRoute[] = [
  * has it (`formatProfileHeader`). The API takes an avatar only as an https URL, so any other goes
  * unsent. Every request and sandbox policy for the API gets its profile from here.
  */
-export function apiProfileHeaders(profile: { name: string; avatar?: string | undefined } | null, onBehalfOf: string | null = null): Record<string, string> {
+export function apiProfileHeaders(profile: { name: string; avatar?: string | undefined } | null, onBehalfOf?: string | null): Record<string, string> {
   if (!profile) return {}
   return { 'x-board-profile': formatProfileHeader({ name: profile.name, avatar: profile.avatar?.startsWith('https://') ? profile.avatar : undefined, onBehalfOf }) }
 }
@@ -906,11 +906,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       if (typeof value === 'string') url.searchParams.set(name, value)
       else for (const one of value) url.searchParams.append(name, one)
     }
-    const headers: Record<string, string> = {
-      'content-type': 'application/json',
-      ...apiProfileHeaders(who.profile, who.onBehalfOf ?? null),
-      ...(who.can !== undefined ? { 'x-board-can': who.can } : {}),
-    }
+    const headers: Record<string, string> = { 'content-type': 'application/json', ...apiProfileHeaders(who.profile, who.onBehalfOf), ...(who.can !== undefined ? { 'x-board-can': who.can } : {}) }
     // The API tags what this caller gets, after its channel access filtered it: the credential is this backend's, so the rest of who asks is in its headers.
     const tag = method === 'GET' && TAGGED.test(path) ? JSON.stringify([url.href, headers]) : null
     const kept = tag === null ? undefined : tagged.get(tag)
@@ -2916,11 +2912,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     }
     if (caller.origin.via?.kind === 'client') {
       const asked = 'profile' in caller ? caller.profile : (caller.self ?? undefined)
-      return {
-        profile: named(asked === undefined ? (environment?.profile() ?? null) : asked),
-        ...(caller.can !== undefined ? { can: caller.can } : {}),
-        ...(caller.onBehalfOf != null ? { onBehalfOf: caller.onBehalfOf } : {}),
-      }
+      return { profile: named(asked === undefined ? (environment?.profile() ?? null) : asked), ...(caller.can !== undefined ? { can: caller.can } : {}), onBehalfOf: caller.onBehalfOf }
     }
     return { profile: named(caller.self ?? 'client') }
   }

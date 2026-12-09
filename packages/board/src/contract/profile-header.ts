@@ -20,8 +20,8 @@ const KEY_CHAR = /[a-z0-9_\-.*]/
 const OTHER_ITEM = /^(?:-?\d{1,15}|-?\d{1,12}\.\d{1,3}|\?[01]|:[A-Za-z0-9+/=]*:)$/
 
 /** An sf-string: printable ASCII in quotes, with `"` and `\` escaped. */
-function sfString(value: string, what = 'an avatar URL'): string {
-  if (!/^[\x20-\x7e]*$/.test(value)) throw new InvalidProfileHeader(`${what} is printable ASCII: percent-encode the rest`)
+function sfString(value: string): string {
+  if (!/^[\x20-\x7e]*$/.test(value)) throw new InvalidProfileHeader('an avatar URL is printable ASCII: percent-encode the rest')
   return `"${value.replace(/[\\"]/g, (char) => `\\${char}`)}"`
 }
 
@@ -32,7 +32,7 @@ function sfString(value: string, what = 'an avatar URL'): string {
  */
 export function formatProfileHeader(profile: { name: string; avatar?: string | null | undefined; onBehalfOf?: string | null | undefined }): string {
   const avatar = !profile.avatar ? null : /^[\x20-\x7e]*$/.test(profile.avatar) ? profile.avatar : (URL.parse(profile.avatar)?.href ?? profile.avatar)
-  return `${profile.name}${avatar === null ? '' : `;avatar=${sfString(avatar)}`}${profile.onBehalfOf ? `;on-behalf-of=${sfString(profile.onBehalfOf, "a person's ID")}` : ''}`
+  return `${profile.name}${avatar === null ? '' : `;avatar=${sfString(avatar)}`}${profile.onBehalfOf ? `;on-behalf-of=${sfString(profile.onBehalfOf)}` : ''}`
 }
 
 /**

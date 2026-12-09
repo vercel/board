@@ -1447,13 +1447,13 @@ function withHeaders(headers: Record<string, string>): typeof fetch {
   }
 }
 
-/** A handle on the board this command talks to: `vb()`'s, as `--as` says, or the one `connection()` finds. */
 /** The handles of `people`, from one read of the board's actors, when there are any: an ID it has none for stays out. */
 async function handlesOf(board: Board, people: readonly string[]): Promise<Map<string, string>> {
   if (people.length === 0) return new Map()
   return new Map((await board.actors({ id: [...people] }).catch(() => [])).map((actor) => [actor.id, actor.handle]))
 }
 
+/** A handle on the board this command talks to: `vb()`'s, as `--as` says, or the one `connection()` finds. */
 function client(): Board {
   if (!io.board) return connection().board
   const profile = profileFlag()
@@ -1917,7 +1917,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         sayMentions(mentions)
         result({ schedule: made, outcome: 'scheduled', ...(mentions ? { mentions } : {}) })
       } else {
-        out(formatSchedule(made, { handles: await handlesOf(client(), runFor([made])) }))
+        out(formatSchedule(made))
         sayMentions(mentions)
       }
       return 0
