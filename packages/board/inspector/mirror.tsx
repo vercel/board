@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ManagedSyncView } from '@vercel/board'
 import * as board from './board.ts'
 import { LOGOS } from './logos.ts'
-import { asksMirrors, mirrorCommand, mirrorOf, type State } from './store.ts'
+import { asksMirrors, mirrorCommands, mirrorOf, type State } from './store.ts'
 import { fieldMenu, Panel } from './ui.tsx'
 import { said } from './words.ts'
 
@@ -111,7 +111,7 @@ function MirrorForm({ channel, suggest }: { channel: string; suggest: string }) 
 
 /**
  * Where the page writes as a project, which the board takes no mirror from: names the Slack channel,
- * and says the command that asks for the mirror from a terminal, as whoever runs it.
+ * and says the commands that ask for the mirror from a terminal, as whoever runs them.
  */
 function MirrorCommand({ channel, suggest, state }: { channel: string; suggest: string; state: State }) {
   const [slack, setSlack] = useState(suggest)
@@ -121,7 +121,9 @@ function MirrorCommand({ channel, suggest, state }: { channel: string; suggest: 
       <label className="suggest">
         <input autoFocus value={slack} placeholder="Slack channel: #web" spellCheck={false} onChange={(event) => setSlack(event.target.value)} />
       </label>
-      <CopyLine text={mirrorCommand(state.discovery, channel, slack)} />
+      {mirrorCommands(state.discovery, channel, slack, channel in state.channels).map((command) => (
+        <CopyLine key={command} text={command} />
+      ))}
       <p className="hint">Vercel's Slack app has to be in the channel: /invite @Vercel. Nothing syncs until someone there accepts it.</p>
     </div>
   )
