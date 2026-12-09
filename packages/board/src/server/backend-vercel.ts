@@ -984,6 +984,10 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         // waiting: a webhook can get there first, so it registers and tries once more. Or another
         // deployment took the key since it registered, however recently: registering again says so.
         if (!(error instanceof HttpError && error.code === 'sync_key_not_owned' && (binding?.sync.length ?? 0) > 0)) throw error
+        if (manualRegistration) {
+          await refreshHeld().catch(() => {})
+          throw error
+        }
         await runner.registerNow(true)
         return api<T>(...args)
       })
@@ -3540,14 +3544,28 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     }
   }
 
+  /** Refreshes `held` from the board's current registration without modifying it, for `registration: 'manual'`. */
+  async function refreshHeld(): Promise<void> {
+    try {
+      const current = await api<ApiRegistration>(deployment, 'GET', await onBoard(deployment, '/watchers'))
+      await holding(current)
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) return
+      throw error
+    }
+  }
+
   /**
    * Whether this deployment holds its sync's key `key`, as its last registration said: another of its project's
-   * deployments may. Before one has said, it registers as on its first use; until one can, it holds every key, and
-   * the API decides.
+   * deployments may. Before one has said, it registers as on its first use (or reads its current registration under
+   * `registration: 'manual'`); until one can, it holds every key, and the API decides.
    */
   async function holds(key: string): Promise<boolean> {
     if (!binding?.sync.some((entry) => entry.key === key)) return true
-    if (held === null && (await isDeployment().catch(() => false))) await runner.start()
+    if (held === null && (await isDeployment().catch(() => false))) {
+      if (manualRegistration) await refreshHeld().catch(() => {})
+      else await runner.start()
+    }
     return held === null || held.has(key)
   }
 
@@ -3656,6 +3674,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   const deployment: Who = { profile: null }
   /** This board's config's watchers, which run here when the API wakes it. */
   let tails: Record<string, WatcherSpec> = {}
+  /** When true, the host owns `register()`, `matches()`, and `/wake`; this backend never overwrites `/watchers`. */
+  let manualRegistration = false
 
   const bound = () => {
     if (!binding) throw new Error('vercel: used before board() bound it')
@@ -3724,6 +3744,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   let failedAt = 0
   /** On first use, a deployment registers its watchers with the API, and anyone else runs them here. */
   async function start() {
+    if (manualRegistration) return
     if (here || (Object.keys(tails).length === 0 && bound().sync.length === 0) || Date.now() - failedAt < WHO_AGAIN_MS) return
     let project: boolean
     try {
@@ -3741,6 +3762,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   const routes: BackendRoute[] = runner.routes.map((route) => ({
     ...route,
     async handle(request, context) {
+      if (manualRegistration && !context.caller) throw notFound(`no route: ${request.method} ${new URL(request.url).pathname}`)
       if (context.caller || (await isDeployment().catch(() => true))) return route.handle(request, context)
       waitUntil(start())
       if (route.path === '/wake') return json({ ran: 0 })
@@ -5116,7 +5138,15 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     async register(caller, body) {
       if (typeof body.url === 'string')
         throw new HttpError(400, 'invalid_request', "Vercel's API wakes a deployment only by its path.", { hint: 'Register a path, or no url to pull its matches.', origin: 'handle' })
-      return registerAs(whoOf(caller), typeof body.path === 'string' ? { path: body.path, ...(body.branch ? { branch: body.branch } : {}) } : {}, body.watch, body.sync ?? [], false)
+      const who = whoOf(caller)
+      return registerAs(
+        who,
+        typeof body.path === 'string' ? { path: body.path, ...(body.branch ? { branch: body.branch } : {}) } : {},
+        body.watch,
+        body.sync ?? [],
+        false,
+        who.profile === null ? holding : undefined,
+      )
     },
     async matches(caller, query, signal) {
       return { matches: await pullAs(whoOf(caller), query, signal) }
@@ -5210,10 +5240,14 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       tails = Object.fromEntries(
         Object.entries(next.subscriptions).flatMap(([id, subscription]) => (subscription.kind === 'tail' ? [[id, { tail: subscription.tail }]] : [])),
       )
+      manualRegistration = next.registration === 'manual'
       binding = next
     },
     /** Registers this board's watchers with Vercel's API now, as `POST /watchers` does: only a deployment's. */
     async registerWatchers() {
+      if (manualRegistration) {
+        throw badRequest("this board uses registration: 'manual'; call board.register() with your watchers and sync entries")
+      }
       if (await isDeployment()) return runner.registerNow()
       waitUntil(start())
       throw notADeployment()
