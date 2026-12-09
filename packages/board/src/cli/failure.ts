@@ -38,6 +38,8 @@ export type Failure = {
   next?: Recovery[]
   /** Blocked before anything happened, until someone gives it what it needs (a team, say). */
   actionRequired?: boolean
+  /** An outcome the caller asked for, like a wait reaching its own deadline: nothing went wrong to report. */
+  expected?: boolean
   /** For programs: what the CLI resolved, and the board's own error (`{ code, message }`) when it answered with one. */
   data?: Record<string, unknown>
 }

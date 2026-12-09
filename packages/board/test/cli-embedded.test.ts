@@ -2077,6 +2077,24 @@ describe('the embedded CLI', () => {
     expect(asked.some((line) => line.startsWith('https://api.vercel.com/'))).toBe(true)
   })
 
+  it('marks a wait that reaches its own deadline as expected, so the app need not report it', async () => {
+    await isolated()
+    vi.stubEnv('BOARD_URL', url)
+    vi.stubEnv('BOARD_TOKEN', env.BOARD_TOKEN)
+    const failures: Failure[] = []
+    const app = createApp({ appName: 'vercel board', onError: (failure) => void failures.push(failure) })
+    expect((await capture(() => app.run(['wait', 'quiet', '--timeout', '1s']))).code).toBe(1)
+    expect((await capture(() => app.run(['inbox', '--wait', '1s']))).code).toBe(1)
+    expect((await capture(() => app.run(['tasks', 'claim', '--ready', 'quiet', '--wait', '1s']))).code).toBe(1)
+    expect((await capture(() => app.run(['read', '99999']))).code).toBe(1)
+    expect(failures.map(({ class: kind, expected }) => [kind, expected])).toEqual([
+      ['timeout', true],
+      ['timeout', true],
+      ['timeout', true],
+      ['not_found', undefined],
+    ])
+  })
+
   it('leaves no Ctrl-C handler behind once wait or tail is done, since the process it runs in goes on', async () => {
     await isolated()
     vi.stubEnv('BOARD_URL', url)
