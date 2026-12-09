@@ -11,7 +11,7 @@ export function SiteHeader(): ReactNode {
       : null;
   return (
     <header className="site-header">
-      <Link href="/" className="brand">
+      <Link href="/" className="site-brand">
         <Mark />
         <span>factory</span>
       </Link>

@@ -65,9 +65,18 @@ pnpm build
   syncs. A step is a short list of tasks, each named for what to do, done or not, with what helps
   do it (one line, a link, commands): there are no other states. A test drives each task through
   `setup()` against a fake network (`test/setup.test.ts`).
-- **The launcher has three faces, one check** (`lib/launcher.ts`): the page (`app/page.tsx`), the
-  same steps as markdown (`app/index.md`), and `app/api/launcher/steps` for the agent's
-  `setup_steps` tool. `/` answers the markdown to whatever doesn't ask for a page (the rewrites in
+- **The page is the board, with the factory's home first.** `page/` is the source
+  `@vercel/board` ships for its inspector (`node_modules/@vercel/board/inspector`), copied: what's
+  changed in it is the home (`home` on `<App>`, and the inbox at `/inbox`). Its look is
+  `page/style.css` as it ships, with the factory's over it in `app/globals.css`, so a newer page
+  drops in. It reads and writes through `app/api/vercel/` (`lib/forward.ts`, `lib/reach.ts`),
+  which adds the deployment's token: for the factory's own board alone, only while the deployment turns
+  strangers away, and a write only from the page itself, under the name the person gave, never
+  none (that's the agent) and never a reserved one (`isReserved`).
+- **The launcher has three faces, one check** (`lib/launcher.ts`): the page's home (`lib/home.ts`
+  puts the check into the words the page draws, and `components/home.tsx` asks
+  `app/api/launcher/home` for them), the same steps as markdown (`app/index.md`), and
+  `app/api/launcher/steps` for the agent's `setup_steps` tool. `/` answers the markdown to whatever doesn't ask for a page (the rewrites in
   `next.config.ts`), so someone can tell their agent "set up" and the deployment's URL. A link to
   `channels.ts` opens on a line found in the file as deployed, never a remembered number.
 - **The launcher writes only when asked, and as itself** (`lib/page-board.ts`): under a
@@ -78,7 +87,7 @@ pnpm build
   for a repo to be onboarded (`lib/onboard.ts`, `POST /api/launcher/onboard`). Only the
   deployment's own page or a client that isn't a browser may ask.
 - **While strangers can open the deployment, the page and `app/api/launcher/` say only how to
-  protect it,** and nothing about the factory.
+  protect it,** and nothing about the factory, and `app/api/vercel/` sends nothing on.
 - **The deployment calls itself with its OIDC token, and no bypass secret.** The watcher reaches the
   agent, and the agent's `setup_steps` tool the page's steps, through Deployment Protection's
   Trusted Sources, which let a project call its own environment and no other.

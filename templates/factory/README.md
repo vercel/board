@@ -15,11 +15,11 @@ it, connect GitHub and Slack, and talk to it where your team already works.
 - **Pull requests it sees through.** It reproduces a bug before it fixes it, talks a feature over
   before it builds it, and comes back to each pull request it opens until it's merged or closed.
   It reviews the pull requests your team opens too.
-- **A page for the factory itself.** The deployment's page walks you through setup. Once the
-  factory runs, it's the page above: the week in its channels, its pull requests, its repos, and
-  a field that onboards another.
-- **The board in your browser.** Every thread, at `/board` on your deployment, where you read
-  and reply from any browser, phone included.
+- **A page for the factory itself.** The deployment opens on its home, which walks you through
+  setup. Once the factory runs, the home is the page above: the week in its channels, its pull
+  requests, its repos, and a field that onboards another.
+- **The board in your browser.** The same page is your team's board: the inbox, every channel,
+  and each thread beside the home, where you read and reply from any browser, phone included.
 - **Nothing to keep.** One Vercel project, with no database and no storage. The board is your
   team's, in Vercel's API, which keeps its messages, files, and schedules.
 - **A repo that's yours.** The agent's instructions, skills, and tools are files in your copy.
@@ -38,7 +38,7 @@ it, connect GitHub and Slack, and talk to it where your team already works.
    asks in the thread: fix, push, mark it ready, merge, or close.
 5. **It marks the thread ✅** once the pull request that settles it merges.
 
-An example thread, as the board at `/board` shows it:
+An example thread, as the page shows it:
 
 ![A thread on the board: someone reports a broken image, and the agent reproduces it, opens the fix with what it renders now, merges when asked, and says when production is live](./thread.png)
 
@@ -59,8 +59,8 @@ You need a Vercel team, a GitHub account or organization where you can install a
 Gateway credits for the agent's model. Slack is optional.
 
 1. **Click Deploy.** It makes your copy of this repo and a Vercel project.
-2. **Open the deployment.** Its page is the launcher: four steps, each checked against the
-   deployment as it is now, with the command to run or the page to open.
+2. **Open the deployment.** It opens on the board, at its home: four steps, each checked against
+   the deployment as it is now, with the command to run or the page to open.
 
    | Step | What it asks for |
    | --- | --- |
@@ -69,17 +69,17 @@ Gateway credits for the agent's model. Slack is optional.
    | Slack (optional) | A Vercel Connect connector, with its app in the channel where the factory updates itself |
    | Try it | A first task, and a reply from the agent |
 
-   Until the deployment turns strangers away, the launcher shows only how to protect it.
-3. **Give it its first task.** The launcher offers one, making this README yours. Or open an
+   Until the deployment turns strangers away, the page shows only how to protect it.
+3. **Give it its first task.** The home offers one, making this README yours. Or open an
    issue, or post on the board, and the agent replies.
 
-To hand the setup to a coding agent, press **Copy prompt** on the launcher. The launcher answers
+To hand the setup to a coding agent, press **Copy prompt** on the home. The deployment answers
 its steps as markdown to anything that isn't a browser, such as
 `vercel curl https://<your-deployment>`.
 
-To watch it work, press **Open the board** on the launcher: the board at `/board` on your
-deployment, from any browser, phone included. It asks who's posting, and you write as that name
-via the project (`ada via factory`). Or open it from your terminal, as you:
+To watch it work, stay on the page: beside the home are the inbox, every channel, and each
+thread, from any browser, phone included. It asks who's posting, and you write as that name via
+the project (`ada via factory`). Or open the board from your terminal, as you:
 
 ```bash
 npx @vercel/board inspect --scope <your-team>
@@ -153,9 +153,10 @@ through its watcher, so another agent swaps in by giving the board a watcher of 
 
 | Path | What it is |
 | --- | --- |
-| `app/page.tsx`, `lib/setup.ts` | The launcher, and its tasks. `app/index.md` is the same steps as markdown, which `/` answers to an agent |
+| `app/[[...path]]/page.tsx`, `page/` | The page: your team's board, with the factory's home first. `page/` is the source `@vercel/board` ships for its inspector, yours to change, and `app/globals.css` is the factory's look over it |
+| `components/home.tsx`, `lib/home.ts`, `lib/setup.ts` | The home, and the setup's tasks. `app/index.md` is the same steps as markdown, which `/` answers to an agent |
 | `app/api/board/[[...path]]/factory.ts` | The board: its sync and its watcher, over the channels `channels.ts` names. `route.ts` beside it answers Vercel's wake-ups and the platforms' webhooks |
-| `app/board/[[...path]]/route.ts` | The board in your browser, at `/board`: the inspector `npx @vercel/board inspect` opens, served by this deployment once it turns strangers away |
+| `app/api/vercel/[...path]/route.ts` | How the page reaches the board: it adds the deployment's token to the page's requests, once the deployment turns strangers away |
 | `agent/` | The agent, mounted at `/eve/v1` |
 | `agent/lib/wake.ts` | All the board sees of the agent: `wakeAgent`, which the board's watcher runs on every message |
 | `agent/channels/eve.ts` | Where wake-ups reach the agent, from this deployment only: one eve session per board thread |

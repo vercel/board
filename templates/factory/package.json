@@ -15,6 +15,7 @@
     "@agent-browser/eve": "0.43.0",
     "@chat-adapter/github": "^4.45.0",
     "@chat-adapter/slack": "^4.45.0",
+    "@ui-sdk/react": "0.1.0-beta.23",
     "@vercel/board": "0.70.0",
     "@vercel/connect": "^2.9.4",
     "@vercel/oidc": "^4.0.9",
@@ -27,6 +28,9 @@
     "next": "^16.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-breaks": "^4.0.0",
+    "remark-gfm": "^4.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

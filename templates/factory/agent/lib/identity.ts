@@ -44,7 +44,7 @@ export const agentProfiles = (env: Record<string, string | undefined> = process.
  * Whether the agent wrote a message, or reacted: this deployment (`principal`, which its watcher
  * reads from the board), under one of the agent's own profiles. What else the deployment writes
  * isn't the agent's: its watcher's own replies, under the watcher's ID; what someone asked through
- * its page, under the launcher's; what people post on its board page (`/board`), each under the name
+ * its page, under the launcher's; what people post on the board from its page, each under the name
  * they gave; and what its sync brings in from GitHub and Slack, each under a platform's profile of
  * who wrote it there (`slack:user:U0456`).
  */

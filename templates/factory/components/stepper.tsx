@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Check, Circle } from "lucide-react";
-import { isDone, type Step, type Task } from "@/lib/setup";
+import type { HomeStep } from "@/lib/home";
+import type { Task } from "@/lib/setup";
 import { Action } from "./action";
 import { Copy } from "./copy";
 
@@ -49,11 +50,11 @@ export function Tasks({ tasks }: { tasks: Task[] }): ReactNode {
 }
 
 /** The steps, in order, each with its tasks. */
-export function Stepper({ steps }: { steps: Step[] }): ReactNode {
+export function Stepper({ steps }: { steps: HomeStep[] }): ReactNode {
   return (
     <ol className="stepper">
       {steps.map((step, i) => {
-        const done = isDone(step);
+        const { done } = step;
         return (
           <li key={step.id} className="step" data-done={done ? "" : undefined}>
             <span className="marker">{done ? <Check size={14} strokeWidth={2.5} aria-hidden /> : <span>{i + 1}</span>}</span>

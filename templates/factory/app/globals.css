@@ -1,564 +1,219 @@
-/* board's docs, in grayscale: dark by default, light when the system asks. */
+/*
+ * The factory's look, over the board page's own (page/style.css, kept as it ships so a newer one
+ * drops in). What changes here:
+ *
+ * Two fonts. The page is set in a sans, the one for what people write and read; mono is for what a
+ * computer wrote or reads: code, a command, an ID.
+ *
+ * Nothing that's filled or has a line around it is sharp, and nothing is a pill: a button, a menu and
+ * a field are slightly round (`--round`), and what's small, a chip, a row of a list, an icon to
+ * press, a little less (`--round-small`).
+ *
+ * What's filled inside a message, a reaction, a label, code, is a wash (`--wash`): a little of the
+ * text's colour over whatever is under it, so it's the same step darker than the page and than a lit
+ * row. Nothing in a message has a border of its own.
+ *
+ * The sidebar is a surface of its own, a step down from the page.
+ */
 :root {
-  color-scheme: light dark;
-  --bg: #040404;
-  --shade: #161616;
-  --shade-hover: #1b1b1b;
-  --line: #252525;
-  --rule: #383838;
-  --faint: #7a7a7a;
-  --muted: #909090;
-  --ink: #dedede;
-  --bright: #fafafa;
-  --code-bg: #0d0d0d;
-  --header: 40px;
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 87.5%;
+  --sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Mono is set a little tight, wherever it is. */
+  --mono-tracking: -0.02em;
+  /* How what's read is set: the height of a line of a message, and the space between its paragraphs. */
+  --leading: 1.6;
+  --gap: 10px;
+  --round: 6px;
+  --round-small: 4px;
+  --wash: color-mix(in srgb, var(--bright) 5.5%, transparent);
+  --wash-hover: color-mix(in srgb, var(--bright) 11%, transparent);
+  --side: #f0f0f0;
 }
-
-@media (prefers-color-scheme: light) {
+@media (prefers-color-scheme: dark) {
   :root {
-    --bg: #fafafa;
-    --shade: #f0f0f0;
-    --shade-hover: #e8e8e8;
-    --line: #e0e0e0;
-    --rule: #c9c9c9;
-    --faint: #6e6e6e;
-    --muted: #525252;
-    --ink: #1c1c1c;
-    --bright: #000000;
-    --code-bg: #f4f4f4;
+    --bg: #0a0a0a;
+    --wash: color-mix(in srgb, var(--bright) 9%, transparent);
+    --wash-hover: color-mix(in srgb, var(--bright) 16%, transparent);
+    --side: #000000;
   }
 }
 
-* {
-  box-sizing: border-box;
+body { font-family: var(--sans); font-size: 14px; letter-spacing: 0; -webkit-font-smoothing: antialiased; }
+code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .watch-row code, .ask textarea.code { font-family: var(--mono); letter-spacing: var(--mono-tracking); }
+/* A number that changes, or sits over another, keeps its width. */
+.time, .count, .lease { font-variant-numeric: tabular-nums; }
+/* The smallest words, a time, a hint, a group's name, are a size up from what mono had them at. */
+.time, .id, .edited, .hint, .header .meta, .sidebar h2, .brand .at, .whoami, .live, .divider, .clear, .filter-name, .facts dt, .small, .page h3, .sidebar .count, .tool .count, .tool .tool-label { font-size: 12px; }
+.where, .task-line, .task-now, .task-where, .inbox-why, .inbox-where, .link-meta, .link-file, .schema-about, .replies { font-size: 13px; }
+
+/* --- the sidebar: its own surface, and rows that are slightly round --- */
+.sidebar { background: var(--side); }
+.brand { border-bottom: 0; }
+.sidebar-scroll { padding-top: 4px; }
+.sidebar .item { min-height: 29px; margin-bottom: 1px; padding: 4px 8px; border-radius: var(--round-small); font-size: 14px; }
+.sidebar .item:hover { background: var(--wash); }
+.sidebar .item[aria-current='page'] { background: var(--wash-hover); color: var(--bright); }
+.sidebar .item.settings { font-size: 13px; }
+.sidebar .badge { border-radius: var(--round-small); }
+.whoami, .new-channel input, .whoami.naming input { border-radius: var(--round-small); }
+.whoami:hover, .whoami[data-open] { background: var(--wash); }
+/* Beside a surface of its own, the edge needs no line until it's reached for. */
+.resize.right i { background: none; }
+@media (max-width: 900px) {
+  .shell.nav .sidebar { background: var(--side); }
 }
 
-html {
-  min-height: 100%;
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
-}
+/* --- a message: its words in the page's ink, a line taller, and nothing in it boxed --- */
+.message { padding: calc(var(--gap) / 2) 20px calc(var(--gap) / 2) 8px; }
+.message.continued { padding-top: 1px; padding-bottom: 1px; }
+.gutter { padding-top: 2px; }
+.avatar { border-radius: var(--round-small); background: var(--hairline); color: var(--dim); }
+.source { border-radius: var(--round-small); }
+.text { color: var(--bright); font-size: 15px; line-height: var(--leading); }
+.text p { margin: 0 0 var(--gap); }
+.text h1, .text h2, .text h3, .text h4 { margin: var(--gap) 0 4px; font-size: 15px; }
+.text ul, .text ol { margin: 2px 0 var(--gap); }
+.text code, .message.active .text code { background: var(--wash); }
+.text pre { margin: 4px 0 var(--gap); border: 0; border-radius: var(--round-small); background: var(--wash); }
+.text pre code, .message.active .text pre code { background: none; font-size: 14px; }
+.text table { font-size: 13px; }
+.text th { background: var(--wash); }
+.text img { border-radius: var(--round-small); }
+.editor textarea { border-radius: var(--round); font-size: 15px; }
 
-body {
-  margin: 0;
-  min-width: 0;
-  background: var(--bg);
-  color: var(--muted);
-  line-height: 1.6;
-  -webkit-font-smoothing: antialiased;
-}
+/* --- reactions and labels: a wash, a little round. Your own reaction has the accent's line around it. --- */
+.chips { gap: 4px; margin-top: 6px; }
+.badge, .label, .chip { border: 0; border-radius: var(--round-small); background: var(--wash); font-size: 12px; }
+.chip { gap: 5px; height: 22px; padding: 0 7px; line-height: 1; font-variant-numeric: tabular-nums; }
+.label { height: 22px; padding: 0 8px; line-height: 1; }
+.label:hover, .chip:hover { background: var(--wash-hover); }
+.chip.mine { background: var(--wash); box-shadow: inset 0 0 0 1px var(--accent); color: var(--bright); font-weight: 600; }
+.badge.slack, .badge.github { background: none; box-shadow: inset 0 0 0 1px var(--accent-transparent); }
+.replies { height: 22px; margin-top: 6px; border-radius: var(--round-small); }
+.replies:hover { background: var(--wash-hover); }
+.attachment-media, .file, .block, .link-embed img { border-radius: var(--round); }
+.block { overflow: hidden; }
 
-::selection {
-  background: color-mix(in oklab, var(--faint) 35%, transparent);
-}
+/* --- what's pressed: slightly round --- */
+.tool, .act, .segment, .suggest, .name-gate input, .ask textarea, .item, .task-place, .need { border-radius: var(--round-small); }
+.send, .jump-backdrop + .jump > [data-slot='command'], .toast, .explained, .schema-json pre { border-radius: var(--round); }
+.send { font-weight: 600; }
+.send:hover { opacity: 0.85; }
+.send:disabled { opacity: 0.4; }
+.actions { overflow: hidden; border-radius: var(--round); }
+.actions .tool { border-radius: 0; }
+.feed-wrap > .jump { border-radius: var(--round); }
+.jump > [data-slot='command'] { overflow: hidden; border-radius: var(--round); }
+/* A menu: round, with a soft step of shadow where the dots were. */
+.menu { border-radius: var(--round); box-shadow: 4px 4px 0 var(--accent-transparent); }
+.dots { display: none; }
 
-:focus-visible {
-  outline: 2px dashed var(--ink);
-  outline-offset: 2px;
-}
+/* --- the composer: a line around it, which darkens when it's typed in --- */
+.composer-box { border: 1px solid var(--hairline); border-radius: var(--round); outline: 0; }
+.composer-box:focus-within { border-color: var(--muted); background: var(--bg); outline: 0; }
+.composer-box textarea { color: var(--bright); font-size: 15px; line-height: var(--leading); }
 
-a {
-  color: var(--ink);
-  text-underline-offset: 3px;
-}
+/* --- the inbox's rows, and the rows of a list: lit by the same wash --- */
+.inbox-item:hover, .inbox-item[aria-current], .task-row:hover, .task-row[aria-current], .schema-row:hover, .grant-row:hover, .sched-row:hover, .watch-row:hover, .label-row:hover { background: var(--wash); }
+.inbox-title, .inbox-latest { font-size: 13px; }
 
-a:hover {
-  color: var(--bright);
-}
+/*
+ * --- the factory's own words: its home in the board, and the page that says to protect it ---
+ *
+ * Both are `.launcher`: a column of what to do and what's been done, set as the board is.
+ */
+.launcher { max-width: 720px; padding: 24px 20px 56px; color: var(--muted); line-height: var(--leading); }
+.launcher a { color: var(--dim); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.launcher a:hover { color: var(--bright); text-decoration-color: currentColor; }
 
-code,
-pre,
-button {
-  font: inherit;
-}
+.launcher .hero h1 { margin: 0 0 4px; color: var(--bright); font-size: 20px; font-weight: 600; line-height: 1.3; text-wrap: balance; }
+.launcher .lede { max-width: 560px; margin: 0; }
+.launcher .hero-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 16px; }
+.launcher .progress { color: var(--faint); font-variant-numeric: tabular-nums; }
 
-button {
-  cursor: pointer;
-}
+.launcher .button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--round); background: var(--accent); color: var(--label); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.launcher .button:hover { color: var(--label); opacity: 0.85; }
+.launcher .button.secondary { background: none; box-shadow: inset 0 0 0 1px var(--hairline); color: var(--dim); font-weight: 500; }
+.launcher .button.secondary:hover { box-shadow: inset 0 0 0 1px var(--faint); color: var(--bright); opacity: 1; }
+.launcher .button:disabled { opacity: 0.4; }
 
-/* ── header ──────────────────────────────────────────────────────── */
-
-.site-header {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  height: var(--header);
-  padding: 0 0.75rem;
-  background: var(--bg);
-  border-bottom: 1px dashed var(--line);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.brand svg {
-  color: var(--bright);
-}
-
-.brand:hover span {
-  color: var(--bright);
-  text-decoration: underline;
-}
-
-.site-nav {
-  display: flex;
-  align-items: center;
-  gap: 1.1rem;
-  margin-left: auto;
-  font-size: 14px;
-  font-weight: 400;
-}
-
-.site-nav a {
-  color: var(--muted);
-  text-decoration: none;
-}
-
-.site-nav a:hover {
-  color: var(--bright);
-}
-
-/* ── launcher ────────────────────────────────────────────────────── */
-
-.launcher {
-  max-width: 50rem;
-  margin: 0 auto;
-  padding: 4rem 1.25rem 5rem;
-}
-
-.hero h1 {
-  margin: 0 0 0.75rem;
-  color: var(--bright);
-  font-size: clamp(1.6rem, 4.5vw, 2.25rem);
-  font-weight: 600;
-  line-height: 1.15;
-  text-wrap: balance;
-}
-
-.lede {
-  max-width: 40rem;
-  margin: 0;
-}
-
-.hero-links {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem 1rem;
-  margin-top: 1.5rem;
-}
-
-.progress {
-  color: var(--faint);
-}
-
-.button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0.8rem;
-  border: 1px solid var(--bright);
-  background: var(--bright);
-  color: var(--bg);
-  font-weight: 500;
-  text-decoration: none;
-  cursor: default;
-}
-
-.button:hover {
-  color: var(--bg);
-  opacity: 0.85;
-}
-
-.button.secondary {
-  border-color: var(--line);
-  background: var(--shade);
-  color: var(--ink);
-}
-
-.button.secondary:hover {
-  background: var(--shade-hover);
-  color: var(--bright);
-  opacity: 1;
-}
-
-/* ── stepper ─────────────────────────────────────────────────────── */
-
-/* Steps hang off a dashed rail, as the docs' sections hang off their rules. */
-.stepper {
-  --marker: 1.75rem;
-  margin: 3.5rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.step {
-  position: relative;
-  display: grid;
-  grid-template-columns: var(--marker) minmax(0, 1fr);
-  gap: 1rem;
-  padding: 1.5rem 0;
-  border-top: 1px dashed var(--rule);
-}
-
-.step:last-child {
-  border-bottom: 1px dashed var(--rule);
-}
-
-.marker {
-  display: grid;
-  place-items: center;
-  width: var(--marker);
-  height: var(--marker);
-  border: 1px solid var(--line);
-  background: var(--shade);
-  color: var(--faint);
-  font-size: 0.85rem;
-}
-
-.step[data-done] .marker {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--bg);
-}
-
-.step-head {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  min-height: var(--marker);
-}
-
-.step-head h2 {
-  margin: 0;
-  color: var(--bright);
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.optional {
-  margin-left: auto;
-  color: var(--faint);
-  font-size: 0.85rem;
-}
+/* The steps, in order: each a number that fills in once it's done, then its tasks. */
+.launcher .stepper { --marker: 24px; margin: 28px 0 0; padding: 0; list-style: none; }
+.launcher .step { display: grid; grid-template-columns: var(--marker) minmax(0, 1fr); gap: 14px; padding: 18px 0; border-top: 1px solid var(--hairline); }
+.launcher .step:last-child { border-bottom: 1px solid var(--hairline); }
+.launcher .marker { display: grid; place-items: center; width: var(--marker); height: var(--marker); border-radius: var(--round-small); background: var(--wash); color: var(--muted); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.launcher .step[data-done] .marker { background: var(--bright); color: var(--bg); }
+.launcher .step-head { display: flex; align-items: center; gap: 12px; min-height: var(--marker); }
+.launcher .step-head h2 { margin: 0; color: var(--bright); font-size: 15px; font-weight: 600; }
+.launcher .optional { margin-left: auto; color: var(--faint); font-size: 12px; }
 
 /* A step's tasks. What's left to do reads first: done ones step back, and a hint sits under its task, smaller. */
-.tasks {
-  margin: 0.4rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.task {
-  display: grid;
-  grid-template-columns: 1rem minmax(0, 1fr);
-  gap: 0.6rem;
-}
-
-.task + .task {
-  margin-top: 0.4rem;
-}
-
-.task > svg {
-  margin-top: 0.3rem;
-  color: var(--muted);
-}
-
-.task p {
-  margin: 0;
-  color: var(--ink);
-}
-
-.task[data-done] p,
-.task[data-done] > svg {
-  color: var(--faint);
-}
-
+.launcher .tasks { margin: 6px 0 0; padding: 0; list-style: none; }
+.launcher .task { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; }
+.launcher .task + .task { margin-top: 6px; }
+.launcher .task > svg { margin-top: 4px; color: var(--muted); }
+.launcher .task p { margin: 0; color: var(--bright); }
+.launcher .task[data-done] p, .launcher .task[data-done] > svg { color: var(--faint); }
 /* A name in a task (a channel, a repo, a connector) stands out from the words around it, until it's done. */
-.task p code {
-  padding: 0.1rem 0.35rem;
-  background: var(--shade);
-  color: var(--bright);
-}
-
-.task[data-done] p code {
-  padding: 0;
-  background: none;
-  color: inherit;
-}
-
-.task .hint {
-  color: var(--faint);
-  font-size: 0.9rem;
-}
-
-.hint a {
-  color: var(--muted);
-}
-
-.hint a:hover {
-  color: var(--bright);
-}
-
-.task .command {
-  margin-top: 0.5rem;
-}
-
-.task:not(:last-child) .command:last-child {
-  margin-bottom: 0.75rem;
-}
-
-/* ── code ────────────────────────────────────────────────────────── */
-
-pre {
-  margin: 0;
-  padding: 0.75rem 0.9rem;
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  background: var(--code-bg);
-  color: var(--ink);
-  line-height: 1.5;
-}
+.launcher .task p code { padding: 1px 4px; border-radius: 3px; background: var(--wash); color: var(--bright); font-size: 0.92em; }
+.launcher .task[data-done] p code { padding: 0; background: none; color: inherit; }
+.launcher .task p.hint { color: var(--faint); font-size: 13px; }
+.launcher .hint a { color: var(--muted); }
+.launcher .task .command { margin-top: 8px; }
+.launcher .task:not(:last-child) .command:last-child { margin-bottom: 10px; }
 
 /* One command per box, on one line: it scrolls instead of wrapping, beside its copy button. */
-.command {
-  display: flex;
-  border: 1px solid var(--line);
-  background: var(--code-bg);
-}
-
-.command pre {
-  flex: 1;
-  min-width: 0;
-  padding: 0.6rem 0.8rem;
-  border: 0;
-  white-space: pre;
-  scrollbar-width: thin;
-}
-
-.command + .command {
-  margin-top: 0.5rem;
-}
-
-.copy {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 2.5rem;
-  border: 0;
-  border-left: 1px solid var(--line);
-  background: none;
-  color: var(--faint);
-  cursor: default;
-}
-
-.copy:hover {
-  color: var(--bright);
-}
-
-/* ── under the steps, and once it runs ───────────────────────────── */
+.launcher .command { display: flex; border-radius: var(--round); background: var(--wash); }
+.launcher .command pre { flex: 1; min-width: 0; margin: 0; padding: 8px 12px; overflow-x: auto; color: var(--bright); font-size: 13px; line-height: 1.5; white-space: pre; scrollbar-width: thin; cursor: text; }
+.launcher .command + .command { margin-top: 6px; }
+.launcher .copy { display: grid; flex: none; place-items: center; width: 36px; border-radius: 0 var(--round) var(--round) 0; color: var(--faint); }
+.launcher .copy:hover { background: var(--wash); color: var(--bright); }
 
 /* A section of its own: a heading, then what it holds. */
-.panel {
-  margin-top: 3rem;
-}
-
-.panel h2,
-.setup summary {
-  margin: 0 0 0.75rem;
-  color: var(--bright);
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-/* Numbers as a short list of lines, as the CLI prints one: what's counted, then the count, in two columns. */
-.stats {
-  display: grid;
-  grid-template-columns: 10rem 1fr;
-  gap: 0.3rem 1rem;
-  margin: 0;
-}
-
-/* A line's two halves sit in the list's columns, so the counts line up, from one list to the next too. */
-.stat {
-  display: contents;
-}
-
-.stat dt {
-  color: var(--muted);
-}
-
-.stat dd {
-  margin: 0;
-  color: var(--bright);
-}
-
+.launcher .panel { margin-top: 32px; }
+.launcher .panel h2, .launcher .setup summary { margin: 0 0 8px; color: var(--bright); font-size: 15px; font-weight: 600; }
+/* Numbers as a short list of lines: what's counted, then the count, in two columns, so the counts line up from one list to the next. */
+.launcher .stats { display: grid; grid-template-columns: 140px 1fr; gap: 3px 14px; margin: 0; }
+.launcher .stat { display: contents; }
+.launcher .stat dt { color: var(--muted); }
+.launcher .stat dd { margin: 0; color: var(--bright); font-variant-numeric: tabular-nums; }
 /* A few words to press, in a sentence. */
-.link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: default;
-}
-
-.link:hover {
-  color: var(--bright);
-}
-
+.launcher .link { color: var(--dim); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.launcher .link:hover { color: var(--bright); text-decoration-color: currentColor; }
 /* A thing per row, and what it belongs to at the end of it. */
-.rows {
-  margin: 1rem 0 0;
-  padding: 0;
-  list-style: none;
-  border-top: 1px dashed var(--line);
-}
-
-.rows li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.25rem 1rem;
-  padding: 0.5rem 0;
-  border-bottom: 1px dashed var(--line);
-  color: var(--ink);
-}
-
-.rows span {
-  color: var(--faint);
-}
-
-/* Something to type, and the button that sends it, on one line: a field as wide as a command's box. */
-.onboard {
-  margin-top: 1rem;
-}
-
-.field {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.field input {
-  flex: 1;
-  min-width: 0;
-  padding: 0.6rem 0.8rem;
-  border: 1px solid var(--line);
-  border-radius: 0;
-  background: var(--code-bg);
-  color: var(--bright);
-  font: inherit;
-}
-
-.field input::placeholder {
-  color: var(--faint);
-}
-
-.field input:focus-visible {
-  border-color: var(--muted);
-  outline: none;
-}
-
-/* As tall as the field beside it. */
-.onboard .field .button {
-  margin: 0;
-}
-
-/* A link in a note reads as the note does, underlined. */
-.note a {
-  color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.note a:hover {
-  color: var(--bright);
-}
-
-.note {
-  margin: 1rem 0 0.5rem;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
+.launcher .rows { margin: 12px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--hairline); }
+.launcher .rows li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; padding: 7px 0; border-bottom: 1px solid var(--hairline); color: var(--bright); }
+.launcher .rows span { color: var(--faint); }
+/* Something to type, and the button that sends it, on one line. */
+.launcher .onboard { margin-top: 12px; }
+.launcher .field { display: flex; gap: 6px; }
+.launcher .field input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 0; border-radius: var(--round); outline: 0; background: var(--wash); }
+.launcher .field input::placeholder { color: var(--faint); }
+.launcher .field input:focus-visible { box-shadow: inset 0 0 0 1px var(--muted); }
+.launcher .note { margin: 12px 0 6px; color: var(--muted); font-size: 13px; }
 /* Right under a heading, it's the section's first line. */
-h2 + .note {
-  margin-top: 0;
+.launcher h2 + .note, .launcher > .note:first-child { margin-top: 0; }
+.launcher .note.error-text { color: var(--red); }
+.launcher .task .button, .launcher .panel > .button { margin-top: 8px; }
+.launcher .task:not(:last-child) .button:last-child { margin-bottom: 10px; }
+
+/* The setup's steps, folded away once the factory runs. It opens: a plus that turns into a minus, where the browser's own marker would be. */
+.launcher .setup summary { display: flex; gap: 10px; align-items: baseline; margin: 0; list-style: none; }
+.launcher .setup summary::-webkit-details-marker { display: none; }
+.launcher .setup summary span { color: var(--faint); font-size: 12px; font-weight: 400; }
+.launcher .setup summary::before { width: 1ch; color: var(--faint); font-weight: 400; content: '+'; }
+.launcher .setup[open] summary::before { content: '−'; }
+.launcher .setup .stepper { margin-top: 12px; }
+
+@media (max-width: 640px) {
+  .launcher .optional { display: none; }
 }
 
-.task .button,
-.panel .button {
-  margin-top: 0.5rem;
-}
-
-.task:not(:last-child) .button:last-child {
-  margin-bottom: 0.75rem;
-}
-
-.button:disabled {
-  opacity: 0.6;
-}
-
-/* The setup's steps, folded away once the factory runs. */
-.setup summary {
-  display: flex;
-  gap: 0.75rem;
-  align-items: baseline;
-  margin: 0;
-  list-style: none;
-  cursor: default;
-}
-
-.setup summary::-webkit-details-marker {
-  display: none;
-}
-
-.setup summary span {
-  color: var(--faint);
-  font-size: 0.85rem;
-  font-weight: 400;
-}
-
-/* It opens: a plus that turns into a minus, where the browser's own marker would be. */
-.setup summary::before {
-  width: 1ch;
-  color: var(--faint);
-  font-weight: 400;
-  content: "+";
-}
-
-.setup[open] summary::before {
-  content: "−";
-}
-
-.setup .stepper {
-  margin-top: 1rem;
-}
-
-@media (max-width: 40rem) {
-  .launcher {
-    padding-top: 2.5rem;
-  }
-
-  .step {
-    gap: 0.75rem;
-  }
-
-  .optional {
-    display: none;
-  }
-}
+/* --- while anyone can open the deployment: a page of its own, with nothing of the board on it --- */
+.protect { height: 100dvh; overflow-y: auto; }
+.protect .launcher { margin: 0 auto; padding-top: 56px; }
+.site-header { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 6px; height: 46px; padding: 0 20px; border-bottom: 1px solid var(--hairline); background: var(--bg); color: var(--bright); font-weight: 600; }
+.site-brand { display: flex; align-items: center; gap: 6px; }
+.site-nav { display: flex; align-items: center; gap: 16px; margin-left: auto; font-size: 13px; font-weight: 400; }
+.site-nav a { color: var(--muted); }
+.site-nav a:hover { color: var(--bright); }

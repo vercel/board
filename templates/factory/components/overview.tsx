@@ -1,9 +1,5 @@
 import type { ReactNode } from "react";
-import { FIRST_TASK_PATH } from "@/lib/first-task";
-import type { Running } from "@/lib/launcher";
-import { ago, firstTaskLine, shows, waitingLine } from "@/lib/markdown";
-import { ONBOARD_PATH } from "@/lib/onboard";
-import { duration } from "@/lib/overview";
+import type { HomeView, Line } from "@/lib/home";
 import { Action } from "./action";
 import { Copy } from "./copy";
 import { Onboard } from "./onboard";
@@ -20,47 +16,39 @@ export function Command({ text }: { text: string }): ReactNode {
   );
 }
 
-/** One line of a list of numbers: what's counted, then the count. */
-function Stat({ value, label }: { value: string; label: string }): ReactNode {
+/** A short list of numbers, a line each: what's counted, then the count. */
+function Stats({ lines }: { lines: Line[] }): ReactNode {
   return (
-    <div className="stat">
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
+    <dl className="stats">
+      {lines.map(({ label, value }) => (
+        <div key={label} className="stat">
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
 /** What the factory has been doing, once it runs: the week in its channels, its pull requests, and its repos. */
-export function Overview({ running: { overview, repos, ask, first }, now }: { running: Running; now: Date }): ReactNode {
-  const { week, lastReplyAt, pulls } = overview;
-  const plus = week.more ? "+" : "";
+export function Overview({ running: { first, week, pulls, repos, onboard, waiting, install } }: { running: NonNullable<HomeView["running"]> }): ReactNode {
   return (
     <>
       {first ? (
         <section className="panel">
           <h2>First task</h2>
-          <p className="note">{firstTaskLine(first, ask)}</p>
-          {first === "offer" ? <Action label="Start" path={FIRST_TASK_PATH} /> : null}
+          <p className="note">{first.line}</p>
+          {first.start ? <Action label="Start" path={first.start} /> : null}
         </section>
       ) : null}
       <section className="panel">
         <h2>This week</h2>
-        <dl className="stats">
-          <Stat value={`${week.threads}${plus}`} label="threads" />
-          <Stat value={`${week.messages}${plus}`} label="messages" />
-          <Stat value={String(week.answered)} label="answered" />
-          {week.firstReplyMs === null ? null : <Stat value={duration(week.firstReplyMs)} label="first reply in" />}
-          {lastReplyAt ? <Stat value={ago(lastReplyAt, now)} label="last reply" /> : null}
-        </dl>
+        <Stats lines={week} />
       </section>
       {pulls ? (
         <section className="panel">
           <h2>Pull requests</h2>
-          <dl className="stats">
-            <Stat value={String(pulls.open)} label="open" />
-            <Stat value={String(pulls.merged)} label="merged" />
-            <Stat value={String(pulls.closed)} label="closed" />
-          </dl>
+          <Stats lines={pulls} />
         </section>
       ) : null}
       <section className="panel">
@@ -69,20 +57,20 @@ export function Overview({ running: { overview, repos, ask, first }, now }: { ru
           {repos.map((repo) => (
             <li key={repo.repo}>
               {repo.repo}
-              <span>{shows(repo)}</span>
+              <span>{repo.shows}</span>
             </li>
           ))}
         </ul>
-        <Onboard path={ONBOARD_PATH} where={ask.slack ?? ask.channel} suggest={ask.suggest} />
-        {ask.install ? (
+        <Onboard {...onboard} />
+        {install ? (
           <p className="note">
-            {waitingLine(ask)}{" "}
-            <a href={ask.install} target="_blank" rel="noreferrer">
+            {waiting}{" "}
+            <a href={install} target="_blank" rel="noreferrer">
               Add the app to more repos
             </a>
           </p>
-        ) : waitingLine(ask) ? (
-          <p className="note">{waitingLine(ask)}</p>
+        ) : waiting ? (
+          <p className="note">{waiting}</p>
         ) : null}
       </section>
     </>
