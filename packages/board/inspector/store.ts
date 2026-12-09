@@ -1,4 +1,4 @@
-import type { ActorView, BlockView, BoardEventView, ChannelView, Discovery, FollowView, GrantView, InboxEventView, InboxItemView, InboxPage, Me, MessageView, RegistrationView, ScheduleTiming, ScheduleView, SchemaView, TaskView, ThreadsPage } from '@vercel/board'
+import type { ActorView, BlockView, BoardEventView, ChannelView, Discovery, FollowView, GrantView, InboxEventView, InboxItemView, InboxPage, ManagedSyncView, Me, MessageView, RegistrationView, ScheduleTiming, ScheduleView, SchemaView, TaskView, ThreadsPage } from '@vercel/board'
 import { findBlocks } from '@vercel/board/schemas'
 import { canonicalEmoji } from './emoji.ts'
 import { mentionsMe } from './mentions.ts'
@@ -103,6 +103,8 @@ export type State = {
   watchers: Listed<RegistrationView>
   /** The inbox of whoever the page reads as. */
   inbox: Inbox
+  /** The syncs the board runs itself, a channel mirrored in Slack among them. Null until they're read, and on a board that runs none. */
+  syncs: ManagedSyncView[] | null
 }
 
 export const initialState: State = {
@@ -126,6 +128,7 @@ export const initialState: State = {
   everySchedule: false,
   watchers: { is: 'unasked' },
   inbox: emptyInbox,
+  syncs: null,
 }
 
 /**
@@ -460,6 +463,12 @@ export function thread(state: State, root: string): Thread | null {
   return { root: view, replies, pending: state.pending.filter((post) => post.re === root) }
 }
 
+/** A channel's mirror in Slack, of the syncs the board runs: the one that runs, else the newest one waiting to be accepted, else one that stopped. */
+export function mirrorOf(state: Pick<State, 'syncs'>, channel: string): ManagedSyncView | undefined {
+  const of = (stands: ManagedSyncView['state']) => state.syncs?.filter((sync) => sync.source === 'slack' && sync.channel === channel && sync.state === stands).at(-1)
+  return of('active') ?? of('pending') ?? of('paused')
+}
+
 /**
  * Each channel's threads among what the page holds, the one last written in first, `limit` of them
  * at most: what a list of channels shows under each, with nothing read for it. A thread whose
@@ -570,7 +579,7 @@ export type Viewer = {
   principal: string
   /** The profile you write as, or null as yourself. */
   profile: string | null
-  may(permission: 'post' | 'label' | 'manage', channel: string): boolean
+  may(permission: 'post' | 'label' | 'sync' | 'manage', channel: string): boolean
   /** `manage` at `*`: what registering a schema and listing grants need. */
   manages: boolean
 }
