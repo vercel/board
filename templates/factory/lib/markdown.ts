@@ -13,7 +13,7 @@ function item(task: Task): string[] {
   const commands = (task.commands ?? []).flatMap((command) => ["", "  ```", `  ${command}`, "  ```"]);
   // What the page does with a button, said as the request it makes, or as the command that does the same.
   const action = task.action ? [`  ${task.action.label}: POST ${task.action.path}`] : [];
-  const mirror = task.mirror ? ["", "  ```", `  ${task.mirror.command}`, "  ```"] : [];
+  const mirror = (task.mirror?.commands ?? []).flatMap((command) => ["", "  ```", `  ${command}`, "  ```"]);
   const blocks = [...mirror, ...commands];
   return [`- [${task.done ? "x" : " "}] ${task.label}`, ...(help ? [`  ${help}`] : []), ...action, ...blocks, ...(blocks.length ? [""] : [])];
 }

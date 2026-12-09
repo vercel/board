@@ -253,7 +253,8 @@ test("the agent's tool reads the page's steps and the factory's repos, and about
   assert.deepEqual(view.steps.map((step) => [step.title, step.done, step.optional]), [["Vercel", true, false], ["GitHub", true, false], ["Slack", false, true], ["Try it", true, false]]);
   // A task keeps what helps do it: the agent quotes the command.
   assert.deepEqual(view.steps[2]!.tasks[0], result.steps[2]!.tasks[0]);
-  assert.match(view.steps[2]!.tasks[0]!.mirror!.command, /^npx @vercel\/board sync project-factory\/rsi slack\/vercel:#factory-rsi /);
+  // The channel first, then its mirror: a sync makes no channel, and a new factory has posted nothing there yet.
+  assert.deepEqual(view.steps[2]!.tasks[0]!.mirror!.commands, ["npx @vercel/board channels create project-factory/rsi --scope acme", "npx @vercel/board sync project-factory/rsi slack/vercel:#factory-rsi --scope acme"]);
   // How many repos it works on, and how many more have the app: not which. The agent answers people
   // who aren't on the team, and a thread about one repo has no business with the others' names.
   assert.deepEqual(view.repos, { onboarded: 1, waiting: 2 });
@@ -507,8 +508,19 @@ test("Slack with nothing mirrored offers to mirror where the factory updates its
   assert.deepEqual(labels(todo(steps.slack!)), ["Mirror `project-factory/rsi` in a Slack channel", "Accept it there"]);
   const [mirror] = todo(steps.slack!);
   assert.equal(mirror!.hint, "Where the factory updates itself. Vercel's Slack app has to be in the channel.");
-  // The page asks the board for it with a button, and the command asks for the same from a terminal, on this team.
-  assert.deepEqual(mirror!.mirror, { channel: "project-factory/rsi", slack: "#factory-rsi", command: "npx @vercel/board sync project-factory/rsi slack/vercel:#factory-rsi --scope acme" });
+  // The page asks the board for it with a button, and the commands ask for the same from a terminal, on this team:
+  // the channel first, since a sync makes none and a new factory has posted nothing there yet.
+  assert.deepEqual(mirror!.mirror, {
+    channel: "project-factory/rsi",
+    slack: "#factory-rsi",
+    commands: ["npx @vercel/board channels create project-factory/rsi --scope acme", "npx @vercel/board sync project-factory/rsi slack/vercel:#factory-rsi --scope acme"],
+  });
+  // As markdown, for whoever sets it up from a terminal: each command in a block of its own, in that order.
+  assert.ok(
+    markdown(await setup(fake().deps), INSPECT).includes(
+      ["- [ ] Mirror `project-factory/rsi` in a Slack channel", "  Where the factory updates itself. Vercel's Slack app has to be in the channel.", "", "  ```", "  npx @vercel/board channels create project-factory/rsi --scope acme", "  ```", "", "  ```", "  npx @vercel/board sync project-factory/rsi slack/vercel:#factory-rsi --scope acme", "  ```", ""].join("\n"),
+    ),
+  );
   // No connector of its own, and nothing asked of Slack: the board runs the mirror.
   assert.deepEqual(commands(steps.slack!), []);
   assert.deepEqual(Object.values(steps).filter((step) => !step.optional && !isDone(step)), []);
@@ -516,7 +528,10 @@ test("Slack with nothing mirrored offers to mirror where the factory updates its
   const named = fake();
   named.deps.synced.board = "factory-dev";
   named.deps.synced.home = "project-acme-factory";
-  assert.equal(todo((await shown(named.deps)).slack!)[0]!.mirror!.command, "npx @vercel/board sync project-acme-factory/rsi slack/vercel:#acme-factory-rsi --scope acme --name factory-dev");
+  assert.deepEqual(todo((await shown(named.deps)).slack!)[0]!.mirror!.commands, [
+    "npx @vercel/board channels create project-acme-factory/rsi --scope acme --name factory-dev",
+    "npx @vercel/board sync project-acme-factory/rsi slack/vercel:#acme-factory-rsi --scope acme --name factory-dev",
+  ]);
 });
 
 test("a mirror nobody in the Slack channel has accepted says so, with the command they paste there", async () => {

@@ -18,9 +18,9 @@ export type Action = { label: string; path: string };
 
 /**
  * A channel the page offers to mirror in Slack: the Slack channel it suggests, which whoever
- * presses can change, and the command that asks the board for the same from a terminal.
+ * presses can change, and the commands that ask the board for the same from a terminal, in order.
  */
-export type Offer = { channel: string; slack: string; command: string };
+export type Offer = { channel: string; slack: string; commands: string[] };
 
 /**
  * A channel mirrored in a Slack channel by a sync the board runs itself: where it stands, and why
@@ -204,9 +204,15 @@ function sourceLink(deps: Deps, file: string, label: string, find: (lines: strin
 export const inspectCommand = (team: string | undefined, board: string | null) =>
   `npx @vercel/board inspect${team ? ` --scope ${team}` : ""}${board ? ` --name ${board}` : ""}`;
 
-/** The command that asks the board to mirror a channel in a Slack channel, through Vercel's Slack app, as whoever runs it. */
-export const mirrorCommand = (team: string | undefined, board: string | null, channel: string, slack: string) =>
-  `npx @vercel/board sync ${channel} slack/vercel:${slack}${team ? ` --scope ${team}` : ""}${board ? ` --name ${board}` : ""}`;
+/**
+ * The commands that ask the board to mirror a channel in a Slack channel, through Vercel's Slack
+ * app, as whoever runs them. The channel is made first: a sync makes none, and a new factory has
+ * posted nothing in its own yet. One that's there is left as it is.
+ */
+export const mirrorCommands = (team: string | undefined, board: string | null, channel: string, slack: string) => {
+  const on = `${team ? ` --scope ${team}` : ""}${board ? ` --name ${board}` : ""}`;
+  return [`npx @vercel/board channels create ${channel}${on}`, `npx @vercel/board sync ${channel} slack/vercel:${slack}${on}`];
+};
 
 /** The steps, in order. While strangers can open this deployment, or that can't be told, only how to protect it. */
 export async function setup(deps: Deps): Promise<Setup> {
@@ -421,7 +427,7 @@ async function slackStep(deps: Deps, project: Project, found: Found): Promise<St
   const ACCEPT = (slack?: string) => (slack ? `Accept it in ${named(slack)}` : "Accept it there");
   const WHY = "Where the factory updates itself.";
   // Named as the channel is, #factory-rsi for a factory named factory, unless it's asked for again.
-  const offer = (slack = slackFor(rsi)): Offer => ({ channel: rsi, slack, command: mirrorCommand(project?.team, deps.synced.board, rsi, slack) });
+  const offer = (slack = slackFor(rsi)): Offer => ({ channel: rsi, slack, commands: mirrorCommands(project?.team, deps.synced.board, rsi, slack) });
   // The Vercel step says how to open the board: nothing to ask it until then.
   if (!found.me) return step("slack", [todo(MIRROR, { hint: WHY }), todo(ACCEPT())], true);
   const read: Mirror[] | Error = await deps.syncs().catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
