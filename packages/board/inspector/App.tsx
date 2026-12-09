@@ -9,7 +9,7 @@ import { NameGate } from './gate.tsx'
 import { Inbox } from './inbox.tsx'
 import { Jump, useJump } from './jump.tsx'
 import type { RowOptions } from './message.tsx'
-import { here, mountAt, navigate, route, useLocation, useNow, type Page } from './nav.tsx'
+import { here, mountAt, navigate, oldLink, route, useLocation, useNow, type Page } from './nav.tsx'
 import { notifyMentions } from './notify.ts'
 import { Settings } from './settings.tsx'
 import { Sidebar } from './sidebar.tsx'
@@ -62,13 +62,10 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
     if (!naming) board.boot().catch((error: Error) => setFailed(error.message))
   }, [naming])
 
-  // Old links: /t/12 is the thread pane over the activity view, and a sync entry's inbox is in settings.
+  // A link from before goes where it goes now. A page of your own is never one: its path is its own.
   useEffect(() => {
-    const old = /^\/t\/(\d+)$/.exec(where.path)
-    if (old) navigate(`/activity?thread=${old[1]}`, true)
-    const inbox = /^\/inbox\/(.+)$/.exec(where.path)
-    if (inbox) navigate(`/settings/sync/${inbox[1]}`, true)
-    if (where.path === '/settings') navigate('/settings/access', true)
+    const now = oldLink(where.path, PAGES)
+    if (now !== null) navigate(now, true)
   }, [where.path])
 
   useEffect(() => {

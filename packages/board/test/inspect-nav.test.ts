@@ -93,4 +93,17 @@ describe("the inspector's page, at a path", () => {
     expect(nav.route('/inbox', [about])).toEqual({ view: 'missing' })
     expect(nav.route('/inbox')).toEqual({ view: 'missing' })
   })
+
+  it('sends a link from before where it goes now, and leaves a page of your own at its path', () => {
+    expect(nav.oldLink('/t/12')).toBe('/activity?thread=12')
+    expect(nav.oldLink('/inbox/slack')).toBe('/settings/sync/slack')
+    expect(nav.oldLink('/settings')).toBe('/settings/access')
+    expect(nav.oldLink('/settings/access')).toBeNull()
+    expect(nav.oldLink('/c/web')).toBeNull()
+    // A page of your own at one of those paths is shown there: nothing moves it.
+    const own = ['/t/12', '/inbox/slack', '/settings'].map((path) => ({ path, name: path, show: () => null }))
+    expect(own.map((page) => nav.oldLink(page.path, own))).toEqual([null, null, null])
+    // And only at its own: another link from before still goes on.
+    expect(nav.oldLink('/t/13', own)).toBe('/activity?thread=13')
+  })
 })
