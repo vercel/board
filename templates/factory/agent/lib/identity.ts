@@ -45,8 +45,9 @@ export const agentProfiles = (env: Record<string, string | undefined> = process.
  * reads from the board), under one of the agent's own profiles. What else the deployment writes
  * isn't the agent's: its watcher's own replies, under the watcher's ID; what someone asked through
  * its page, under the launcher's; what people post on the board from its page, each under the name
- * they gave; and what its sync brings in from GitHub and Slack, each under a platform's profile of
- * who wrote it there (`slack:user:U0456`).
+ * they gave; and what its sync brings in from GitHub, each under a profile of who wrote it there.
+ * What's said in a mirrored Slack channel isn't this deployment's at all: the board's own sync
+ * writes it.
  */
 export const byAgent = (by: Author, principal: string, profiles: ReadonlySet<string | null> = agentProfiles()): boolean =>
   by.principal === principal && profiles.has(by.profile === null ? null : by.profile.toLowerCase());

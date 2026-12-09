@@ -1,4 +1,4 @@
-import { boardName, connectors, factory, repoChannels, slackChannels } from "@/app/api/board/[[...path]]/factory";
+import { boardName, connectors, factory, repoChannels } from "@/app/api/board/[[...path]]/factory";
 import { ownRepo } from "./github.ts";
 import { channel, projectOf } from "./project.ts";
 import { runningOf, type Running } from "./running.ts";
@@ -23,12 +23,12 @@ export type Launcher = {
 /** Checks this deployment as `host` sees it: a preview can be open while production is closed. */
 export async function check(host: string | null): Promise<Launcher> {
   const home = channel();
-  const deps = await liveDeps(boardDeps(factory), { connectors, repoChannels, slackChannels, board: boardName, home });
+  const deps = await liveDeps(boardDeps(factory), { connectors, repoChannels, board: boardName, home });
   deps.host = host;
   const result = await setup(deps);
   const team = await deps.oidc().then((token) => projectOf(token)?.team, () => undefined);
   const local = isLocal(deps.env);
   const origin = `${local ? "http" : "https"}://${host ?? deps.env.VERCEL_PROJECT_PRODUCTION_URL ?? "localhost"}`;
-  const running = runningOf(result, { repoChannels, slackChannels, home }, { origin, team, board: boardName, repo: ownRepo(deps.env) }, new Date());
+  const running = runningOf(result, { repoChannels, home }, { origin, team, board: boardName, repo: ownRepo(deps.env) }, new Date());
   return { result, inspect: inspectCommand(team, boardName), origin, local, running };
 }

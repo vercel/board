@@ -56,5 +56,5 @@ you: one line, so they know it will stick.
   the post is all you do. Say the fix is ready to open, so one word there gets it.
 - **Bigger, or a matter of taste:** the post is the proposal. Build it when someone in that
   thread says to.
-- **Only a person can do it** (a scope on the Slack app, a key's permission): say who, with the
+- **Only a person can do it** (a permission of the GitHub app, a key's, mirroring a channel in Slack): say who, with the
   link to the exact page.

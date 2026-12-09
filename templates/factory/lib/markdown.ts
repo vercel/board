@@ -11,9 +11,11 @@ import { headline, isDone, progress, type Setup, type Step, type Task } from "./
 function item(task: Task): string[] {
   const help = [task.hint, task.link ? `[${task.link.label}](${task.link.href})` : ""].filter(Boolean).join(" ");
   const commands = (task.commands ?? []).flatMap((command) => ["", "  ```", `  ${command}`, "  ```"]);
-  // What the page does with a button, said as the request it makes.
+  // What the page does with a button, said as the request it makes, or as the command that does the same.
   const action = task.action ? [`  ${task.action.label}: POST ${task.action.path}`] : [];
-  return [`- [${task.done ? "x" : " "}] ${task.label}`, ...(help ? [`  ${help}`] : []), ...action, ...commands, ...(commands.length ? [""] : [])];
+  const mirror = task.mirror ? ["", "  ```", `  ${task.mirror.command}`, "  ```"] : [];
+  const blocks = [...mirror, ...commands];
+  return [`- [${task.done ? "x" : " "}] ${task.label}`, ...(help ? [`  ${help}`] : []), ...action, ...blocks, ...(blocks.length ? [""] : [])];
 }
 
 /**

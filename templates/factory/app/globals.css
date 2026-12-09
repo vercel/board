@@ -69,6 +69,7 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .sidebar .item.channel .fold { position: relative; z-index: 1; flex-shrink: 0; display: grid; place-items: center; width: 16px; height: 16px; border-radius: var(--round-small); color: var(--faint); }
 .sidebar .item.channel .fold:hover { background: var(--wash-hover); color: var(--bright); }
 .sidebar .item.channel .badge { position: relative; margin-left: auto; }
+.sidebar .item.channel .mirrored { display: grid; place-items: center; color: var(--faint); }
 .threads { margin: 0 0 6px 13px; padding-left: 5px; border-left: 1px solid var(--hairline); }
 .sidebar .threads .item { min-height: 27px; padding-top: 3px; padding-bottom: 3px; }
 .sidebar .item.settings { font-size: 14px; }
@@ -205,6 +206,8 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .launcher .rows { margin: 12px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--hairline); }
 .launcher .rows li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; padding: 7px 0; border-bottom: 1px solid var(--hairline); color: var(--bright); }
 .launcher .rows span { color: var(--faint); }
+.launcher .rows li { align-items: center; }
+.launcher .rows li > span { margin-left: auto; }
 /* Something to type, and the button that sends it, on one line. */
 .launcher .onboard { margin-top: 12px; }
 .launcher .field { display: flex; gap: 6px; }
@@ -239,3 +242,16 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .site-nav a { color: var(--muted); }
 .site-nav a:hover { color: var(--bright); }
 
+/* --- a channel mirrored in Slack: its mark in the header, lit while the mirror runs, and the panel that asks for one --- */
+.slack-mark { flex-shrink: 0; }
+.tool.mirror { position: relative; }
+.tool.mirror.active { color: var(--accent); }
+/* One that waits on its Slack channel is the mark as it is with no mirror, with a dot on it. */
+.tool.mirror.pending::after { content: ""; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--bg); }
+.mirror-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.mirror-panel p { max-width: 100%; margin: 0; font-size: 13px; line-height: 1.5; white-space: normal; }
+.mirror-panel .ask { align-self: stretch; }
+.mirror-panel .hint.refused { color: var(--red); }
+.mirror-command { align-self: stretch; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 10px; border-radius: var(--round-small); background: var(--wash); }
+.mirror-command code { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; line-height: 1.5; }
+.launcher .task .button .slack-mark { margin-right: 2px; }

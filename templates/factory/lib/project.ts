@@ -18,7 +18,8 @@ export const envVarsPage = (project: Project): string | null =>
 
 /**
  * This factory's name on its team: its Vercel project's. What a team keeps one of per name is named
- * for it (the Connect connectors, the Slack channel), so a team's second factory gets its own.
+ * for it (the Connect connector, its channels on the board, and so the Slack channels its page
+ * suggests for them), so a team's second factory gets its own.
  * Vercel sets the name on a deployment; a dev server reads it from the token `vercel env pull` wrote.
  */
 export function projectName(env: Env = process.env): string {
@@ -38,11 +39,9 @@ export function channel(name?: string, env: Env = process.env): string {
 }
 
 /**
- * A Slack channel named for the project, with `suffix` after its name. Slack takes less than Vercel
- * does: lowercase letters, digits, `-` and `_`, 80 characters at most. So a `.` becomes a `-`, and a
- * long name is cut to fit.
+ * The Slack channel the page suggests to mirror one of this factory's board channels in, named as
+ * the channel is: `#factory-rsi` for `project-factory/rsi`, `#factory-web` for `project-factory/web`.
+ * A board's channel is already what Slack takes (lowercase letters, digits, `-` and `_`) but for
+ * its `/`, and Slack takes 80 characters. Whoever asks for the mirror can name another.
  */
-export function slackChannel(suffix: string, env: Env = process.env): string {
-  const name = projectName(env).toLowerCase().replace(/[^a-z0-9_-]/g, "-");
-  return `#${name.slice(0, 80 - suffix.length)}${suffix}`;
-}
+export const slackFor = (channel: string): string => `#${channel.replace(/^project-/, "").replaceAll("/", "-").slice(0, 80)}`;

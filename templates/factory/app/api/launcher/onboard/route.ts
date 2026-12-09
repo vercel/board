@@ -1,4 +1,4 @@
-import { factory, repoChannels, slackChannels } from "@/app/api/board/[[...path]]/factory";
+import { factory, repoChannels } from "@/app/api/board/[[...path]]/factory";
 import { ownRequest } from "@/lib/first-task";
 import { check } from "@/lib/launcher";
 import { shows } from "@/lib/markdown";
@@ -25,7 +25,7 @@ export async function POST(request: Request): Promise<Response> {
   // As on the page: nothing about the factory, and nothing from it, while anyone can ask.
   if (result.open) return refuse("onboarding is off until this deployment is protected");
   // Already in: say where, as its row on the page says it.
-  const listed = onboarded(repo, reposOf({ repoChannels, slackChannels }));
+  const listed = onboarded(repo, reposOf(repoChannels, result.found.mirrors));
   if (listed) return Response.json({ started: false, repo: listed.repo, where: shows(listed) });
   // The app isn't on it, as far as the checks read: nothing to ask the agent for yet.
   const app = hasApp(repo, result.found);

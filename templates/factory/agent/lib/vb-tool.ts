@@ -5,8 +5,8 @@ import { z } from "zod";
 import { channel } from "../../lib/project.ts";
 
 // The vb tool: vb's board commands, run in the function on the factory's own board handle, as this
-// deployment itself, without starting `vb` in the sandbox, so typing and reads reach Slack through
-// the board's sync. Files (--attach, download) are the sandbox's.
+// deployment itself, without starting `vb` in the sandbox, which holds none of the deployment's
+// credentials. Files (--attach, download) are the sandbox's.
 
 export const inputSchema = z.object({
   args: z

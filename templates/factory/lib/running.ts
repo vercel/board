@@ -11,7 +11,7 @@ export type Running = {
   /** The repos it works on, each with where it shows. */
   repos: Listed[];
   /**
-   * How to onboard another: where the factory is asked, on the board and in Slack, how many repos
+   * How to onboard another: where the factory is asked, on the board and in Slack once its channel is mirrored there, how many repos
    * have the GitHub app and no channel (null when that couldn't be told), which ones, to suggest,
    * and where on GitHub the app is added to more (null when that couldn't be told).
    */
@@ -29,7 +29,7 @@ export type Running = {
  */
 export function runningOf(
   result: Setup,
-  { repoChannels, slackChannels, home }: Pick<Synced, "repoChannels" | "slackChannels" | "home">,
+  { repoChannels, home }: Pick<Synced, "repoChannels" | "home">,
   where: { origin: string; team: string | undefined; board: string | null; repo: string | null },
   now: Date,
 ): Running | null {
@@ -38,8 +38,8 @@ export function runningOf(
   const rsi = `${home}/rsi`;
   return {
     overview: overview(found.recent, found.pulls, result.found.me.principal, now, READ),
-    repos: reposOf({ repoChannels, slackChannels }),
-    ask: { channel: rsi, slack: mirrorOf(slackChannels, rsi), waiting: found.waiting, suggest: found.unmapped, install: found.install },
+    repos: reposOf(repoChannels, found.mirrors),
+    ask: { channel: rsi, slack: mirrorOf(found.mirrors, rsi), waiting: found.waiting, suggest: found.unmapped, install: found.install },
     join: joinPrompt({ ...where, home }),
     first: found.first,
   };

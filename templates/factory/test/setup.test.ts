@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { agentPrompt, joinPrompt, markdown } from "../lib/markdown.ts";
-import { channel, envVarsPage, projectName, projectOf, slackChannel } from "../lib/project.ts";
+import { channel, envVarsPage, projectName, projectOf, slackFor } from "../lib/project.ts";
 import { runningOf } from "../lib/running.ts";
-import { boardDeps, hasApp, isDone, setup, stepsView, type Deps, type Step, type Task } from "../lib/setup.ts";
+import { boardDeps, hasApp, isDone, mirrorIn, setup, stepsView, type Deps, type Mirror, type Step, type Task } from "../lib/setup.ts";
 import { CHANNELS, FACTORY, README as TEMPLATE_README } from "./fresh.ts";
 
 // The launcher's steps, driven as the page drives them, against a fake network: what a person sees is
@@ -51,9 +51,8 @@ function fake(options: { env?: Record<string, string | undefined>; routes?: Rout
     env: options.env ?? PRODUCTION,
     // As the board route configures it, on a deployment of acme/factory.
     synced: {
-      connectors: { github: "github/factory", slack: "slack/factory" },
+      connectors: { github: "github/factory" },
       repoChannels: { "acme/factory": "project-factory/rsi" },
-      slackChannels: { "#factory-rsi": "project-factory/rsi" },
       board: null,
       home: "project-factory",
     },
@@ -65,18 +64,23 @@ function fake(options: { env?: Record<string, string | undefined>; routes?: Rout
       return route[1](init, url);
     }) as typeof fetch,
     oidc: async () => jwt({ owner: "acme", project: "factory" }),
-    // Every connector but Slack's, which a test connects when it needs one.
-    connect: async (connector) => (connector.startsWith("slack/") ? notFound(connector) : "app-token"),
+    connect: async () => "app-token",
     credits: async () => 5,
     // What a new board gives every project on the team.
     me: async () => me({ "*": ["read", "post", "react", "label", "sync"] }),
     messages: async () => [message("12", "ada"), message("13", "agent", "12")],
     threads: async () => [],
+    // Nothing mirrored in Slack, which a test asks for when it needs it.
+    syncs: async () => [],
     source: sources(() => CHANNELS),
     ...options.deps,
   };
   return { deps, requests };
 }
+
+/** Where the factory updates itself, mirrored in #factory-rsi: one that runs, and one nobody in the Slack channel accepted yet. */
+const RUNNING: Mirror = { id: "syn_running", channel: "project-factory/rsi", slack: "#factory-rsi", state: "active" };
+const WAITING: Mirror = { id: "syn_waiting", channel: "project-factory/rsi", slack: "#factory-rsi", state: "pending", reason: "someone in its Slack channel has to accept it with /vercel board sync accept syn_waiting" };
 
 /** The steps a protected deployment shows. */
 async function shown(deps: Deps): Promise<Record<string, Step>> {
@@ -249,7 +253,7 @@ test("the agent's tool reads the page's steps and the factory's repos, and about
   assert.deepEqual(view.steps.map((step) => [step.title, step.done, step.optional]), [["Vercel", true, false], ["GitHub", true, false], ["Slack", false, true], ["Try it", true, false]]);
   // A task keeps what helps do it: the agent quotes the command.
   assert.deepEqual(view.steps[2]!.tasks[0], result.steps[2]!.tasks[0]);
-  assert.match(view.steps[2]!.tasks[0]!.commands![0]!, /^vercel connect create slack /);
+  assert.match(view.steps[2]!.tasks[0]!.mirror!.command, /^npx @vercel\/board sync project-factory\/rsi slack\/vercel:#factory-rsi /);
   // How many repos it works on, and how many more have the app: not which. The agent answers people
   // who aren't on the team, and a thread about one repo has no business with the others' names.
   assert.deepEqual(view.repos, { onboarded: 1, waiting: 2 });
@@ -260,7 +264,10 @@ test("the agent's tool reads the page's steps and the factory's repos, and about
   for (const other of ["acme/api", "acme/factory"]) assert.ok(!JSON.stringify([stepsView(result, deps.synced, "acme/web").repos, stepsView(result, deps.synced, "acme/web").asked]).includes(other), other);
   // Or it isn't, or the repo is already in, with where it shows.
   assert.deepEqual(stepsView(result, deps.synced, "acme/elsewhere").asked, { repo: "acme/elsewhere", onboarded: false, app: false });
-  assert.deepEqual(stepsView(result, deps.synced, "Acme/Factory").asked, { onboarded: true, repo: "acme/factory", channel: "project-factory/rsi", slack: "#factory-rsi" });
+  assert.deepEqual(stepsView(result, deps.synced, "Acme/Factory").asked, { onboarded: true, repo: "acme/factory", channel: "project-factory/rsi", slack: null });
+  // In Slack too, once its channel's mirror runs.
+  const mirrored = await setup(fake({ deps: { syncs: async () => [RUNNING] } }).deps);
+  assert.deepEqual(mirrored.open ? undefined : stepsView(mirrored, deps.synced, "acme/factory").asked, { onboarded: true, repo: "acme/factory", channel: "project-factory/rsi", slack: "#factory-rsi" });
   // And when the checks couldn't read every repo, it says it couldn't tell, so nothing is concluded from a repo's absence.
   const capped = await setup(fake({ routes: { "https://api.github.com/installation/repositories": pages(1500) } }).deps);
   assert.deepEqual(capped.open ? undefined : stepsView(capped, deps.synced, "acme/repo-1400").asked, { repo: "acme/repo-1400", onboarded: false, app: null });
@@ -335,9 +342,13 @@ test("once it runs, the page shows what one check found: the factory's pull requ
   assert.ok(running);
   // GitHub's count of what the factory opened, as the checks read it.
   assert.deepEqual(running.overview.pulls, { open: 2, merged: 1, closed: 0 });
-  assert.deepEqual(running.repos, [{ repo: "acme/factory", channel: "project-factory/rsi", slack: "#factory-rsi" }]);
+  assert.deepEqual(running.repos, [{ repo: "acme/factory", channel: "project-factory/rsi", slack: null }]);
   // Another repo is asked for where the factory changes itself, and the field suggests the ones with the app.
-  assert.deepEqual(running.ask, { channel: "project-factory/rsi", slack: "#factory-rsi", waiting: 2, suggest: ["acme/api", "acme/web"], install: "https://github.com/apps/acme-factory/installations/new" });
+  assert.deepEqual(running.ask, { channel: "project-factory/rsi", slack: null, waiting: 2, suggest: ["acme/api", "acme/web"], install: "https://github.com/apps/acme-factory/installations/new" });
+  // Once that channel's mirror runs, both say where it shows in Slack. One that only waits says nothing yet.
+  const inSlack = async (mirror: Mirror) => runningOf(await setup({ ...deps, syncs: async () => [mirror] }), deps.synced, where, now)!;
+  assert.deepEqual([(await inSlack(RUNNING)).repos[0]!.slack, (await inSlack(RUNNING)).ask.slack], ["#factory-rsi", "#factory-rsi"]);
+  assert.deepEqual([(await inSlack(WAITING)).repos[0]!.slack, (await inSlack(WAITING)).ask.slack], [null, null]);
   assert.ok(running.join.includes("vercel board channels project-factory --scope acme"));
   assert.equal(running.first, null);
   // The week is read from the same check: the thread the fake board holds, which the agent answered.
@@ -365,7 +376,7 @@ test("the checks find where the GitHub app is added to more repos, by the app's 
 
 test("GitHub asks Connect for a token that writes to the factory's own repo alone, as the agent's turns do", async () => {
   const asked: unknown[] = [];
-  const { github } = await shown(fake({ deps: { connect: async (connector, scope) => (asked.push(scope ?? null), connector.startsWith("slack/") ? notFound(connector) : "app-token") } }).deps);
+  const { github } = await shown(fake({ deps: { connect: async (_connector, scope) => (asked.push(scope ?? null), "app-token") } }).deps);
   assert.equal(isDone(github!), true);
   assert.deepEqual(asked.filter(Boolean), [[{ type: "github_app_installation", org: "acme", repositories: ["factory"], permissions: ["contents:write"] }]]);
 });
@@ -373,7 +384,7 @@ test("GitHub asks Connect for a token that writes to the factory's own repo alon
 test("GitHub isn't done until the app can write to the factory's own repo", async () => {
   // GitHub refuses a token with contents:write for an app that can't write there.
   const { github } = await shown(
-    fake({ deps: { connect: async (connector, scope) => (scope ? Promise.reject(new Error("GitHub installation token failed")) : connector.startsWith("slack/") ? notFound(connector) : "app-token") } }).deps,
+    fake({ deps: { connect: async (_connector, scope) => (scope ? Promise.reject(new Error("GitHub installation token failed")) : "app-token") } }).deps,
   );
   assert.deepEqual(todo(github!).map((task) => [task.label, task.hint]), [["Let the app write to `acme/factory`", "So the agent can change its own code."]]);
   assert.deepEqual(links(github!), ["https://github.com/apps/acme-factory/installations/new"]);
@@ -460,14 +471,12 @@ const notLinked = () => Promise.reject(Object.assign(new Error("Connector is not
 
 test("a connector another project on the team has is attached, not created again, with where to name another", async () => {
   // A team has one connector per name: creating github/factory again answers 409.
-  const { github, slack } = await shown(fake({ deps: { connect: notLinked } }).deps);
+  const { github } = await shown(fake({ deps: { connect: notLinked } }).deps);
   assert.deepEqual(labels(todo(github!)), ["Attach `github/factory` to this project", "Install its app on your repos"]);
   assert.deepEqual(commands(github!), ["vercel connect attach github/factory --triggers --trigger-path /api/board/webhooks/github --project factory --scope acme"]);
   assert.equal(todo(github!)[0]!.hint, "It's on this team for another project.");
   // The link opens where this factory's connectors are named.
   assert.match(linked(links(github!)[0]!, FACTORY, `${REPO_URL}/factory.ts`), /^export const connectors\b/);
-  assert.deepEqual(labels(todo(slack!)), ["Attach `slack/factory` to this project", "Invite the app to `#factory-rsi`"]);
-  assert.deepEqual(commands(slack!), ["vercel connect attach slack/factory --triggers --trigger-path /api/board/webhooks/slack --project factory --scope acme"]);
 });
 
 test("GitHub isn't done until the app is on the factory's own repo", async () => {
@@ -493,67 +502,73 @@ test("an app GitHub lists with every permission false is done once it can write"
   assert.equal(isDone(github!), true);
 });
 
-test("Slack without its connector shows how to create it, then to invite its app", async () => {
-  const { slack } = await shown(fake().deps);
-  assert.deepEqual(labels(todo(slack!)), ["Create a Slack connector", "Invite the app to `#factory-rsi`"]);
-  assert.deepEqual(commands(slack!), [
-    "vercel connect create slack --name factory --triggers --trigger-project factory --trigger-path /api/board/webhooks/slack --scope acme",
-  ]);
-});
-
-/** Slack's users.conversations as Connect's Slack app gets it: channels:read, but not groups:read. */
-const conversations = (...channels: { id: string; name: string }[]) => (_init?: RequestInit, url = "") =>
-  url.includes("private_channel") ? json({ ok: false, error: "missing_scope", needed: "groups:read" }) : json({ ok: true, channels });
-
-test("Slack set up without its app in the channel says to invite it, and holds up nothing", async () => {
-  const { deps, requests } = fake({
-    deps: { connect: async () => "app-token" },
-    routes: {
-      "https://slack.com/api/auth.test": () => json({ ok: true, team: "Acme", user: "factory" }),
-      "https://slack.com/api/users.conversations": conversations({ id: "C1", name: "general" }),
-    },
-  });
-  const steps = await shown(deps);
-  assert.deepEqual(labels(todo(steps.slack!)), ["Invite the app to `#factory-rsi`"]);
-  assert.deepEqual(commands(steps.slack!), ["/invite @factory"]);
-  // It says what the channel is for, in a line, and links to the line that names it, in this factory's own repo.
-  assert.equal(todo(steps.slack!)[0]!.hint, "Where the factory updates itself.");
-  // The template puts the channel's name together from the project's: that entry is the line.
-  const [href] = links(steps.slack!);
-  assert.match(linked(href!), /^\s*\[slackChannel\("-rsi"\)\]: channel\("rsi"\),$/);
-  assert.ok(requests.includes("https://slack.com/api/auth.test"));
+test("Slack with nothing mirrored offers to mirror where the factory updates itself, in a channel named for the project, and holds up nothing", async () => {
+  const steps = await shown(fake().deps);
+  assert.deepEqual(labels(todo(steps.slack!)), ["Mirror `project-factory/rsi` in a Slack channel", "Accept it there"]);
+  const [mirror] = todo(steps.slack!);
+  assert.equal(mirror!.hint, "Where the factory updates itself. Vercel's Slack app has to be in the channel.");
+  // The page asks the board for it with a button, and the command asks for the same from a terminal, on this team.
+  assert.deepEqual(mirror!.mirror, { channel: "project-factory/rsi", slack: "#factory-rsi", command: "npx @vercel/board sync project-factory/rsi slack/vercel:#factory-rsi --scope acme" });
+  // No connector of its own, and nothing asked of Slack: the board runs the mirror.
+  assert.deepEqual(commands(steps.slack!), []);
   assert.deepEqual(Object.values(steps).filter((step) => !step.optional && !isDone(step)), []);
+  // On a board with a name, the command names it, and the Slack channel follows the factory's channel.
+  const named = fake();
+  named.deps.synced.board = "factory-dev";
+  named.deps.synced.home = "project-acme-factory";
+  assert.equal(todo((await shown(named.deps)).slack!)[0]!.mirror!.command, "npx @vercel/board sync project-acme-factory/rsi slack/vercel:#acme-factory-rsi --scope acme --name factory-dev");
 });
 
-/** Slack connected, its app in no channel yet: the step that links to the channel's line. */
-const uninvited = (channels: () => string | undefined) =>
-  fake({
-    deps: { connect: async () => "app-token", source: sources(channels) },
-    routes: {
-      "https://slack.com/api/auth.test": () => json({ ok: true, team: "Acme", user: "factory" }),
-      "https://slack.com/api/users.conversations": conversations(),
-    },
-  }).deps;
-
-test("the link to the Slack channel follows its line after someone edits channels.ts", async () => {
-  // A factory that added repos above its Slack channels, put another channel first, and wrote its own
-  // in single quotes under a comment that names it.
-  const edited = CHANNELS.replace('  // "acme/web": channel("web"),', '  "acme/web": channel("web"),\n  "acme/api": channel("api"),\n  "acme/docs": channel("docs"),').replace(
-    '  [slackChannel("-rsi")]: channel("rsi"),',
-    `  "#web": channel("web"),\n  // '#factory-rsi' is where the factory updates itself.\n  '#factory-rsi': channel("rsi"),`,
-  );
-  assert.equal(edited.split("\n").length, CHANNELS.split("\n").length + 4);
-  const [href] = links((await shown(uninvited(() => edited))).slack!);
-  assert.match(linked(href!, edited), /^\s*'#factory-rsi': channel\("rsi"\)/);
-  // And not on the line it had before the edit.
-  assert.notEqual(href, links((await shown(uninvited(() => CHANNELS))).slack!)[0]);
+test("a mirror nobody in the Slack channel has accepted says so, with the command they paste there", async () => {
+  const { slack } = await shown(fake({ deps: { syncs: async () => [WAITING] } }).deps);
+  assert.deepEqual(slack!.tasks.map((task) => [task.label, task.done]), [["Mirror `project-factory/rsi` in a Slack channel", true], ["Accept it in `#factory-rsi`", false]]);
+  assert.deepEqual(commands(slack!), ["/vercel board sync accept syn_waiting"]);
+  assert.equal(todo(slack!)[0]!.hint, "Someone in the channel pastes this there.");
+  assert.equal(isDone(slack!), false);
 });
 
-test("a channels.ts that can't be read, or doesn't name the channel on a line, is linked as a file", async () => {
-  assert.deepEqual(links((await shown(uninvited(() => undefined))).slack!), [CHANNELS_URL]);
-  assert.deepEqual(links((await shown(uninvited(() => "export const slackChannels = channelsFromEnv();\n"))).slack!), [CHANNELS_URL]);
-  // A map with no entry has no line of its own: not its comment, not its closing brace.
-  assert.deepEqual(links((await shown(uninvited(() => "export const slackChannels = {\n  // none yet\n};\n"))).slack!), [CHANNELS_URL]);
+test("Slack is done once the mirror of where the factory updates itself runs, whatever else the board mirrors", async () => {
+  const { slack } = await shown(fake({ deps: { syncs: async () => [{ ...RUNNING, id: "syn_web", channel: "project-factory/web", slack: "#web" }, RUNNING] } }).deps);
+  assert.deepEqual(slack!.tasks.map((task) => [task.label, task.done]), [["Mirror `project-factory/rsi` in a Slack channel", true], ["Accept it in `#factory-rsi`", true]]);
+  // Another channel's mirror isn't this one's.
+  const other = await shown(fake({ deps: { syncs: async () => [{ ...RUNNING, channel: "project-factory/web" }] } }).deps);
+  assert.deepEqual(labels(todo(other.slack!)), ["Mirror `project-factory/rsi` in a Slack channel", "Accept it there"]);
+});
+
+test("a mirror that stopped says why, in the board's words, and offers the same Slack channel again", async () => {
+  const stopped: Mirror = { ...RUNNING, state: "paused", reason: "Vercel's Slack app can no longer reach the channel. Once it's back in it, mirror the channel again." };
+  const { slack } = await shown(fake({ deps: { syncs: async () => [{ ...stopped, slack: "#factory-updates" }] } }).deps);
+  assert.deepEqual(labels(todo(slack!)), ["Mirror `project-factory/rsi` in a Slack channel", "Accept it in `#factory-updates`"]);
+  assert.equal(todo(slack!)[0]!.hint, stopped.reason);
+  assert.equal(todo(slack!)[0]!.mirror!.slack, "#factory-updates");
+  // One that runs counts before one that waits, and one that waits before one that stopped: the newest of each.
+  assert.equal(mirrorIn([stopped, WAITING, RUNNING, { ...WAITING, id: "syn_later" }], "project-factory/rsi")?.id, "syn_running");
+  assert.equal(mirrorIn([stopped, WAITING, { ...WAITING, id: "syn_later" }], "project-factory/rsi")?.id, "syn_later");
+  assert.equal(mirrorIn([stopped], "project-factory/web"), null);
+});
+
+test("a board that doesn't say what it mirrors says what it answered, and holds up nothing", async () => {
+  const refused = Object.assign(new Error("This board runs no syncs itself."), { code: "no_managed_sync" });
+  const steps = await shown(fake({ deps: { syncs: async () => Promise.reject(refused) } }).deps);
+  assert.deepEqual(labels(todo(steps.slack!)), ["Couldn't read what the board mirrors in Slack"]);
+  assert.equal(todo(steps.slack!)[0]!.hint, "This board runs no syncs itself.");
+  assert.deepEqual(done(steps), { vercel: true, github: true, slack: false, try: true });
+});
+
+test("the checks read the board's own syncs as mirrors: the Slack ones, each by its Slack channel's name, or its ID when the board kept none", async () => {
+  const sync = { by: "vercel:user:u_ada", createdAt: "2026-11-03T00:00:00.000Z" };
+  const board = {
+    syncs: async () => [
+      { ...sync, id: "syn_1", channel: "project-factory/rsi", source: "slack", slack: { app: "slack/vercel", workspace: "T1", channel: "C1", name: "factory-rsi" }, state: "active" },
+      { ...sync, id: "syn_2", channel: "project-factory/web", source: "slack", slack: { app: "slack/vercel", workspace: "T1", channel: "C2" }, state: "pending", reason: "someone in its Slack channel has to accept it" },
+      // A connector's events come in one way: not a mirror.
+      { ...sync, id: "syn_3", channel: "project-factory/issues", source: "connect", connect: { connector: "jira/acme", service: "jira", raw: true }, state: "active" },
+    ],
+  };
+  assert.deepEqual(await boardDeps(board as never).syncs(), [
+    { id: "syn_1", channel: "project-factory/rsi", slack: "#factory-rsi", state: "active" },
+    { id: "syn_2", channel: "project-factory/web", slack: "C2", state: "pending", reason: "someone in its Slack channel has to accept it" },
+  ]);
 });
 
 test("what's named for the Vercel project follows its name, so two factories on a team don't collide", () => {
@@ -563,14 +578,14 @@ test("what's named for the Vercel project follows its name, so two factories on 
   assert.equal(projectName({ VERCEL_OIDC_TOKEN: jwt({ owner: "acme", project: "web-factory" }) }), "web-factory");
   // Signed out, with nothing to name it for.
   assert.equal(projectName({}), "factory");
-  assert.equal(slackChannel("-rsi", { VERCEL_PROJECT_NAME: "acme-factory" }), "#acme-factory-rsi");
-  // Vercel takes a dot in a project's name and 100 characters. Slack takes neither in a channel's: 80 at most.
-  assert.equal(slackChannel("-rsi", { VERCEL_PROJECT_NAME: "acme.factory" }), "#acme-factory-rsi");
-  assert.equal(slackChannel("-rsi", { VERCEL_PROJECT_NAME: "f".repeat(100) }), `#${"f".repeat(76)}-rsi`);
-  // A board's channel takes no dot either, and 80 characters with what's under it.
+  // Vercel takes a dot in a project's name and 100 characters. A board's channel takes no dot, and 80 characters with what's under it.
   assert.equal(channel(undefined, { VERCEL_PROJECT_NAME: "acme.factory" }), "project-acme-factory");
   assert.equal(channel("web", { VERCEL_PROJECT_NAME: "acme.factory" }), "project-acme-factory/web");
   assert.equal(channel("web", { VERCEL_PROJECT_NAME: "f".repeat(100) }), `project-${"f".repeat(40)}/web`);
+  // The Slack channel the page suggests for one is named as it is, which Slack takes.
+  assert.equal(slackFor(channel("rsi", { VERCEL_PROJECT_NAME: "acme.factory" })), "#acme-factory-rsi");
+  assert.equal(slackFor("project-factory/web"), "#factory-web");
+  assert.equal(slackFor(channel("web", { VERCEL_PROJECT_NAME: "f".repeat(100) })), `#${"f".repeat(40)}-web`);
 });
 
 test("the page where a project keeps its secrets is its own, on its team, from the token it runs with", () => {
@@ -581,105 +596,32 @@ test("the page where a project keeps its secrets is its own, on its team, from t
   assert.equal(envVarsPage(projectOf(jwt({ owner: "acme" }))), null);
 });
 
-/** This checkout's own config as a deployment with `env` loads it: where each repo and Slack channel comes in, and what its agent hears. */
-function configured(env: Record<string, string>): { repos: Record<string, string>; slack: Record<string, string>; hears: string } {
+/** This checkout's own config as a deployment with `env` loads it: where each repo comes in, and what its agent hears. */
+function configured(env: Record<string, string>): { repos: Record<string, string>; hears: string } {
   const script = `
     const { hears } = await import("./app/api/board/[[...path]]/factory.ts");
-    const { repoChannels, slackChannels } = await import("./app/api/board/[[...path]]/channels.ts");
-    console.log(JSON.stringify({ repos: repoChannels, slack: slackChannels, hears }));`;
+    const { repoChannels } = await import("./app/api/board/[[...path]]/channels.ts");
+    console.log(JSON.stringify({ repos: repoChannels, hears }));`;
   const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: new URL("..", import.meta.url), env: { PATH: process.env.PATH, NODE_ENV: "test", ...env }, encoding: "utf8" });
   return JSON.parse(out.trim().split("\n").at(-1)!);
 }
 
-test("this factory's own channels.ts, whatever it has onboarded, brings every repo and Slack channel into a board channel its agent hears, and none another factory's agent hears", () => {
+test("this factory's own channels.ts, whatever it has onboarded, brings every repo into a board channel its agent hears, and none another factory's agent hears", () => {
   // The one test that reads this checkout's config. It names nothing a factory adds, so it holds
   // once repos are onboarded, and fails for one that comes in where the agent wouldn't hear it.
   const git = { VERCEL_GIT_REPO_OWNER: "acme", VERCEL_GIT_REPO_SLUG: "factory" };
-  const into = (config: ReturnType<typeof configured>) => [...new Set([...Object.values(config.repos), ...Object.values(config.slack)])];
+  const into = (config: ReturnType<typeof configured>) => [...new Set(Object.values(config.repos))];
   const acme = configured({ VERCEL_PROJECT_NAME: "acme-factory", ...git });
   assert.equal(acme.hears, "project-acme-factory/");
   // Its own repo, on a deployment from Git, comes into the channel where it changes itself.
   assert.equal(acme.repos["acme/factory"], "project-acme-factory/rsi");
   assert.deepEqual(into(acme).filter((to) => !to.startsWith(acme.hears)), []);
   // The same code as the team's second factory, on a dev server: board channels of its own, none shared.
-  // Nothing here says its Slack channels or connectors differ: a factory may name those itself.
+  // Nothing here says its connector differs: a factory may name that itself.
   const web = configured({ VERCEL_OIDC_TOKEN: jwt({ owner: "acme", project: "web-factory" }), ...git });
   assert.equal(web.hears, "project-web-factory/");
   assert.equal(web.repos["acme/factory"], "project-web-factory/rsi");
   assert.deepEqual(into(web).filter((to) => !to.startsWith(web.hears)), []);
-});
-
-test("a Slack channel that mirrors a repo's channel is said to be that, not the factory's own", async () => {
-  // As the agent leaves it after onboarding acme/web, before anyone invites the app to the new channel.
-  const base = fake().deps.synced;
-  const synced = { ...base, slackChannels: { ...base.slackChannels, "#factory-web": "project-factory/web" } };
-  const routes = (...channels: { id: string; name: string }[]) => ({
-    "https://slack.com/api/auth.test": () => json({ ok: true, team: "Acme", user: "factory" }),
-    "https://slack.com/api/users.conversations": conversations(...channels),
-  });
-  const web = await shown(fake({ deps: { connect: async () => "app-token", synced }, routes: routes({ id: "C2", name: "factory-rsi" }) }).deps);
-  assert.deepEqual(labels(todo(web.slack!)), ["Invite the app to `#factory-web`"]);
-  assert.equal(todo(web.slack!)[0]!.hint, "Where project-factory/web shows in Slack.");
-  // In neither: one task for both, and a line that's true of both.
-  const both = await shown(fake({ deps: { connect: async () => "app-token", synced }, routes: routes({ id: "C1", name: "general" }) }).deps);
-  assert.deepEqual(labels(todo(both.slack!)), ["Invite the app to `#factory-rsi`, `#factory-web`"]);
-  assert.equal(todo(both.slack!)[0]!.hint, "Where the factory's channels show in Slack.");
-});
-
-test("Slack's app in its channel, by name, is done", async () => {
-  const { slack } = await shown(
-    fake({
-      deps: { connect: async () => "app-token" },
-      routes: {
-        "https://slack.com/api/auth.test": () => json({ ok: true, team: "Acme", user: "factory" }),
-        "https://slack.com/api/users.conversations": conversations({ id: "C2", name: "factory-rsi" }),
-      },
-    }).deps,
-  );
-  assert.equal(isDone(slack!), true);
-});
-
-test("a private channel mapped by its ID, which Connect's app can't list, is done once the app can read it", async () => {
-  // Connect's Slack app has groups:history but not groups:read: a private channel never shows in
-  // users.conversations, but reading it works once the app's in it.
-  const base = fake().deps.synced;
-  const synced = { ...base, slackChannels: { ...base.slackChannels, C0PRIVATE: "project-factory/alerts" } };
-  const checked = (history: () => Response) =>
-    fake({
-      deps: { connect: async () => "app-token", synced },
-      routes: {
-        "https://slack.com/api/auth.test": () => json({ ok: true, team: "Acme", user: "factory" }),
-        "https://slack.com/api/users.conversations": conversations({ id: "C2", name: "factory-rsi" }),
-        "https://slack.com/api/conversations.history": history,
-      },
-    });
-  const inside = checked(() => json({ ok: true, messages: [] }));
-  assert.equal(isDone((await shown(inside.deps)).slack!), true);
-  // It asks about that channel alone: the one it found in the list needs no second request.
-  assert.deepEqual(inside.requests.filter((url) => url.includes("conversations.history")), ["https://slack.com/api/conversations.history?channel=C0PRIVATE&limit=1"]);
-  // Outside it, Slack says a private channel isn't there, and a public one that the app isn't in it.
-  for (const error of ["channel_not_found", "not_in_channel"]) {
-    const { slack } = await shown(checked(() => json({ ok: false, error })).deps);
-    assert.deepEqual(labels(todo(slack!)), ["Invite the app to `C0PRIVATE`"]);
-    assert.deepEqual(commands(slack!), ["/invite @factory"]);
-  }
-  // Slack not answering isn't the app being outside: nobody is sent to invite an app that's already in.
-  const { slack } = await shown(checked(() => json({ ok: false, error: "ratelimited" })).deps);
-  assert.deepEqual(labels(todo(slack!)), ["Couldn't ask Slack which channels the app is in"]);
-  assert.match(todo(slack!)[0]!.hint ?? "", /ratelimited/);
-});
-
-test("a channel mapped by its name is looked for in the app's channels only", async () => {
-  // A name isn't an ID Slack can read by, so there's nothing more to ask.
-  const { deps, requests } = fake({
-    deps: { connect: async () => "app-token" },
-    routes: {
-      "https://slack.com/api/auth.test": () => json({ ok: true, team: "Acme", user: "factory" }),
-      "https://slack.com/api/users.conversations": conversations({ id: "C1", name: "general" }),
-    },
-  });
-  assert.deepEqual(labels(todo((await shown(deps)).slack!)), ["Invite the app to `#factory-rsi`"]);
-  assert.deepEqual(requests.filter((url) => url.includes("conversations.history")), []);
 });
 
 /** A reply by this deployment under a profile. */
@@ -719,25 +661,21 @@ test("try says how to open the board in its own step, on this team and by the bo
 
 /** A factory whose README is still the template's, and nothing in its channels yet. */
 const untouched = (more: Partial<Deps> = {}, routes: Routes = {}) => fake({ deps: { messages: async () => [], source: sources(() => CHANNELS, TEMPLATE_README), ...more }, routes });
-const SLACK_ROUTES = (channel: { id: string; name: string }): Routes => ({
-  "https://slack.com/api/auth.test": () => json({ ok: true, team: "Acme", user: "factory" }),
-  "https://slack.com/api/users.conversations": conversations(channel),
-});
 const START = { label: "Start", path: "/api/launcher/first-task" };
 
 test("try offers the factory's first task while its README is still the template's: a button, and where to ask it anything else", async () => {
-  // Slack isn't connected: people ask it things on the board.
+  // Nothing is mirrored in Slack: people ask it things on the board.
   const [first] = todo((await shown(untouched().deps)).try!);
   assert.deepEqual(first, { label: "Give it its first task", done: false, hint: "It makes the README yours. Or ask it anything in project-factory/rsi.", action: START });
-  // Slack is, with its app in the channel.
-  const slack = await shown(untouched({ connect: async () => "app-token" }, SLACK_ROUTES({ id: "C2", name: "factory-rsi" })).deps);
+  // Its channel is, and the mirror runs. One that only waits brings nobody's question in yet.
+  const slack = await shown(untouched({ syncs: async () => [RUNNING] }).deps);
   assert.equal(todo(slack.try!)[0]!.hint, "It makes the README yours. Or ask it anything in #factory-rsi.");
-  // A Slack channel mapped by its ID has no name to say.
-  const byId = untouched({ connect: async () => "app-token" }, SLACK_ROUTES({ id: "C0123ABC", name: "factory-rsi" }));
-  byId.deps.synced.slackChannels = { C0123ABC: "project-factory/rsi" };
-  const mapped = await shown(byId.deps);
-  assert.equal(isDone(mapped.slack!), true);
-  assert.equal(todo(mapped.try!)[0]!.hint, "It makes the README yours. Or ask it anything in project-factory/rsi.");
+  const waiting = await shown(untouched({ syncs: async () => [WAITING] }).deps);
+  assert.equal(todo(waiting.try!)[0]!.hint, "It makes the README yours. Or ask it anything in project-factory/rsi.");
+  // A Slack channel the board kept no name for has no name to say.
+  const byId = await shown(untouched({ syncs: async () => [{ ...RUNNING, slack: "C0123ABC" }] }).deps);
+  assert.equal(isDone(byId.slack!), true);
+  assert.equal(todo(byId.try!)[0]!.hint, "It makes the README yours. Or ask it anything in project-factory/rsi.");
 });
 
 test("the first task isn't offered before the factory can write to its own repo, or once its README is the team's own", async () => {
@@ -818,8 +756,8 @@ test("a team billed for AI Gateway usage, with a negative balance, is ready", as
 const INSPECT = "npx @vercel/board inspect --scope acme";
 
 test("as markdown, the launcher is the page's steps as a checklist, each task with its help under it", async () => {
-  // Everything set up but Slack's app in its channel. The links name no line: channels.ts wasn't read.
-  const result = await setup(uninvited(() => undefined));
+  // Everything set up but Slack, whose mirror waits to be accepted. The links name no line: channels.ts wasn't read.
+  const result = await setup(fake({ deps: { syncs: async () => [WAITING], source: sources(() => undefined) } }).deps);
   assert.equal(
     markdown(result, INSPECT),
     `# Your software factory is running
@@ -841,12 +779,12 @@ Bring it issues, threads, and questions. 3 of 3 steps done, checked on this requ
 
 ## 3. Slack (optional)
 
-- [x] Create a Slack connector
-- [ ] Invite the app to \`#factory-rsi\`
-  Where the factory updates itself. [Change the channel](${CHANNELS_URL})
+- [x] Mirror \`project-factory/rsi\` in a Slack channel
+- [ ] Accept it in \`#factory-rsi\`
+  Someone in the channel pastes this there.
 
   \`\`\`
-  /invite @factory
+  /vercel board sync accept syn_waiting
   \`\`\`
 
 ## 4. Try it (done)

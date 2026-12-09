@@ -3,6 +3,7 @@ import type { Launcher } from "./launcher.ts";
 import { agentPrompt, ago, asksFor, firstTaskLine, shows, waitingLine } from "./markdown.ts";
 import { ONBOARD_PATH } from "./onboard.ts";
 import { duration } from "./overview.ts";
+import { slackFor } from "./project.ts";
 import { headline, isDone, progress, type Step } from "./setup.ts";
 
 // The page's home, as what it shows: one check of the deployment, put into the words and numbers
@@ -33,7 +34,8 @@ export type HomeView = {
     first: { line: string; start: string | null } | null;
     week: Line[];
     pulls: Line[] | null;
-    repos: { repo: string; shows: string }[];
+    /** Each repo with where it shows, and its channel with the Slack channel the page suggests to mirror it in, named as the channel is. */
+    repos: { repo: string; shows: string; mirror: { channel: string; slack: string } }[];
     /** Asking for another repo: where the page posts it, where the factory is asked as people know it, and the repos to suggest. */
     onboard: { path: string; where: string; suggest: string[] };
     /** How many more repos have the GitHub app, in words, and where the app is added to more. */
@@ -78,7 +80,7 @@ function runningView({ overview, repos, ask, first, join }: NonNullable<Launcher
           { label: "Closed", value: String(pulls.closed) },
         ]
       : null,
-    repos: repos.map((repo) => ({ repo: repo.repo, shows: shows(repo) })),
+    repos: repos.map((repo) => ({ repo: repo.repo, shows: shows(repo), mirror: { channel: repo.channel, slack: slackFor(repo.channel) } })),
     onboard: { path: ONBOARD_PATH, where: ask.slack ?? ask.channel, suggest: ask.suggest },
     waiting: waitingLine(ask),
     install: ask.install,

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { MessageView } from "@vercel/board";
-import { initialState, threadsHeld, type State } from "../page/store.ts";
+import type { ManagedSyncView, MessageView } from "@vercel/board";
+import { initialState, mirrorOf, threadsHeld, type State } from "../page/store.ts";
 
-// What this factory's page adds to the board's own, as the sidebar reads it: each channel's latest threads.
+// What this factory's page adds to the board's own, as the sidebar and a channel's header read it:
+// each channel's latest threads, and where its mirror in Slack stands.
 
 const message = (id: string, channel: string, at: string, more: Partial<MessageView> = {}) =>
   ({ id, channel, re: null, text: id, labels: {}, reactions: [], attachments: [], by: { actor: "a", principal: "p", profile: null }, createdAt: `2026-12-08T${at}:00.000Z`, ...more }) as unknown as MessageView;
@@ -27,3 +28,26 @@ test("the sidebar lists each channel's threads by where something was last writt
   assert.deepEqual(ids(threadsHeld(holding(), 5)), {});
 });
 
+const sync = (id: string, channel: string, state: ManagedSyncView["state"], more: Partial<ManagedSyncView> = {}): ManagedSyncView => ({
+  id,
+  channel,
+  source: "slack",
+  slack: { app: "slack/vercel", workspace: "T1", channel: "C1", name: "web" },
+  state,
+  by: "vercel:user:u_ada",
+  createdAt: "2026-12-08T10:00:00.000Z",
+  ...more,
+});
+
+test("a channel's mirror in Slack is the one that runs, else the newest one waiting, else one that stopped", () => {
+  const of = (syncs: ManagedSyncView[] | null, channel = "web") => mirrorOf({ syncs }, channel)?.id;
+  // Nothing read yet, or a board that runs no syncs itself.
+  assert.equal(of(null), undefined);
+  assert.equal(of([]), undefined);
+  assert.equal(of([sync("syn_1", "web", "paused"), sync("syn_2", "web", "pending"), sync("syn_3", "web", "active"), sync("syn_4", "web", "pending")]), "syn_3");
+  assert.equal(of([sync("syn_1", "web", "paused"), sync("syn_2", "web", "pending"), sync("syn_4", "web", "pending")]), "syn_4");
+  assert.equal(of([sync("syn_1", "web", "paused")]), "syn_1");
+  // Another channel's isn't this one's, and a connector's events aren't a mirror.
+  assert.equal(of([sync("syn_1", "docs", "active")]), undefined);
+  assert.equal(of([sync("syn_1", "web", "active", { source: "connect" })]), undefined);
+});

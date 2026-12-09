@@ -250,6 +250,7 @@ export async function boot() {
   void team.actors().then((actors) => set((s) => ({ ...s, actors: { ...Object.fromEntries(actors.map((actor) => [actor.id, actor])), ...s.actors } })), () => {})
   void loadSchemas()
   void loadSchedules()
+  void loadSyncs()
   void loadTasks({ state: 'open', label: [] }).then((listed) => 'cursor' in listed && !listed.more && set((s) => ({ ...s, tasksCounted: true })))
 }
 
@@ -876,6 +877,46 @@ export const cancelTask = (id: string, reason: string) => work(id, () => team.ta
 
 /** Makes the thread `re` roots a task, as it is. */
 export const makeTask = (re: string, options: { needs: string[]; for: string | null }) => work(re, async () => (await team.tasks.create({ re }, options)).task)
+
+// --- mirrors: a channel the board itself syncs with a Slack channel ------------------------
+
+/**
+ * The syncs the board runs itself, in one read: a board keeps a hundred at most. A board that runs
+ * none (a local one, a backend of your own) refuses, and the page then offers no mirror. A read
+ * that fails later leaves what the page already knows.
+ */
+export async function loadSyncs() {
+  try {
+    const syncs = await team.syncs()
+    set((s) => ({ ...s, syncs }))
+  } catch {}
+}
+
+/**
+ * Asks the board to mirror `channel` in a Slack channel, through Vercel's Slack app. It waits there
+ * until someone in the Slack channel accepts it. What the board refuses is thrown, for whoever asked to say.
+ */
+export async function mirror(channel: string, slack: string): Promise<void> {
+  // A sync makes no channel: one nothing was posted in yet is made first, and one that's there is left as it is.
+  if (!state.channels[channel]) {
+    const made = (await team.createChannel(channel)).channel
+    set((s) => (s.channels[made.path] ? s : { ...s, channels: { ...s.channels, [made.path]: made } }))
+  }
+  const sync = await team.createSync({ channel, source: 'slack', slack: { app: 'slack/vercel', channel: slack } })
+  set((s) => ({ ...s, syncs: [...(s.syncs ?? []).filter((known) => known.id !== sync.id), sync] }))
+  // One that wasn't running gives way to the one asked for: the list says which are left.
+  void loadSyncs()
+}
+
+/** Stops a mirror, or takes back one nobody accepted. What it brought in stays. */
+export async function unmirror(id: string) {
+  try {
+    await team.removeSync(id)
+    set((s) => ({ ...s, syncs: (s.syncs ?? []).filter((sync) => sync.id !== id) }))
+  } catch (error) {
+    toast(said(error))
+  }
+}
 
 // --- schemas: what a message's blocks hold -------------------------------------------------
 

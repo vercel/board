@@ -10,7 +10,7 @@ const NOW = new Date("2026-11-10T12:00:00.000Z");
 const INSPECT = "npx @vercel/board inspect --scope acme";
 
 const step = (id: Step["id"], done: boolean, more: Partial<Step> = {}): Step => ({ id, title: id, tasks: [{ label: `do ${id}`, done }], ...more });
-const found = { me: null, recent: [], waiting: null, unmapped: [], install: null, pulls: null, first: null };
+const found = { me: null, recent: [], waiting: null, unmapped: [], install: null, pulls: null, first: null, mirrors: [] };
 const launcher = (result: Setup, running: Launcher["running"] = null): Launcher => ({ result, inspect: INSPECT, origin: "https://factory.acme.dev", local: false, running });
 
 test("while anyone can open the deployment, the home says nothing", () => {
@@ -68,8 +68,9 @@ test("once it runs, the home is what the factory has been doing, in the words th
       { label: "Closed", value: "1" },
     ],
     repos: [
-      { repo: "acme/web", shows: "project-factory/web · #factory-web" },
-      { repo: "acme/factory", shows: "project-factory/rsi" },
+      // Each with its channel, and the Slack channel the page suggests for it: its row is where one is mirrored.
+      { repo: "acme/web", shows: "project-factory/web · #factory-web", mirror: { channel: "project-factory/web", slack: "#factory-web" } },
+      { repo: "acme/factory", shows: "project-factory/rsi", mirror: { channel: "project-factory/rsi", slack: "#factory-rsi" } },
     ],
     onboard: { path: "/api/launcher/onboard", where: "#factory-rsi", suggest: ["acme/api", "acme/docs"] },
     waiting: "2 more have the GitHub app.",

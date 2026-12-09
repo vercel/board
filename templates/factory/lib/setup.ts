@@ -2,7 +2,7 @@ import type { Board, ChannelsPage, MessageView } from "@vercel/board";
 import { byAgent } from "../agent/lib/identity.ts";
 import { FIRST_TASK_LABEL, FIRST_TASK_PATH, firstTask, type FirstTask } from "./first-task.ts";
 import { githubScope, ownRepo } from "./github.ts";
-import { projectOf, type Project } from "./project.ts";
+import { projectOf, slackFor, type Project } from "./project.ts";
 
 // The launcher's steps: each is a short list of tasks, checked from this deployment as it is now.
 // Nothing here writes anything.
@@ -11,10 +11,23 @@ import { projectOf, type Project } from "./project.ts";
 export type Link = { href: string; label: string };
 
 /** What helps do a task: one short line, a link that reads on after it, and the commands to run. */
-export type Help = { hint?: string; link?: Link; commands?: string[]; action?: Action };
+export type Help = { hint?: string; link?: Link; commands?: string[]; action?: Action; mirror?: Offer };
 
 /** Something the page does when asked, with a POST to one of its own routes. */
 export type Action = { label: string; path: string };
+
+/**
+ * A channel the page offers to mirror in Slack: the Slack channel it suggests, which whoever
+ * presses can change, and the command that asks the board for the same from a terminal.
+ */
+export type Offer = { channel: string; slack: string; command: string };
+
+/**
+ * A channel mirrored in a Slack channel by a sync the board runs itself: where it stands, and why
+ * when it isn't running. `slack` is the Slack channel as people write it (`#factory-rsi`), or its
+ * ID when the board kept no name for it.
+ */
+export type Mirror = { id: string; channel: string; slack: string; state: "pending" | "active" | "paused"; reason?: string };
 
 /**
  * One task of a step, named for what to do ("Create a GitHub connector") whether it's done or not. A
@@ -45,9 +58,9 @@ export type Me = { principal: string; can: Record<string, readonly string[]> };
  * which, by name, for the page to suggest, where on GitHub that app is added to more repos (null
  * when its name couldn't be told), the pull requests the factory itself opened in its repos, by
  * where they stand (null when GitHub didn't say), and where its first task stands (null when
- * there's none to offer).
+ * there's none to offer), and the channels the board mirrors in Slack (none when it wasn't asked).
  */
-export type Found = { me: Me | null; recent: MessageView[]; waiting: number | null; unmapped: string[]; install: string | null; pulls: Pulls | null; first: FirstTask };
+export type Found = { me: Me | null; recent: MessageView[]; waiting: number | null; unmapped: string[]; install: string | null; pulls: Pulls | null; first: FirstTask; mirrors: Mirror[] };
 
 /** Pull requests, counted by where they stand: a draft is open, and closed means closed without merging. */
 export type Pulls = { open: number; merged: number; closed: number };
@@ -77,9 +90,8 @@ type Env = Record<string, string | undefined>;
 
 /** What the board syncs, as its route configures it: the checks look for these. */
 export type Synced = {
-  connectors: { github: string; slack: string };
+  connectors: { github: string };
   repoChannels: Record<string, string>;
-  slackChannels: Record<string, string>;
   /** The board's name, or null for the team's default board. */
   board: string | null;
   /** This factory's own channel on the board: it hears that one and the ones under it. */
@@ -105,6 +117,8 @@ export type Deps = {
   messages(query: { channel: string; limit: number }): Promise<MessageView[]>;
   /** The roots of the latest threads in a channel that carry a label, one per thread however many replies it has, the last active last. */
   threads(query: { channel: string; label: string[]; limit: number }): Promise<MessageView[]>;
+  /** The channels the board mirrors in Slack itself, oldest first. One read: a board keeps a hundred syncs at most. */
+  syncs(): Promise<Mirror[]>;
   /** A file of this factory as it was deployed, by its path from the project's root, to link to its lines. Nothing when it can't be read. */
   source(file: string): string | undefined;
 };
@@ -119,9 +133,9 @@ const todo = (label: string, help: Help = {}): Task => ({ label, done: false, ..
 /** Names, as a label carries them. */
 const named = (...names: string[]) => names.map((name) => `\`${name}\``).join(", ");
 
-/** One command that creates a connector for this project and sends its webhooks to the board, from any directory. */
-const createConnector = (service: "github" | "slack", connector: string, project: Project) =>
-  `vercel connect create ${service} --name ${connector.split("/")[1] ?? "factory"} --triggers --trigger-project ${project?.name ?? "<project>"} --trigger-path /api/board/webhooks/${service}${project ? ` --scope ${project.team}` : ""}`;
+/** One command that creates the GitHub connector for this project and sends its webhooks to the board, from any directory. */
+const createConnector = (connector: string, project: Project) =>
+  `vercel connect create github --name ${connector.split("/")[1] ?? "factory"} --triggers --trigger-project ${project?.name ?? "<project>"} --trigger-path /api/board/webhooks/github${project ? ` --scope ${project.team}` : ""}`;
 
 /**
  * A connector that's on this team for another project: Connect refuses this project its tokens, and
@@ -130,11 +144,11 @@ const createConnector = (service: "github" | "slack", connector: string, project
  */
 const taken = (error: unknown) => (error as { code?: string } | null)?.code === "forbidden";
 
-function attach(deps: Deps, service: "github" | "slack", connector: string, project: Project): Task {
+function attach(deps: Deps, connector: string, project: Project): Task {
   return todo(`Attach ${named(connector)} to this project`, {
     hint: "It's on this team for another project.",
     ...sourceLink(deps, FACTORY_FILE, "Use another name", (lines) => lines.findIndex((line) => line.startsWith("export const connectors"))),
-    commands: [`vercel connect attach ${connector} --triggers --trigger-path /api/board/webhooks/${service}${project ? ` --project ${project.name} --scope ${project.team}` : ""}`],
+    commands: [`vercel connect attach ${connector} --triggers --trigger-path /api/board/webhooks/github${project ? ` --project ${project.name} --scope ${project.team}` : ""}`],
   });
 }
 
@@ -167,7 +181,7 @@ const signIn = () => todo("Link this directory, then restart the dev server", { 
 /** Your machine: `vercel env pull` writes VERCEL_ENV=development, so that counts too. */
 export const isLocal = (env: Env) => !env.VERCEL_ENV || env.VERCEL_ENV === "development";
 
-/** The files a person edits, from the project's root: the repos and Slack channels the board syncs, and beside them its connectors. */
+/** The files a person edits, from the project's root: the repos the board brings in, and beside them its connector. */
 export const CHANNELS_FILE = "app/api/board/[[...path]]/channels.ts";
 export const FACTORY_FILE = "app/api/board/[[...path]]/factory.ts";
 
@@ -190,6 +204,10 @@ function sourceLink(deps: Deps, file: string, label: string, find: (lines: strin
 export const inspectCommand = (team: string | undefined, board: string | null) =>
   `npx @vercel/board inspect${team ? ` --scope ${team}` : ""}${board ? ` --name ${board}` : ""}`;
 
+/** The command that asks the board to mirror a channel in a Slack channel, through Vercel's Slack app, as whoever runs it. */
+export const mirrorCommand = (team: string | undefined, board: string | null, channel: string, slack: string) =>
+  `npx @vercel/board sync ${channel} slack/vercel:${slack}${team ? ` --scope ${team}` : ""}${board ? ` --name ${board}` : ""}`;
+
 /** The steps, in order. While strangers can open this deployment, or that can't be told, only how to protect it. */
 export async function setup(deps: Deps): Promise<Setup> {
   const local = isLocal(deps.env);
@@ -204,8 +222,8 @@ export async function setup(deps: Deps): Promise<Setup> {
     }
   }
   const vercel = await vercelStep(deps, local, project);
-  const found: Found = { me: vercel.me, recent: [], waiting: null, unmapped: [], install: null, pulls: null, first: null };
-  const [connected, mirrored] = [githubStep(deps, project, found), slackStep(deps, project)];
+  const found: Found = { me: vercel.me, recent: [], waiting: null, unmapped: [], install: null, pulls: null, first: null, mirrors: [] };
+  const [connected, mirrored] = [githubStep(deps, project, found), slackStep(deps, project, found)];
   const [github, slack, tryIt] = await Promise.all([connected, mirrored, tryStep(deps, project, found, connected, mirrored)]);
   return { open: false, steps: [vercel.step, github, slack, tryIt], found };
 }
@@ -323,8 +341,8 @@ async function githubStep(deps: Deps, project: Project, found: Found): Promise<S
       found.waiting = 0;
       return step("github", [done(CONNECT), todo(INSTALL)]);
     }
-    if (taken(token)) return step("github", [attach(deps, "github", connector, project), todo(INSTALL)]);
-    return step("github", [todo(CONNECT, { commands: [createConnector("github", connector, project)] }), todo(INSTALL)]);
+    if (taken(token)) return step("github", [attach(deps, connector, project), todo(INSTALL)]);
+    return step("github", [todo(CONNECT, { commands: [createConnector(connector, project)] }), todo(INSTALL)]);
   }
   const tasks: Task[] = [done(CONNECT)];
 
@@ -386,78 +404,52 @@ async function githubStep(deps: Deps, project: Project, found: Found): Promise<S
   return counted(step("github", [...tasks, done(write(own))]));
 }
 
-async function slackStep(deps: Deps, project: Project): Promise<Step> {
-  const connector = deps.synced.connectors.slack;
-  const wanted = Object.keys(deps.synced.slackChannels);
-  const CONNECT = "Create a Slack connector";
-  // What the channel is for, and the line that names it, to name another: the entry that starts with
-  // its name in quotes, or the map's first entry, whose name is put together from the project's.
-  const names = (lines: string[]) => {
-    const quoted = lines.findIndex((line) => wanted.some((name) => [`"${name}"`, `'${name}'`].some((key) => line.trimStart().startsWith(key))));
-    if (quoted !== -1) return quoted;
-    const map = lines.findIndex((line) => line.startsWith("export const slackChannels"));
-    const first = map === -1 ? -1 : lines.findIndex((line, i) => i > map && line.trim() !== "" && !line.trimStart().startsWith("//"));
-    return first !== -1 && !lines[first]!.startsWith("}") ? first : -1;
-  };
-  const INVITE = (channels: string[]) => `Invite the app to ${named(...channels)}`;
-  // What the channels are for, in a line: the factory's own, or the ones a repo it works on shows in.
-  const why = (channels: string[]) => {
-    const mirrored = [...new Set(channels.map((name) => deps.synced.slackChannels[name]))];
-    if (mirrored.every((to) => to === `${deps.synced.home}/rsi`)) return "Where the factory updates itself.";
-    return mirrored.length === 1 ? `Where ${mirrored[0]} shows in Slack.` : "Where the factory's channels show in Slack.";
-  };
-  const invite = (channels: string[], command?: string): Task =>
-    todo(INVITE(channels), { hint: why(channels), ...sourceLink(deps, CHANNELS_FILE, "Change the channel", names), ...(command ? { commands: [command] } : {}) });
-  const token = await deps.connect(connector).catch((error: unknown) => error);
-  if (typeof token !== "string") {
-    if (isLocal(deps.env) && !deps.env.VERCEL_OIDC_TOKEN) return step("slack", [todo(CONNECT), invite(wanted)], true);
-    // The board already syncs through this connector, and picks it up within a minute of its attach: no redeploy.
-    if (taken(token)) return step("slack", [attach(deps, "slack", connector, project), invite(wanted)], true);
-    return step("slack", [todo(CONNECT, { commands: [createConnector("slack", connector, project)] }), invite(wanted)], true);
+/** The mirror the checks go by for a channel: the one that runs, else the newest one waiting to be accepted, else one that stopped. */
+export const mirrorIn = (mirrors: Mirror[], channel: string): Mirror | null => {
+  const of = (state: Mirror["state"]) => mirrors.filter((mirror) => mirror.channel === channel && mirror.state === state).at(-1);
+  return of("active") ?? of("pending") ?? of("paused") ?? null;
+};
+
+/**
+ * Where the factory updates itself, mirrored in a Slack channel: a sync the board runs itself,
+ * through Vercel's Slack app, so there's no connector to create and nothing to deploy. Someone asks
+ * for it, on the page or from a terminal, and someone in the Slack channel accepts it there.
+ */
+async function slackStep(deps: Deps, project: Project, found: Found): Promise<Step> {
+  const rsi = `${deps.synced.home}/rsi`;
+  const MIRROR = `Mirror ${named(rsi)} in a Slack channel`;
+  const ACCEPT = (slack?: string) => (slack ? `Accept it in ${named(slack)}` : "Accept it there");
+  const WHY = "Where the factory updates itself.";
+  // Named as the channel is, #factory-rsi for a factory named factory, unless it's asked for again.
+  const offer = (slack = slackFor(rsi)): Offer => ({ channel: rsi, slack, command: mirrorCommand(project?.team, deps.synced.board, rsi, slack) });
+  // The Vercel step says how to open the board: nothing to ask it until then.
+  if (!found.me) return step("slack", [todo(MIRROR, { hint: WHY }), todo(ACCEPT())], true);
+  const read: Mirror[] | Error = await deps.syncs().catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+  if (read instanceof Error) return step("slack", [todo("Couldn't read what the board mirrors in Slack", { hint: message(read) })], true);
+  found.mirrors = read;
+  const mirror = mirrorIn(read, rsi);
+  if (!mirror) return step("slack", [todo(MIRROR, { hint: `${WHY} Vercel's Slack app has to be in the channel.`, mirror: offer() }), todo(ACCEPT())], true);
+  if (mirror.state === "active") return step("slack", [done(MIRROR), done(ACCEPT(mirror.slack))], true);
+  // Nothing syncs until someone in the Slack channel says yes: its content is its members' to share.
+  if (mirror.state === "pending") {
+    return step("slack", [done(MIRROR), todo(ACCEPT(mirror.slack), { hint: "Someone in the channel pastes this there.", commands: [`/vercel board sync accept ${mirror.id}`] })], true);
   }
-  const slack = async <T>(method: string, query = "") => {
-    const response = await deps.fetch(`https://slack.com/api/${method}${query}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
-    const data = (await response.json()) as T & { ok: boolean; error?: string };
-    if (!data.ok) throw Object.assign(new Error(`Slack's ${method}: ${data.error ?? response.status}`), { code: data.error });
-    return data;
-  };
-  const failed = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
-  const unasked = (error: Error) => step("slack", [done(CONNECT), todo("Couldn't ask Slack which channels the app is in", { hint: message(error) })], true);
-  type Checked = [{ team: string; user: string }, { channels: { id: string; name: string }[] }];
-  const checked: Checked | Error = await Promise.all([
-    slack<Checked[0]>("auth.test"),
-    // Public channels only: Connect's Slack app can read those (channels:read), not private ones (groups:read).
-    slack<Checked[1]>("users.conversations", "?types=public_channel&exclude_archived=true&limit=200"),
-  ]).catch(failed);
-  if (checked instanceof Error) return unasked(checked);
-  const [who, mine] = checked;
-  const listed = (name: string) => mine.channels.some((candidate) => candidate.id === name || candidate.name === name.replace(/^#/, ""));
-  // A private channel never shows in that list, so one mapped by its ID is asked about directly:
-  // the app can read it (groups:history) once it's in it. Before, Slack says channel_not_found for
-  // a private channel and not_in_channel for a public one. Anything else is Slack not answering.
-  const outside = (error: unknown) => ["channel_not_found", "not_in_channel"].includes((error as { code?: string }).code ?? "");
-  const readable = (id: string) =>
-    slack("conversations.history", `?channel=${id}&limit=1`).then(
-      () => true,
-      (error: unknown) => (outside(error) ? false : Promise.reject(error)),
-    );
-  const inIt: boolean[] | Error = await Promise.all(wanted.map(async (name) => listed(name) || (/^[CG][A-Z0-9]+$/.test(name) && (await readable(name))))).catch(failed);
-  if (inIt instanceof Error) return unasked(inIt);
-  const missing = wanted.filter((_, index) => !inIt[index]);
-  if (missing.length) return step("slack", [done(CONNECT), invite(missing, `/invite @${who.user}`)], true);
-  return step("slack", [done(CONNECT), done(INVITE(wanted))], true);
+  // It ran, and stopped: the board says why. Asked for again, it's put to the channel again.
+  return step("slack", [todo(MIRROR, { hint: mirror.reason ?? `Its mirror in ${mirror.slack} stopped.`, mirror: offer(mirror.slack) }), todo(ACCEPT(mirror.slack))], true);
 }
 
-/** The Slack channel that mirrors a board channel, by its name. One mapped by its ID has no name to say, so it's none. */
-export const mirrorOf = (slackChannels: Record<string, string>, channel: string): string | null =>
-  Object.keys(slackChannels).find((name) => name.startsWith("#") && slackChannels[name] === channel) ?? null;
+/** The Slack channel a board channel is mirrored in, as people write it, while its mirror runs. One the board kept no name for has none to say. */
+export const mirrorOf = (mirrors: Mirror[], channel: string): string | null => {
+  const mirror = mirrorIn(mirrors, channel);
+  return mirror?.state === "active" && mirror.slack.startsWith("#") ? mirror.slack : null;
+};
 
-/** A repo the factory works on, and where it shows: its board channel, and the Slack channel that mirrors it, when one does by name. */
+/** A repo the factory works on, and where it shows: its board channel, and the Slack channel that mirrors it, when one does. */
 export type Listed = { repo: string; channel: string; slack: string | null };
 
 /** The repos the board brings in, in the map's order, each with where it shows. */
-export const reposOf = ({ repoChannels, slackChannels }: Pick<Synced, "repoChannels" | "slackChannels">): Listed[] =>
-  Object.entries(repoChannels).map(([repo, channel]) => ({ repo, channel, slack: mirrorOf(slackChannels, channel) }));
+export const reposOf = (repoChannels: Record<string, string>, mirrors: Mirror[]): Listed[] =>
+  Object.entries(repoChannels).map(([repo, channel]) => ({ repo, channel, slack: mirrorOf(mirrors, channel) }));
 
 /**
  * Whether the GitHub app is on a repo no channel brings in yet, as far as the checks read: its name
@@ -480,8 +472,8 @@ export type Asked = ({ onboarded: true } & Listed) | { repo: string; onboarded: 
  * answers people who aren't on the team, from GitHub and Slack, and a thread about one repo has no
  * business with the others' names.
  */
-export function stepsView({ steps, found }: Extract<Setup, { open: false }>, synced: Pick<Synced, "repoChannels" | "slackChannels">, repo: string | null = null) {
-  const onboarded = reposOf(synced);
+export function stepsView({ steps, found }: Extract<Setup, { open: false }>, { repoChannels }: Pick<Synced, "repoChannels">, repo: string | null = null) {
+  const onboarded = reposOf(repoChannels, found.mirrors);
   const about = (name: string): Asked => {
     const listed = onboarded.find((entry) => entry.repo.toLowerCase() === name.toLowerCase());
     if (listed) return { onboarded: true, ...listed };
@@ -522,9 +514,9 @@ async function tryStep(deps: Deps, project: Project, found: Found, github: Promi
     const started = await deps.threads({ channel: rsi, label: [FIRST_TASK_LABEL], limit: 1 }).catch(() => []);
     found.first = firstTask(deps.source("README.md"), started) ?? "offer";
   }
-  // In Slack once its channel is mirrored there.
-  const mirror = mirrorOf(deps.synced.slackChannels, rsi);
-  const where = mirror && isDone(await slack) ? mirror : rsi;
+  // In Slack once its channel is mirrored there: the Slack step reads the board's mirrors.
+  await slack;
+  const where = mirrorOf(found.mirrors, rsi) ?? rsi;
   const start: Help =
     found.first === "offer"
       ? { hint: `It makes the README yours. Or ask it anything in ${where}.`, action: { label: "Start", path: FIRST_TASK_PATH } }
@@ -533,7 +525,7 @@ async function tryStep(deps: Deps, project: Project, found: Found, github: Promi
 }
 
 /** What the checks ask the board, as this deployment. */
-export const boardDeps = (board: Board): Pick<Deps, "me" | "messages" | "threads"> => ({
+export const boardDeps = (board: Board): Pick<Deps, "me" | "messages" | "threads" | "syncs"> => ({
   me: async () => {
     const { principal, can } = await board.me();
     return { principal, can };
@@ -548,6 +540,11 @@ export const boardDeps = (board: Board): Pick<Deps, "me" | "messages" | "threads
       .slice(-limit);
   },
   threads: async (query) => (await board.threads(query)).threads.map((thread) => thread.message),
+  // The syncs the board runs itself: the Slack ones are mirrors. A connector's events aren't.
+  syncs: async () =>
+    (await board.syncs()).flatMap(({ id, channel, source, slack, state, reason }): Mirror[] =>
+      source === "slack" && slack ? [{ id, channel, slack: slack.name ? `#${slack.name}` : slack.channel, state, ...(reason ? { reason } : {}) }] : [],
+    ),
 });
 
 /** The channels of a tree, `project-factory/`: `project-factory` and every one under it, page by page. */
@@ -565,7 +562,7 @@ async function channelsIn(board: Board, tree: string): Promise<string[]> {
 }
 
 /** The checks' real dependencies, loaded only when the launcher runs. */
-export async function liveDeps(board: Pick<Deps, "me" | "messages" | "threads">, synced: Synced): Promise<Deps> {
+export async function liveDeps(board: Pick<Deps, "me" | "messages" | "threads" | "syncs">, synced: Synced): Promise<Deps> {
   const [{ getVercelOidcToken }, { getToken }, { gateway }, { readFileSync }, { join }] = await Promise.all([
     import("@vercel/oidc"),
     import("@vercel/connect"),
@@ -583,6 +580,7 @@ export async function liveDeps(board: Pick<Deps, "me" | "messages" | "threads">,
     me: board.me,
     messages: board.messages,
     threads: board.threads,
+    syncs: board.syncs,
     // next.config.ts keeps the files the launcher links to in every route's function.
     source: (file) => {
       try {

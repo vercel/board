@@ -1,4 +1,4 @@
-import { repoChannels, slackChannels } from "@/app/api/board/[[...path]]/factory";
+import { repoChannels } from "@/app/api/board/[[...path]]/factory";
 import { check } from "@/lib/launcher";
 import { repoName } from "@/lib/onboard";
 import { stepsView } from "@/lib/setup";
@@ -16,5 +16,5 @@ export async function GET(request: Request): Promise<Response> {
   const asked = new URL(request.url).searchParams.get("repo");
   const repo = asked === null ? null : repoName(asked);
   if (asked !== null && !repo) return Response.json({ error: { code: "bad_repo", message: "name a repo as GitHub writes it: owner/repo" } }, { status: 400 });
-  return Response.json(stepsView(result, { repoChannels, slackChannels }, repo));
+  return Response.json(stepsView(result, { repoChannels }, repo));
 }

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { HomeView, Line } from "@/lib/home";
 import { Action } from "./action";
 import { Copy } from "./copy";
+import { MirrorMark } from "./mirror";
 import { Onboard } from "./onboard";
 
 /** A command, or a line to send, on one line beside its copy button. */
@@ -58,6 +59,7 @@ export function Overview({ running: { first, week, pulls, repos, onboard, waitin
             <li key={repo.repo}>
               {repo.repo}
               <span>{repo.shows}</span>
+              <MirrorMark {...repo.mirror} />
             </li>
           ))}
         </ul>

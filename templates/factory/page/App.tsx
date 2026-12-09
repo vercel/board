@@ -8,6 +8,7 @@ import { Feed, Toasts } from './feed.tsx'
 import { Jump, useJump } from './jump.tsx'
 import { Divider, Messages, Pendings, type RowOptions } from './message.tsx'
 import { here, Link, mountAt, navigate, route, useLocation, useNow, useTypeToFocus, withHome, type Where } from './nav.tsx'
+import { Mirror, useMirrors } from './mirror.tsx'
 import { notifyMentions } from './notify.ts'
 import { Settings } from './settings.tsx'
 import { Sidebar } from './sidebar.tsx'
@@ -177,6 +178,7 @@ export function App({ team, base = '', shared = false, home: Home }: { team: Boa
   const [naming, setNaming] = useState(board.needsName)
   // Mentions of you notify from the first live event on.
   useEffect(() => notifyMentions(), [])
+  useMirrors(state)
   useEffect(() => {
     if (!naming) board.boot().catch((error: Error) => setFailed(error.message))
   }, [naming])
@@ -416,6 +418,7 @@ function Channel(props: { channel: string; state: State; options: RowOptions; kn
         live={state.live}
         lead={props.lead}
       >
+        <Mirror channel={channel} state={state} />
         <FollowToggle what={{ channel }} state={state} />
         <FilterControls filters={props.filters} />
       </Header>

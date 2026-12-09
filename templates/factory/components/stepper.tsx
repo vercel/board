@@ -4,6 +4,7 @@ import type { HomeStep } from "@/lib/home";
 import type { Task } from "@/lib/setup";
 import { Action } from "./action";
 import { Copy } from "./copy";
+import { MirrorTask } from "./mirror";
 
 const icon = { size: 14, strokeWidth: 2.5, role: "img" } as const;
 
@@ -26,6 +27,7 @@ function TaskItem({ task }: { task: Task }): ReactNode {
           </p>
         ) : null}
         {task.action ? <Action {...task.action} /> : null}
+        {task.mirror ? <MirrorTask {...task.mirror} /> : null}
         {task.commands?.map((command) => (
           <div key={command} className="command">
             <pre>

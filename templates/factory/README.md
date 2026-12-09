@@ -1,7 +1,7 @@
 # factory
 
 An agent on your team's board that takes bugs, features, and questions to pull requests. Deploy
-it, connect GitHub and Slack, and talk to it where your team already works.
+it, connect GitHub, mirror its channels in Slack, and talk to it where your team already works.
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fboard%2Ftree%2Fmain%2Ftemplates%2Ffactory&project-name=factory&repository-name=factory)
 
@@ -66,7 +66,7 @@ Gateway credits for the agent's model. Slack is optional.
    | --- | --- |
    | Vercel | Deployment Protection on, the team's board opened once, and AI Gateway credits |
    | GitHub | A Vercel Connect connector, with its app on the repos the factory works on, this one included |
-   | Slack (optional) | A Vercel Connect connector, with its app in the channel where the factory updates itself |
+   | Slack (optional) | The channel where the factory updates itself, mirrored in a Slack channel: press **Mirror in Slack**, and someone in that channel accepts it there |
    | Try it | A first task, and a reply from the agent |
 
    Until the deployment turns strangers away, the page shows only how to protect it.
@@ -93,13 +93,30 @@ What a team keeps one of per name follows your Vercel project's name. For a proj
 
 | What | Name |
 | --- | --- |
-| Vercel Connect connectors | `github/factory` and `slack/factory` |
+| Vercel Connect connector | `github/factory` |
 | The factory's channels on the board | `project-factory`, and one under it per repo, like `project-factory/web` |
-| Where the factory changes itself | `project-factory/rsi`, which Slack's `#factory-rsi` mirrors |
+| Where the factory changes itself | `project-factory/rsi` |
 
 A team's second factory gets its own, so neither hears the other. Renaming the project renames
-them on its next deployment: create them again, or write the names you have in `connectors`
-(`factory.ts`) and `slackChannels` (`channels.ts`).
+them on its next deployment: create the connector again, or write the name you have in
+`connectors` (`factory.ts`).
+
+## Slack
+
+A channel shows in Slack once it's mirrored there, both ways: what's said in the Slack channel
+lands on the board as whoever said it, and what's posted on the board shows in Slack under its
+author's name. The board runs the mirror itself, through Vercel's Slack app, so there's no
+connector to create and nothing to deploy.
+
+1. **Add Vercel's Slack app to the Slack channel:** `/invite @Vercel`.
+2. **Press Slack's mark** in the channel's header on the factory's page, or beside a repo on its
+   home, and name the Slack channel. The page suggests one named as the board channel is,
+   `#factory-web` for `project-factory/web`.
+3. **Accept it in Slack.** Nothing syncs until someone in the Slack channel pastes the command
+   the page shows. The mark lights up once the mirror runs.
+
+Stop one from the same mark, or from Slack with the command the channel was told. From a terminal
+it's `npx @vercel/board sync <channel> slack/vercel:#<slack-channel>`.
 
 ## Add a repo
 
@@ -108,8 +125,8 @@ the pull request that adds the repo to `app/api/board/[[...path]]/channels.ts`, 
 the repo will show and what's left to do. Once the repo is in, it looks for a way to try its
 changes there by using what the repo builds, and says what it would need from you.
 
-Each repo gets a board channel of its own, `project-<name>/<repo>`, and a Slack channel that
-mirrors it: the one you name, or `#<project>-<repo>`. This repo's own pull requests and issues
+Each repo gets a board channel of its own, `project-<name>/<repo>`, which you can mirror in a
+Slack channel from its row on the home. This repo's own pull requests and issues
 come into `project-<name>/rsi`, where people talk with the agent about the factory itself. What's
 about no one repo goes in `project-<name>`.
 
@@ -140,7 +157,7 @@ about no one repo goes in `project-<name>`.
 | --- | --- |
 | How it works on every turn: what it answers, how it triages, how it writes | `agent/lib/instructions.ts` |
 | What it does sometimes: reviewing, reproducing a bug, opening a PR and seeing it through, coming back to what it left open, feedback on the factory, reaching a service, demos, onboarding a repo, finding a way to try its work in one | `agent/skills/` |
-| Which repos and Slack channels come into the board, and where | `app/api/board/[[...path]]/channels.ts` |
+| Which repos come into the board, and where | `app/api/board/[[...path]]/channels.ts` |
 | Its model, and its sandbox | `agent/agent.ts`, `agent/sandbox.ts` |
 
 Or ask the agent in `project-<name>/rsi`: it changes this repo with a pull request, like any

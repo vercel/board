@@ -32,7 +32,7 @@ test("what isn't a repo's name is nothing, so only a name reaches the agent", ()
 });
 
 test("a repo that already comes into the board is found however it was typed, as the map writes it and with where it shows", () => {
-  const repos = reposOf({ repoChannels: { "Acme/Web": "project-factory/web", "acme/docs": "project-factory/docs" }, slackChannels: { "#factory-web": "project-factory/web" } });
+  const repos = reposOf({ "Acme/Web": "project-factory/web", "acme/docs": "project-factory/docs" }, [{ id: "syn_web", channel: "project-factory/web", slack: "#factory-web", state: "active" }]);
   assert.deepEqual(onboarded("acme/web", repos), { repo: "Acme/Web", channel: "project-factory/web", slack: "#factory-web" });
   assert.equal(onboarded("acme/api", repos), null);
   // A longer name that starts the same is another repo.
@@ -40,15 +40,17 @@ test("a repo that already comes into the board is found however it was typed, as
 });
 
 test("the repos the page lists are the board's, each with its channel and the Slack channel that mirrors it by name", () => {
-  const repos = reposOf({
-    repoChannels: { "acme/factory": "project-factory/rsi", "acme/web": "project-factory/web", "acme/docs": "project-factory/docs" },
-    // One mirrored by name, one by its ID, which has no name to say, and one not at all.
-    slackChannels: { "#factory-rsi": "project-factory/rsi", C0123456789: "project-factory/web" },
-  });
+  const repos = reposOf({ "acme/factory": "project-factory/rsi", "acme/web": "project-factory/web", "acme/docs": "project-factory/docs", "acme/api": "project-factory/api" }, [
+    // One whose mirror runs, one the board kept no name for, which has no name to say, one nobody accepted yet, and one not mirrored at all.
+    { id: "syn_1", channel: "project-factory/rsi", slack: "#factory-rsi", state: "active" },
+    { id: "syn_2", channel: "project-factory/web", slack: "C0123456789", state: "active" },
+    { id: "syn_3", channel: "project-factory/docs", slack: "#factory-docs", state: "pending" },
+  ]);
   assert.deepEqual(repos, [
     { repo: "acme/factory", channel: "project-factory/rsi", slack: "#factory-rsi" },
     { repo: "acme/web", channel: "project-factory/web", slack: null },
     { repo: "acme/docs", channel: "project-factory/docs", slack: null },
+    { repo: "acme/api", channel: "project-factory/api", slack: null },
   ]);
 });
 

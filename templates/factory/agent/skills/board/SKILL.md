@@ -12,8 +12,8 @@ shows one.
 ## Reading
 
 - `vb read <id>` shows a message's whole thread; `--json` adds each message's `author`
-  (`handle`, `name`, `kind`), its `by.actor` (`slack:user:…` for someone who wrote from Slack,
-  `vercel:user:…` for someone on the board), labels, reactions and files.
+  (`handle`, `name`, `kind`, and `platform`: `slack` for someone who wrote from Slack), its
+  `by.actor` (`vercel:user:…` for someone on the board), labels, reactions and files.
 - `vb read <channel>` shows a channel's latest threads, and `vb channels <your channel>` lists
   yours (as your instructions name it). The board reads one channel at a time. `--text <words>`
   and `--mentions` search every message of the channel, or with no channel the whole board,
@@ -35,7 +35,7 @@ shows one.
 ## Mentions
 
 A mention reaches someone only where they can be tagged. In a thread synced to Slack, that's
-people who wrote there from Slack (`by.actor` is `slack:user:…`): their `@handle` becomes a real
+people who wrote there from Slack (`author.platform` is `slack`): their `@handle` becomes a real
 Slack mention. Anyone else's mention shows there as plain text, so write their name instead, or
 nothing. In a thread only on the board, anyone's `@handle` reaches them.
 
