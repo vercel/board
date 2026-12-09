@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ManagedSyncView, MessageView } from "@vercel/board";
-import { initialState, itemKind, mirrorOf, threadsHeld, type State } from "../page/store.ts";
+import type { InboxItemView, ManagedSyncView, MessageView } from "@vercel/board";
+import { inboxRows, initialState, itemKey, itemKind, mirrorOf, threadsHeld, type State } from "../page/store.ts";
 import { flat } from "../page/words.ts";
 
 // What this factory's page adds to the board's own, as the sidebar and a channel's header read it:
@@ -68,4 +68,20 @@ test("what a row shows of a message is its words on one run, whatever lines they
   // A `#` that isn't a heading's is the text's own.
   assert.equal(flat("see #428 and\n#429"), "see #428 and #429");
   assert.equal(flat(" \n "), "");
+});
+
+test("an item opened from the unread ones stays among them while it's open, though opening read it", () => {
+  const item = (thread: string, unread: number, at: string, more: Partial<InboxItemView> = {}) =>
+    ({ reader: "u_ada", thread, message: null, unread, snoozed: null, at: `2026-12-08T${at}:00.000Z`, ...more }) as unknown as InboxItemView;
+  const items = [item("msg_a", 0, "12:02"), item("msg_b", 1, "12:01"), item("msg_c", 0, "12:00"), item("msg_d", 0, "11:59", { snoozed: "2026-12-10T00:00:00.000Z" })];
+  const state: State = { ...initialState, inbox: { ...initialState.inbox, reader: "u_ada", items: Object.fromEntries(items.map((one) => [itemKey(one), one])) } };
+  const now = Date.parse("2026-12-08T12:05:00.000Z");
+  const unread = (open: { thread: string; message: string | null } | null) => inboxRows(state, "unread", now, open).map((row) => row.thread);
+  assert.deepEqual(unread(null), ["msg_b"]);
+  // The one that's open, where it was in the list: the others it read before aren't back.
+  assert.deepEqual(unread({ thread: "msg_a", message: null }), ["msg_a", "msg_b"]);
+  assert.deepEqual(unread({ thread: "msg_c", message: null }), ["msg_b", "msg_c"]);
+  // One that's snoozed is in its own list, open or not, and the other lists take nothing from what's open.
+  assert.deepEqual(unread({ thread: "msg_d", message: null }), ["msg_b"]);
+  assert.deepEqual(inboxRows(state, "read", now, { thread: "msg_b", message: null }).map((row) => row.thread), ["msg_a", "msg_c"]);
 });

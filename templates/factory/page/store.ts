@@ -995,11 +995,13 @@ export const snoozedAt = (item: InboxItemView, now: number) => item.snoozed !== 
 const byArrival = (a: Pick<InboxItemView, 'at' | 'thread'>, b: Pick<InboxItemView, 'at' | 'thread'>) => Date.parse(b.at) - Date.parse(a.at) || (a.thread < b.thread ? 1 : -1)
 
 /** One of the inbox's lists as the board orders it: the item something last arrived in first. */
-export function inboxRows(state: State, list: InboxList, now: number): InboxItemView[] {
+export function inboxRows(state: State, list: InboxList, now: number, open: Pick<InboxItemView, 'thread' | 'message'> | null = null): InboxItemView[] {
   const { reader, items } = state.inbox
+  // Opening an item reads it. Opened from the unread ones, it stays among them while it's open: `open` is that item.
+  const stays = (item: InboxItemView) => open !== null && list === 'unread' && item.thread === open.thread && item.message === open.message
   return Object.values(items)
     .filter((item) => item.reader === reader && snoozedAt(item, now) === (list === 'snoozed'))
-    .filter((item) => (list === 'unread' ? item.unread > 0 : list === 'read' ? item.unread === 0 : true))
+    .filter((item) => (list === 'unread' ? item.unread > 0 || stays(item) : list === 'read' ? item.unread === 0 : true))
     .sort(byArrival)
 }
 
