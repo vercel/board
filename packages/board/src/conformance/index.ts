@@ -596,6 +596,13 @@ async function aboveAndUnder(ctx: Context, word: string) {
   return { ...made, said, labels, upper, lower }
 }
 
+/** Takes out of a reader's inbox the items of the run's own threads that a task of its brought there: nothing, where the board keeps none or the inbox isn't theirs to read. */
+async function leaveTasks(reader: Board, posted: readonly string[]) {
+  const own = new Set(posted)
+  const page = await reader.inbox.items({ limit: 500 }).catch(() => null)
+  for (const item of page?.items ?? []) if (item.message === null && own.has(item.thread)) await reader.inbox.remove(item.thread).catch(() => {})
+}
+
 /** That each claim that lost a race was told the task is claimed. */
 function lostRace(racing: PromiseSettledResult<unknown>[]) {
   for (const result of racing) {
@@ -2080,15 +2087,20 @@ const CHECKS: Check[] = [
       if (assignee.principal !== ctx.me.principal) return "this handle's profiles are principals of their own, so none is its principal's actor"
       if (assignee.actor === ctx.me.actor) return 'this credential writes as one actor only, so no other actor of its principal can try'
       const { task: root } = await task(ctx, 'conformance: a task for one profile', { for: assignee.actor })
-      same(root.task?.for, assignee.actor, 'who the task is for')
-      await rejects(ctx.board.tasks.claim(root.id), 409, 'task_assigned', 'claiming a task assigned to another actor')
-      const claim = await fixer.tasks.claim(root.id, { lease: 60 })
-      same(claim.task.task?.claim?.actor, assignee.actor, 'who holds it')
-      await claim.release()
-      // Back in the pool, anyone who may claims it.
-      same((await ctx.board.tasks.assign(root.id, null)).task?.for, null, 'who the task is for, back in the pool')
-      await (await ctx.board.tasks.claim(root.id, { lease: 60 })).release()
-      await rejects(ctx.board.tasks.assign(root.id, 'conformance:not-an-actor-of-its-owner'), 400, 'invalid_request', "assigning a task to an actor that isn't its owner's")
+      try {
+        same(root.task?.for, assignee.actor, 'who the task is for')
+        await rejects(ctx.board.tasks.claim(root.id), 409, 'task_assigned', 'claiming a task assigned to another actor')
+        const claim = await fixer.tasks.claim(root.id, { lease: 60 })
+        same(claim.task.task?.claim?.actor, assignee.actor, 'who holds it')
+        await claim.release()
+        // Back in the pool, anyone who may claims it.
+        same((await ctx.board.tasks.assign(root.id, null)).task?.for, null, 'who the task is for, back in the pool')
+        await (await ctx.board.tasks.claim(root.id, { lease: 60 })).release()
+        await rejects(ctx.board.tasks.assign(root.id, 'conformance:not-an-actor-of-its-owner'), 400, 'invalid_request', "assigning a task to an actor that isn't its owner's")
+      } finally {
+        // A task assigned to a profile reaches its inbox, where the board keeps one: the inbox checks read as the same profile, and find it as they left it.
+        await fixer.inbox.remove(root.id).catch(() => {})
+      }
     },
   },
   {
@@ -2602,6 +2614,47 @@ const CHECKS: Check[] = [
         same(threads(await pages({ label: { ...ctx.labels, 'conformance-none': 'yes' } })).length, 0, 'the items whose thread has a label none has')
       } finally {
         await leaveInbox(reader, roots.map((root) => root.id))
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: "puts a task in the inbox of whoever follows its thread when it waited and turns ready, and of who it's assigned to, with nothing posted",
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor, principal } = inbox
+      // A board that keeps no tasks says so first.
+      const { task: first } = await task(ctx, 'conformance: a task another waits for')
+      const { task: waits } = await task(ctx, 'conformance: a task that waits for it', { needs: [first.id] })
+      const brought = [waits.id]
+      const made: string[] = []
+      try {
+        // Its reader follows the thread by asking: nothing in it was written to them.
+        await reader.inbox.follow({ thread: waits.id })
+        check(!(await inboxItem(reader, waits.id)), "a thread its reader follows shouldn't be in their inbox before anything arrives in it")
+        await (await ctx.board.tasks.claim(first.id, { lease: 60 })).complete()
+        const ready = await arrives(ctx, reader, waits.id, (found) => found.unreadTask === 'ready', `#${waits.id}, a task that waited and turned ready, should be in the inbox of who follows its thread, as ready`)
+        check(ready.reasons.includes('thread'), `its reasons should include thread, got ${show(ready.reasons)}`)
+        same(ready.unread, 0, 'how many messages are unread in an item only its task reached')
+        same(ready.unreadFrom, null, 'where its unread messages start')
+        same(ready.first.task?.state, 'ready', "its first message's task")
+        check(await inboxItem(reader, waits.id, { unread: true }), 'an item whose task turned ready should be among the unread ones')
+        same((await reader.inbox.mark(waits.id)).unreadTask, null, 'what its task did, once its item is read')
+        check(!(await inboxItem(reader, waits.id, { unread: true })), "an item read since its task turned ready shouldn't be among the unread ones")
+        if (principal !== ctx.me.principal) return "this handle's profiles are principals of their own, so no task of its own is for one"
+        // Assigned to its reader, by the run: theirs, though they follow nothing there.
+        const { task: given } = await task(ctx, 'conformance: a task for a profile', { for: actor })
+        brought.push(given.id)
+        const assigned = await arrives(ctx, reader, given.id, (found) => found.unreadTask === 'assigned', `#${given.id}, a task assigned to a profile, should be in its inbox, as assigned`)
+        check(assigned.reasons.includes('task'), `its reasons should include task, got ${show(assigned.reasons)}`)
+        same(assigned.unread, 0, 'how many messages are unread in an item only its task reached')
+        // What a reader does adds nothing: a task they make for themselves isn't news to them.
+        const own = await reader.tasks.create(ctx.channel, { text: 'conformance: a task its reader makes for itself', labels: ctx.labels, noSync: true, for: actor })
+        made.push(own.task.id)
+        check(!(await inboxItem(reader, own.task.id)), "a task its reader assigned to itself shouldn't be in their inbox")
+      } finally {
+        await leaveInbox(reader, [...brought, ...made], made)
       }
     },
   },
@@ -3681,6 +3734,8 @@ export async function conformance(board: Board, options: ConformanceOptions = {}
       }
     }
   } finally {
+    // What the run's own tasks brought to an inbox goes first: one that turned ready reached the run, which follows what it posts, and one for its profile reached that.
+    for (const reader of [board, board.as('conformance')]) await leaveTasks(reader, ctx.posted)
     // What it posted goes, replies first. A failure here leaves a tombstone short, not a wrong report.
     for (const id of [...ctx.posted].reverse()) await board.delete(id).catch(() => {})
   }
