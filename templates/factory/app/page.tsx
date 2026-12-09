@@ -7,7 +7,9 @@ import { check } from "@/lib/launcher";
 import { asDeployment, isClosed, team } from "@/lib/reach";
 
 // Every path is the page's: it reads the address bar and finds its own way from there. `/` is the
-// factory's home, and the rest is its team's board.
+// factory's home, and the rest is its team's board, which app/[...path] hands to this same page.
+// The home is a route of its own, not the first match of an optional catch-all: deployed on
+// Vercel, `/` under one answered a server error while every other path loaded.
 
 // Every load checks that this deployment still turns strangers away.
 export const dynamic = "force-dynamic";
