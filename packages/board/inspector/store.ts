@@ -480,14 +480,15 @@ export const asksMirrors = (me: Pick<Me, 'principal'>): boolean => !me.principal
 const word = (text: string) => (/^[\w./:#@-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`)
 
 /**
- * The command that asks for a channel's mirror from a terminal, as whoever runs it, on the board the
- * page shows: its team and its name, as the board says them. With no Slack channel named yet, where
- * its name goes.
+ * The commands that ask for a channel's mirror from a terminal, as whoever runs them, on the board
+ * the page shows: its team and its name, as the board says them. A sync makes no channel, so one
+ * that isn't `there` yet is made first. With no Slack channel named yet, where its name goes.
  */
-export function mirrorCommand(discovery: Pick<Discovery, 'team_id' | 'name'> | null, channel: string, slack: string): string {
+export function mirrorCommands(discovery: Pick<Discovery, 'team_id' | 'name'> | null, channel: string, slack: string, there = true): string[] {
   const named = slack.trim().replace(/^#?/, '#')
   const on = `${discovery?.team_id ? ` --scope ${word(discovery.team_id)}` : ''}${discovery?.name ? ` --name ${word(discovery.name)}` : ''}`
-  return `npx @vercel/board sync ${word(channel)} ${named === '#' ? 'slack/vercel:#<slack-channel>' : word(`slack/vercel:${named}`)}${on}`
+  const sync = `npx @vercel/board sync ${word(channel)} ${named === '#' ? 'slack/vercel:#<slack-channel>' : word(`slack/vercel:${named}`)}${on}`
+  return there ? [sync] : [`npx @vercel/board channels create ${word(channel)}${on}`, sync]
 }
 
 /**
