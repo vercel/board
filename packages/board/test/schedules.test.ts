@@ -2,6 +2,7 @@ import { createServer } from 'experimental-a2/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SCHEDULES_SESSION, schedulesContract } from '../src/contract/contract.ts'
 import { memory } from '../src/store/memory.ts'
+import { foldSchedules, type SchedulesState } from '../src/server/schedules.ts'
 import type { Middleware } from '../src/server/middleware.ts'
 import { BOARD_URL, caller, deploymentToken, personToken, PROJECT_ID, testBoard, workflowToken } from './harness.ts'
 import { fakeQueue } from './queue.ts'
@@ -721,4 +722,21 @@ describe('scheduled messages on behalf of a person', () => {
     expect((await ada({ 'x-board-can': 'dev=read,post' })('POST', `/schedules/${ops}/cancel`, {})).status).toBe(404)
     expect(await listed('onBehalfOf=me')).toEqual([again, ops])
   })
+
+  it("are found and canceled by their person when an earlier release's fold of the schedules, which drops whom they run for, is cached", async () => {
+    const { board, root } = await setup()
+    const made = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), { 'x-board-on-behalf-of': ADA })('POST', '/schedules', { re: root.id, text: 'check in', in: '1h' })
+    // What a deployment on the last release caches: its fold, which kept no onBehalfOf, under its reducer's name.
+    const session = `board-schedules\u001f${SCHEDULES_SESSION}`
+    const events = await board.store.log.read(session)
+    const before = events.reduce((state, event) => foldSchedules(state, event as never), { byId: {}, takeover: null } as SchedulesState)
+    for (const schedule of Object.values(before.byId)) delete (schedule as { onBehalfOf?: unknown }).onBehalfOf
+    await board.store.log.putSnapshots(session, 'board.schedules.v2', [{ index: events.at(-1)!.index, state: before }])
+    // The next deployment, on the same store, reads the schedules from there.
+    const next = testBoard({ store: board.store, scheduler: fakeQueue().scheduler })
+    const ada = fresh(next.fetch, 'u_ada', { 'x-board-can': '*=read,post' })
+    expect((await ada('GET', '/schedules?onBehalfOf=me')).body.schedules.map((listed: { id: string; onBehalfOf: string | null }) => [listed.id, listed.onBehalfOf])).toEqual([[made.body.schedule.id, ADA]])
+    expect((await ada('POST', `/schedules/${made.body.schedule.id}/cancel`, {})).body.canceled).toBe(true)
+  })
 })
+

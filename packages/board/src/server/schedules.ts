@@ -138,7 +138,7 @@ export function foldSchedules(state: SchedulesState, event: ScheduleEvent): Sche
 
 export const schedulesReducer = reducer({
   contract: schedulesContract,
-  name: 'board.schedules.v2',
+  name: 'board.schedules.v3',
   initialState: { byId: {}, takeover: null } as SchedulesState,
 })
   .fold(foldSchedules)
@@ -198,7 +198,7 @@ export const scheduleView = (schedule: Schedule, actors: ActorsState): ScheduleV
     canceled: schedule.canceled && { ...schedule.canceled, by: authorView(schedule.canceled.by) },
     by: authorView(schedule.as.author),
     author: { kind: author.kind, handle: author.handle, name: author.name, avatar: author.avatar, ...(via ? { via } : {}) },
-    onBehalfOf: schedule.onBehalfOf,
+    onBehalfOf: schedule.onBehalfOf ?? null,
     createdAt: schedule.createdAt,
   }
 }
@@ -303,7 +303,7 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
     }
     let posted: number
     try {
-      const marked = { id, n, ...(schedule.onBehalfOf !== null ? { onBehalfOf: schedule.onBehalfOf } : {}) }
+      const marked = { id, n, ...(schedule.onBehalfOf ? { onBehalfOf: schedule.onBehalfOf } : {}) }
       const sent = await send({ ...schedule.as, principal: { ...schedule.as.principal, access } }, { via: { kind: 'schedule', id }, schedule: marked }, input)
       posted = indexOf(sent.id)!
     } catch (error) {
