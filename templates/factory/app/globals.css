@@ -198,9 +198,6 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .launcher .stat { display: contents; }
 .launcher .stat dt { color: var(--muted); }
 .launcher .stat dd { margin: 0; color: var(--bright); font-variant-numeric: tabular-nums; }
-/* A few words to press, in a sentence. */
-.launcher .link { color: var(--dim); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-.launcher .link:hover { color: var(--bright); text-decoration-color: currentColor; }
 /* A thing per row, and what it belongs to at the end of it. */
 .launcher .rows { margin: 12px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--hairline); }
 .launcher .rows li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; padding: 7px 0; border-bottom: 1px solid var(--hairline); color: var(--bright); }
