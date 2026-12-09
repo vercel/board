@@ -107,6 +107,8 @@ export async function setProfile(next: Profile | null | undefined): Promise<bool
     const me = await handle.me()
     team = handle
     profile = next
+    // A read on its way is the last reader's: nothing this one asks waits for it.
+    opening.clear()
     set((s) => ({ ...s, me }))
     // The inbox shown is that actor's.
     void openInbox()
@@ -381,7 +383,7 @@ async function followInbox(after: string, each: (event: InboxEventView) => void,
 }
 
 /** Reads an item up to a message, all of it by its thread's root, or with `unread` makes it unread from that message on. */
-const markItem = (id: string, unread: boolean) => team.inbox.mark(id, { unread })
+const markItem = (id: string, unread: boolean, on = team) => on.inbox.mark(id, { unread })
 
 /** Hides an item until a time, or until something arrives in it. `null` ends a snooze. */
 const snoozeItem = (id: string, until: Date | null) => team.inbox.snooze(id, until)
@@ -390,7 +392,7 @@ const snoozeItem = (id: string, until: Date | null) => team.inbox.snooze(id, unt
 const addItem = (id: string) => team.inbox.add(id)
 
 /** Takes an item out. Its thread stays followed, so what arrives next brings it back. */
-const removeItem = (id: string) => team.inbox.remove(id)
+const removeItem = (id: string, on = team) => on.inbox.remove(id)
 
 /** A channel (`dev`, or `www/` for it and every channel under it), or a thread by any message in it. */
 export type Followed = { channel: string } | { thread: string }
@@ -555,9 +557,8 @@ async function loadFollows(run: AbortController) {
   }
 }
 
-/** A write to the inbox: the item it answers goes in the store, unless the page holds a newer version of it, and a refusal is said. */
-async function inboxWrite(write: () => Promise<InboxItemView>): Promise<boolean> {
-  const run = reading
+/** A write to the inbox: the item it answers goes in the store, unless the page holds a newer version of it, and a refusal is said. `run` is the read of the inbox it was asked in, when that was before now. */
+async function inboxWrite(write: () => Promise<InboxItemView>, run = reading): Promise<boolean> {
   try {
     const item = await write()
     if (run === reading) set((s) => store.takeInbox(s, [item]))
@@ -589,11 +590,14 @@ export async function readOpened(id: string): Promise<boolean> {
 export const markUnread = (id: string) => inboxWrite(() => markItem(id, true))
 /**
  * Back to unread an item that opening read, from the message `from` on. A read of it that's still
- * on its way is waited for: the board keeps what it's told last, and that has to be this.
+ * on its way is waited for: the board keeps what it's told last, and that has to be this. It's the
+ * inbox of whoever asked: a profile picked while this waits doesn't change whose.
  */
 export async function keepUnread(id: string, from: string): Promise<void> {
-  const read = (await opening.get(id)) === true || store.itemNamed(state, id)?.unread === 0
-  if (read) await markUnread(from)
+  const mine = team
+  const run = reading
+  const read = store.itemNamed(state, id)?.unread === 0
+  if ((await opening.get(id)) === true || read) await inboxWrite(() => markItem(from, true, mine), run)
 }
 export const snooze = (id: string, until: Date | null) => inboxWrite(() => snoozeItem(id, until))
 export async function addToInbox(id: string) {
@@ -602,11 +606,13 @@ export async function addToInbox(id: string) {
 
 /** Takes an item out, by the message it is or by its thread. */
 export async function removeFromInbox(item: InboxItemView) {
+  // The inbox of whoever asked: a profile picked while this waits doesn't change whose.
+  const mine = team
   const run = reading
   // A read of it that's still on its way goes first: after this there's no item for it to read.
   await opening.get(store.itemId(item))
   try {
-    await removeItem(item.message ?? item.thread)
+    await removeItem(item.message ?? item.thread, mine)
     if (run === reading) set((s) => ({ ...s, inbox: store.removed(s.inbox, item) }))
   } catch (error) {
     toast(refusal(error))
