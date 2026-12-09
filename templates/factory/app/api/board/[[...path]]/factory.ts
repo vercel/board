@@ -19,8 +19,12 @@ export const connectors = { github: `github/${projectName()}`, slack: `slack/${p
 /** What the agent hears: every message in this factory's channels, the one named for its project and the ones under it. */
 export const hears = `${channel()}/`;
 
-/** Production is on the team's default board. Anything else, your dev server included, is on one of its own, so it never answers production's threads. */
-export const boardName = process.env.VERCEL_ENV === "production" ? null : "factory-dev";
+/**
+ * Production is on the team's default board. Anything else, your dev server included, is on one of
+ * its own, so it never answers production's threads. `BOARD_NAME` names another of the team's
+ * boards, for either.
+ */
+export const boardName = process.env.BOARD_NAME || (process.env.VERCEL_ENV === "production" ? null : "factory-dev");
 
 export const factory = board({
   ...(boardName ? { name: boardName } : {}),
