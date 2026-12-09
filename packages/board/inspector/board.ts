@@ -581,13 +581,15 @@ export const markUnread = (id: string) => inboxWrite(() => markItem(id, true))
 /**
  * Back to unread an item that opening read, from the message `from` on. A read of it that's still
  * on its way is waited for: the board keeps what it's told last, and that has to be this. It's the
- * inbox of whoever asked: a profile picked while this waits doesn't change whose.
+ * inbox of whoever asked: a profile picked while this waits doesn't change whose. A thread's item
+ * whose `from` is in the inbox by itself too is marked from a message that names the thread's.
  */
 export async function keepUnread(id: string, from: string): Promise<void> {
   const mine = team
   const run = reading
-  const read = store.itemNamed(state, id)?.unread === 0
-  if ((await opening.get(id)) === true || read) await inboxWrite(() => markItem(from, true, mine), run)
+  const item = store.itemNamed(state, id)
+  const at = item ? store.unreadAnchor(state, item, from) : from
+  if ((await opening.get(id)) === true || item?.unread === 0) await inboxWrite(() => markItem(at, true, mine), run)
 }
 export const snooze = (id: string, until: Date | null) => inboxWrite(() => snoozeItem(id, until))
 export async function addToInbox(id: string) {

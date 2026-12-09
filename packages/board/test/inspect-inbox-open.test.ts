@@ -62,10 +62,12 @@ beforeAll(async () => {
   await page.boot()
 })
 
-/** How much of a thread's item is unread, as the page holds it: null when it holds none. */
-const held = (thread: string) => Object.values(page.getState().inbox.items).find((item) => item.thread === thread && item.reader === page.getState().inbox.reader)?.unread ?? null
+/** A thread's item as the page holds it, or the item of a reply that's in the inbox by itself. */
+const item = (thread: string, message: string | null = null) => Object.values(page.getState().inbox.items).find((one) => one.thread === thread && one.message === message && one.reader === page.getState().inbox.reader)
+/** How much of it is unread, as the page holds it: null when it holds none. */
+const held = (thread: string, message: string | null = null) => item(thread, message)?.unread ?? null
 /** The same, as the board says, read from somewhere else. */
-const kept = async (thread: string) => (await elsewhere.inbox.items()).items.find((item) => item.thread === thread)?.unread ?? null
+const kept = async (thread: string, message: string | null = null) => (await elsewhere.inbox.items()).items.find((one) => one.thread === thread && one.message === message)?.unread ?? null
 /** A thread that mentions Ada, in her inbox as the page holds it, and a board that holds its next read until `answer` is called. */
 const arrived = async (text: string) => {
   const root = await grace.post('dev', `${text} @[${ADA}]`)
@@ -78,8 +80,8 @@ const arrived = async (text: string) => {
 
 describe("opening an item of the inspector's inbox", () => {
   it("keeps it among the unread ones while it's open, though opening read it", () => {
-    const item = (thread: string, unread: number, at: string, more: Partial<InboxItemView> = {}) => ({ reader: ADA, thread, message: null, unread, snoozed: null, at: `2026-12-08T${at}:00.000Z`, ...more }) as unknown as InboxItemView
-    const items = [item('msg_a', 0, '12:02'), item('msg_b', 1, '12:01'), item('msg_c', 0, '12:00'), item('msg_d', 0, '11:59', { snoozed: '2026-12-10T00:00:00.000Z' })]
+    const made = (thread: string, unread: number, at: string, more: Partial<InboxItemView> = {}) => ({ reader: ADA, thread, message: null, unread, snoozed: null, at: `2026-12-08T${at}:00.000Z`, ...more }) as unknown as InboxItemView
+    const items = [made('msg_a', 0, '12:02'), made('msg_b', 1, '12:01'), made('msg_c', 0, '12:00'), made('msg_d', 0, '11:59', { snoozed: '2026-12-10T00:00:00.000Z' })]
     const state = { ...store.initialState, inbox: { ...store.initialState.inbox, reader: ADA, items: Object.fromEntries(items.map((one) => [store.itemKey(one), one])) } }
     const now = Date.parse('2026-12-08T12:05:00.000Z')
     const unread = (open: { thread: string; message: string | null } | null) => store.inboxRows(state, 'unread', now, open).map((row) => row.thread)
@@ -124,7 +126,7 @@ describe("opening an item of the inspector's inbox", () => {
   it('removed before the board answered its read, is taken out with nothing refused: the read goes first', async () => {
     const { id, answer } = await arrived('the logs are empty')
     const read = page.readOpened(id)
-    const removing = page.removeFromInbox(Object.values(page.getState().inbox.items).find((item) => item.thread === id)!)
+    const removing = page.removeFromInbox(item(id)!)
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(answered).toEqual([])
     answer()
@@ -135,6 +137,66 @@ describe("opening an item of the inspector's inbox", () => {
       ['remove', 200],
     ])
     expect([held(id), await kept(id)]).toEqual([null, null])
+  })
+
+  it("kept unread from a reply that's in the inbox by itself too, it's the thread's item that's unread again, from that reply, and the reply's own is as it was", async () => {
+    // A thread Ada read and answered, then a reply to it that's new, which she saved by itself and read there.
+    const { id, answer } = await arrived('the build is red')
+    answer()
+    expect(await page.readOpened(id)).toBe(true)
+    await elsewhere.reply(id, 'looking')
+    const reply = await grace.reply(id, 'it was the lockfile')
+    await vi.waitFor(() => expect(held(id)).toBe(1))
+    await elsewhere.inbox.add(reply.id)
+    await elsewhere.inbox.mark(reply.id, { unread: false })
+    await vi.waitFor(() => expect(held(id, reply.id)).toBe(0))
+    expect(item(id)?.unreadFrom).toBe(reply.id)
+    // Opened, as the page opens one: its thread is read with it.
+    await page.loadThread(id)
+    expect(await page.readOpened(id)).toBe(true)
+    expect([held(id), await kept(id)]).toEqual([0, 0])
+    await page.keepUnread(id, reply.id)
+    // The reply's ID names its own item, so the thread's is marked from Ada's answer before it: what's unread is what was.
+    expect([held(id), await kept(id), item(id)?.unreadFrom]).toEqual([1, 1, reply.id])
+    expect([held(id, reply.id), await kept(id, reply.id)]).toEqual([0, 0])
+  })
+
+  it("kept unread from such a reply with nothing of its reader's before it, what others wrote before it is unread again too", async () => {
+    const { id, answer } = await arrived('the tests are flaky')
+    answer()
+    expect(await page.readOpened(id)).toBe(true)
+    const reply = await grace.reply(id, 'only on the new runner')
+    await vi.waitFor(() => expect(held(id)).toBe(1))
+    await elsewhere.inbox.add(reply.id)
+    await elsewhere.inbox.mark(reply.id, { unread: false })
+    await vi.waitFor(() => expect(held(id, reply.id)).toBe(0))
+    await page.loadThread(id)
+    expect(await page.readOpened(id)).toBe(true)
+    await page.keepUnread(id, reply.id)
+    // The nearest message that names the thread's item is its root, which Grace wrote: one more than was new.
+    expect([held(id), await kept(id), item(id)?.unreadFrom]).toEqual([2, 2, id])
+    expect([held(id, reply.id), await kept(id, reply.id)]).toEqual([0, 0])
+  })
+
+  it('marks a thread from the nearest message before that names its item, and any other item from the message asked', () => {
+    const message = (id: string, re: string | null, minute: number) => ({ id, re, channel: 'dev', text: id, at: `2026-12-08T12:${String(minute).padStart(2, '0')}:00.000Z`, by: { actor: 'vercel:user:u_grace' } })
+    const messages = [message('msg_a', null, 0), message('msg_b', 'msg_a', 1), message('msg_c', 'msg_a', 2), message('msg_d', 'msg_a', 3)]
+    const thread = { reader: ADA, thread: 'msg_a', message: null }
+    const saved = (id: string) => ({ ...thread, message: id })
+    const state = (own: string[]) =>
+      ({
+        ...store.initialState,
+        messages: Object.fromEntries(messages.map((one) => [one.id, one])),
+        inbox: { ...store.initialState.inbox, reader: ADA, items: Object.fromEntries([thread, ...own.map(saved)].map((one) => [store.itemKey(one), one])) },
+      }) as unknown as import('../inspector/store.ts').State
+    // No item of its own: the message itself.
+    expect(store.unreadAnchor(state(['msg_c']), thread, 'msg_d')).toBe('msg_d')
+    // Its own, and the one before it too: the one before those.
+    expect(store.unreadAnchor(state(['msg_c', 'msg_d']), thread, 'msg_d')).toBe('msg_b')
+    // Every reply up to it: the root, which is never an item by itself.
+    expect(store.unreadAnchor(state(['msg_b', 'msg_c', 'msg_d']), thread, 'msg_d')).toBe('msg_a')
+    // A reply's own item is marked by its own ID.
+    expect(store.unreadAnchor(state(['msg_d']), saved('msg_d'), 'msg_d')).toBe('msg_d')
   })
 
   it("kept unread, then a profile picked before the board answered: it's the inbox it was asked in that's written, and the profile's holds nothing of it", async () => {
