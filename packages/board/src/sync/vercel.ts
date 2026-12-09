@@ -338,7 +338,8 @@ async function bodyOf(request: Request): Promise<Uint8Array<ArrayBuffer> | null>
   for (let read = await reader?.read(); read && !read.done; read = await reader!.read()) {
     size += read.value.byteLength
     if (size > BODY_MAX) {
-      await reader!.cancel()
+      // Not waited for: a body its host cloned is done cancelling only when the other copy is read or cancelled too.
+      void reader!.cancel().catch(() => {})
       return null
     }
     chunks.push(read.value)

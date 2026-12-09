@@ -263,6 +263,10 @@ it('reads nothing of a request with no signature its secret could have made, and
   const checking = vercel({ secret: (request) => checks.push(request.url) > 0 }, into('deploys'))
   expect((await checking.receive('deploys', hosted.request, emitted)).status).toBe(413)
   expect([hosted.read() < 20, checks]).toEqual([true, []])
+  // A copy of a request its host cloned is answered too, with the other copy never read.
+  const kept = streamed({ 'x-vercel-signature': signature })
+  expect((await vercel({ secret }, into('deploys')).receive('deploys', kept.request.clone(), emitted)).status).toBe(413)
+  expect(kept.read()).toBeLessThan(20)
   // One that says its length is refused by that alone.
   const said = new Request('https://board.test/webhooks/deploys', { method: 'POST', body: 'x', headers: { 'x-vercel-signature': signature, 'content-length': String(whole) } })
   expect((await vercel({ secret }, into('deploys')).receive('deploys', said, emitted)).status).toBe(413)
