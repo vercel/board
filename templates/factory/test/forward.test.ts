@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answered, asked, profileOf, sameOrigin, sent, target } from "../lib/forward.ts";
+import { answered, asked, listOf, ownOf, profileOf, sameOrigin, sent, target } from "../lib/forward.ts";
 import { asDeployment, boardIn, isOwn, teamOf } from "../lib/reach.ts";
 
 // What the page's route to Vercel's API lets through, read as the route reads it: where a request
@@ -74,6 +74,30 @@ test("a request is for a board, for the list a handle finds its board in, or for
   assert.equal(asked(to("/v1/messageboard/boards"), "POST"), null);
   assert.equal(asked(to("/v1/messageboard/channels?teamId=team_1"), "GET"), null);
   assert.equal(asked(to("/v1/messageboard"), "GET"), null);
+});
+
+test("the list of boards names this factory's board, and no other", () => {
+  const to = (path: string) => target(`https://factory.acme.dev/api/vercel${path}`)!;
+  // Whatever name or page a request asks for, the list is asked for the factory's own.
+  assert.equal(listOf(to("/v1/messageboard/boards?teamId=team_1&name=payroll&cursor=abc"), "factory-dev").href, "https://api.vercel.com/v1/messageboard/boards?teamId=team_1&name=factory-dev");
+  assert.equal(listOf(to("/v1/messageboard/boards?slug=acme&name=payroll"), null).href, "https://api.vercel.com/v1/messageboard/boards?slug=acme");
+  const listed = {
+    boards: [
+      { id: "brd_payroll", name: "payroll", visibility: "private" },
+      { id: "brd_own", name: "Factory-Dev" },
+      { id: "brd_team", name: "General" },
+    ],
+    defaultBoardId: "brd_team",
+    cursor: "next",
+  };
+  // By its name, whatever its case, and nothing of the team's default board.
+  assert.deepEqual(ownOf(listed, "factory-dev"), { boards: [{ id: "brd_own", name: "Factory-Dev" }], defaultBoardId: null });
+  // With no name the factory is on the team's default board: its ID is what a handle reads there.
+  assert.deepEqual(ownOf(listed, null), { boards: [{ id: "brd_team", name: "General" }], defaultBoardId: "brd_team" });
+  // None by its name is none listed: the handle then makes sure of its own.
+  assert.deepEqual(ownOf({ boards: [{ id: "brd_payroll", name: "payroll" }], defaultBoardId: "brd_team" }, "factory-dev"), { boards: [], defaultBoardId: null });
+  // An answer that doesn't read as a list names no board.
+  for (const not of [null, "boards", [], { boards: "all" }, { boards: [null, "brd_payroll"] }]) assert.deepEqual(ownOf(not, null), { boards: [], defaultBoardId: null });
 });
 
 test("the deployment's token is lent for the factory's own board: by its name, or by the ID its handle says", async () => {
