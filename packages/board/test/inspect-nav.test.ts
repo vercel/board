@@ -81,4 +81,16 @@ describe("the inspector's page, at a path", () => {
     // A channel named like a view is still a channel.
     expect(nav.route('/c/activity')).toEqual({ view: 'channel', channel: 'activity' })
   })
+
+  it('opens a page of your own at its path, and your inbox at /inbox when that path is /', () => {
+    const home = { path: '/', name: 'home', show: () => null }
+    const about = { path: '/about', name: 'about', show: () => null }
+    expect(nav.route('/', [home])).toEqual({ view: 'page', page: home })
+    expect(nav.route('/inbox', [home])).toEqual({ view: 'inbox' })
+    // A page anywhere else leaves the inbox where it was, and /inbox names nothing.
+    expect(nav.route('/about', [about])).toEqual({ view: 'page', page: about })
+    expect(nav.route('/', [about])).toEqual({ view: 'inbox' })
+    expect(nav.route('/inbox', [about])).toEqual({ view: 'missing' })
+    expect(nav.route('/inbox')).toEqual({ view: 'missing' })
+  })
 })
