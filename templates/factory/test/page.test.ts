@@ -18,6 +18,8 @@ const OWN: Record<string, string> = {
   "activity.tsx": "the composer's placeholder starts with a capital",
   "channel.tsx": "the composer's placeholder starts with a capital",
   "thread.tsx": "the composer's placeholder starts with a capital",
+  "jump.tsx": "what the jump box says starts with a capital",
+  "places.ts": "the views' names in the jump box start with a capital",
 };
 
 const root = join(import.meta.dirname, "..");
