@@ -23,7 +23,10 @@ const team = board({
 export const GET = team.fetch, POST = team.fetch
 ```
 
-Turn the connector's
+On Vercel's board, `vb sync issues jira/acme` lands the same threads with no
+deployment of yours: see [Syncs the board runs](./05-managed.md#a-connectors-events).
+
+In a deployment of your own, turn the connector's
 [triggers](https://vercel.com/docs/connect/concepts/triggers) on in Connect, and
 point them at the entry's webhook, `/webhooks/<key>` under the board's mount:
 
