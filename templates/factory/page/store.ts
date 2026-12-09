@@ -23,8 +23,8 @@ export type Pending = {
   text: string
   noSync: boolean
   labels: Record<string, string>
-  /** Files going with it, shown while it's on its way. */
-  files?: { name: string; size: number }[]
+  /** Files going with it, shown while it's on its way: `sent` is how many of a file's bytes its upload last said have left. */
+  files?: { name: string; size: number; sent?: number }[]
   /** Set for one to send later: when, and how often. It's kept until the board has its schedule. */
   later?: ScheduleTiming
   /** Set for a thread that starts as a task: what it waits for, and the actor it's for. */
@@ -306,6 +306,14 @@ export function sent(state: State, key: string, message: MessageView): State {
   return message.re === null ? listed(next, message) : next
 }
 
+/** A file of a post on its way, `sent` bytes of it gone, as its upload says. A post that's gone by then changes nothing. */
+export function uploading(state: State, key: string, file: number, sent: number): State {
+  const post = state.pending.find((p) => p.key === key)
+  if (!post?.files?.[file]) return state
+  const files = post.files.map((each, nth) => (nth === file ? { ...each, sent } : each))
+  return { ...state, pending: state.pending.map((p) => (p === post ? { ...p, files } : p)) }
+}
+
 /** The channel of a live reply whose thread its listing doesn't have, so its first page is read again; else null. */
 export function unlistedReply(state: State, event: BoardEventView): string | null {
   const message = event.message
@@ -455,17 +463,17 @@ export function thread(state: State, root: string): Thread | null {
   return { root: view, replies, pending: state.pending.filter((post) => post.re === root) }
 }
 
-/**
- * Each channel's threads among what the page holds, the one last written in first, `limit` of them
- * at most: what a list of channels shows under each, with nothing read for it. A thread whose
- * first message the page doesn't hold, or that was removed, isn't listed.
- */
 /** A channel's mirror in Slack, of the syncs the board runs: the one that runs, else the newest one waiting to be accepted, else one that stopped. */
 export function mirrorOf(state: Pick<State, 'syncs'>, channel: string): ManagedSyncView | undefined {
   const of = (stands: ManagedSyncView['state']) => state.syncs?.filter((sync) => sync.source === 'slack' && sync.channel === channel && sync.state === stands).at(-1)
   return of('active') ?? of('pending') ?? of('paused')
 }
 
+/**
+ * Each channel's threads among what the page holds, the one last written in first, `limit` of them
+ * at most: what a list of channels shows under each, with nothing read for it. A thread whose
+ * first message the page doesn't hold, or that was removed, isn't listed.
+ */
 export function threadsHeld(state: State, limit: number): Map<string, MessageView[]> {
   const last = new Map<string, number>()
   for (const message of Object.values(state.messages)) {
@@ -482,6 +490,9 @@ export function threadsHeld(state: State, limit: number): Map<string, MessageVie
   }
   return held
 }
+
+/** Your newest message among `messages`, for ↑ to edit. */
+export const lastOwn = (messages: MessageView[], me: string) => [...messages].reverse().find((m) => m.by.actor === me && !m.deleted)
 
 /** The newest messages across every channel (that `keep` keeps), oldest first. */
 export function recent(state: State, limit = 200, keep: (m: MessageView) => boolean = () => true): MessageView[] {

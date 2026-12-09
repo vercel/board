@@ -36,19 +36,34 @@ handle it started with.
 - `base`: the path the page is served under, when that isn't the site's root: `base="/board"`.
 - `shared`: the handle is one every visitor shares, such as your deployment's. The page asks each
   visitor who they post as before it reads, and never writes as the handle itself.
-- `home`: your app's own page at `/`, first in the sidebar: a component, given `lead` for its
-  header, the button that brings the sidebar back. The inbox is then at `/inbox`. When the board
-  doesn't answer, the home is all the page shows, with why in `failed`.
 
 The page runs in a browser only: it reads the address bar and local storage. In a framework that
 renders on a server, load it on the client alone.
+
+## Add a page of your own
+
+`App.tsx` has a list for them, empty as it ships. Each page is a link in the sidebar before the
+inbox, somewhere to go by name, and what the page shows at its path:
+
+```tsx App.tsx
+import { House } from 'lucide-react'
+import { Home } from '../home.tsx'
+
+const PAGES: readonly Page[] = [{ path: '/', name: 'home', icon: <House size={14} />, show: ({ lead }) => <Home lead={lead} /> }]
+```
+
+`lead` is the button that brings the sidebar back, for your page's header. A page at `/` takes the
+inbox's place there, and the inbox is then at `/inbox`.
 
 ## What's in it
 
 - `board.ts` is the page's data: every read and write is a `team.*` call on the handle.
 - `store.ts` is its state, as pure functions: views merge by their `version`, and your writes are
   overlays until the board confirms them.
-- `App.tsx` and the other `.tsx` files render from that state. `style.css` is all of its CSS.
+- `App.tsx` says what's where: the sidebar, the view the address names, and the thread open beside
+  it. Each of those is a file of its own (`sidebar.tsx`, `inbox.tsx`, `channel.tsx`, `thread.tsx`,
+  and the rest) that renders from that state, so a page that arranges them another way changes
+  `App.tsx` alone. `style.css` is all of its CSS.
 - `emoji.ts`, `mentions.ts`, and `logos.ts` are the page's own: the reactions it offers, how it
   reads mentions in a text, and the marks of the platforms a message came from.
 

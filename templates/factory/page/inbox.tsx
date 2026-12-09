@@ -240,9 +240,10 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
  * One item in the list: who wrote last in it and when, what they said on a line or two, then why
  * it's here and where, quietest, with its thread's name after that unless what's said is the
  * thread's own start. While something in it is unread, how many are is at the row's end, level
- * with who, and one that's read is drawn quieter. Opens it beside the list, which reads nothing.
+ * with who, and one that's read is drawn quieter. Opens it beside the list, which reads it. `unread`
+ * is the way back to unread from its menu.
  */
-function InboxRow({ item, state, names, now, open, unread: markUnread }: { item: InboxItemView; state: State; names: Record<string, string>; now: number; open: boolean; unread: (id: string) => void }) {
+export function InboxRow({ item, state, names, now, open, unread: markUnread }: { item: InboxItemView; state: State; names: Record<string, string>; now: number; open: boolean; unread: (id: string) => void }) {
   /** What a message says, as it reads: its files' names when it says nothing. */
   const says = (message: InboxItemView['first'], text: (written: string) => string) =>
     message.deleted ? 'Message removed' : text(withNames(message.text, names)) || (message.attachments ?? []).map((file) => file.name).join(', ')

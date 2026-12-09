@@ -128,16 +128,6 @@ export async function setProfile(next: Profile | null | undefined): Promise<bool
   return true
 }
 
-/**
- * Why the board doesn't answer the handle the page was given, or null when it does: when it took no
- * name, whether that's the name's fault, or the board's, which answers nobody.
- */
-export const unanswered = (): Promise<string | null> =>
-  given.me().then(
-    () => null,
-    (error: unknown) => said(error),
-  )
-
 /** What you may do where: `me.can` is each channel pattern's permissions, and `compileAccess` answers for a channel. */
 export function viewerOf(me: Me): store.Viewer {
   const access = compileAccess(me.can)
@@ -382,7 +372,7 @@ async function followInbox(after: string, each: (event: InboxEventView) => void,
   for await (const event of team.inbox.events({ after }, { signal })) each(event)
 }
 
-/** Reads an item up to a message, all of it by its thread's root, or with `unread` makes it unread from that message on. */
+/** Reads an item up to a message, all of it by its thread's root, or with `unread` makes it unread from that message on. `on` is the handle whose inbox it's in. */
 const markItem = (id: string, unread: boolean, on = team) => on.inbox.mark(id, { unread })
 
 /** Hides an item until a time, or until something arrives in it. `null` ends a snooze. */
@@ -391,7 +381,7 @@ const snoozeItem = (id: string, until: Date | null) => team.inbox.snooze(id, unt
 /** Puts a thread in your inbox by its root, or a reply by itself. Adding follows nothing. */
 const addItem = (id: string) => team.inbox.add(id)
 
-/** Takes an item out. Its thread stays followed, so what arrives next brings it back. */
+/** Takes an item out of the inbox of `on`. Its thread stays followed, so what arrives next brings it back. */
 const removeItem = (id: string, on = team) => on.inbox.remove(id)
 
 /** A channel (`dev`, or `www/` for it and every channel under it), or a thread by any message in it. */
@@ -610,10 +600,12 @@ export async function removeFromInbox(item: InboxItemView) {
   const mine = team
   const run = reading
   // A read of it that's still on its way goes first: after this there's no item for it to read.
-  await opening.get(store.itemId(item))
+  // What's taken out is then the item as that read left it, which is how the page holds it by now.
+  const read = opening.get(store.itemId(item))
+  const held = read !== undefined && (await read) && run === reading ? (state.inbox.items[store.itemKey(item)] ?? item) : item
   try {
     await removeItem(item.message ?? item.thread, mine)
-    if (run === reading) set((s) => ({ ...s, inbox: store.removed(s.inbox, item) }))
+    if (run === reading) set((s) => ({ ...s, inbox: store.removed(s.inbox, held) }))
   } catch (error) {
     toast(refusal(error))
   }
@@ -693,7 +685,10 @@ export async function send(
   }
   set((s) => ({ ...s, pending: [...s.pending.filter((p) => p.key !== key), pending] }))
   try {
-    const attachments = await Promise.all(files.map((file) => team.upload({ data: file, name: file.name })))
+    // Each file says how much of it has left, which the post on its way shows under it.
+    const attachments = await Promise.all(
+      files.map((file, nth) => team.upload({ data: file, name: file.name }, { onProgress: ({ loaded }) => set((s) => store.uploading(s, key, nth, loaded)) })),
+    )
     const content = {
       text: post.text,
       ...(attachments.length ? { attachments } : {}),
@@ -909,6 +904,8 @@ let managed = true
 /** How long until a first read that failed is tried again, and the timer that waits for it. */
 let syncsWait = 2_500
 let syncsRetry: ReturnType<typeof setTimeout> | undefined
+/** How many of the page's own writes to the syncs the board has answered. A read asked before one of them and answered after it may be from before it. */
+let syncsWritten = 0
 
 /** Whether the board may run syncs itself: true until it says it doesn't. */
 export const runsSyncs = () => managed
@@ -919,10 +916,13 @@ export const runsSyncs = () => managed
  * to try again: one that fails later leaves what the page already knows, and one that fails before
  * the page knows any is asked again by itself, a little later each time, up to a minute apart.
  */
-export async function loadSyncs() {
+export async function loadSyncs(): Promise<void> {
   if (!managed) return
+  const written = syncsWritten
   try {
     const syncs = await team.syncs()
+    // The page wrote meanwhile: what this read says may be from before, so it's left, and the syncs are read again.
+    if (written !== syncsWritten) return loadSyncs()
     set((s) => ({ ...s, syncs }))
   } catch (error) {
     if (error instanceof BoardError && error.code === 'no_managed_sync') managed = false
@@ -947,6 +947,7 @@ export async function mirror(channel: string, slack: string): Promise<void> {
     set((s) => (s.channels[made.path] ? s : { ...s, channels: { ...s.channels, [made.path]: made } }))
   }
   const sync = await team.createSync({ channel, source: 'slack', slack: { app: 'slack/vercel', channel: slack } })
+  syncsWritten++
   set((s) => ({ ...s, syncs: [...(s.syncs ?? []).filter((known) => known.id !== sync.id), sync] }))
   // One that wasn't running gives way to the one asked for: the list says which are left.
   void loadSyncs()
@@ -956,6 +957,7 @@ export async function mirror(channel: string, slack: string): Promise<void> {
 export async function unmirror(id: string) {
   try {
     await team.removeSync(id)
+    syncsWritten++
     set((s) => ({ ...s, syncs: (s.syncs ?? []).filter((sync) => sync.id !== id) }))
   } catch (error) {
     toast(said(error))

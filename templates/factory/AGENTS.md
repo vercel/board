@@ -70,10 +70,15 @@ pnpm build
   do it (one line, a link, commands): there are no other states. A test drives each task through
   `setup()` against a fake network (`test/setup.test.ts`).
 - **The page is the board, with the factory's home first.** `page/` is the source
-  `@vercel/board` ships for its inspector (`node_modules/@vercel/board/inspector`), copied: what's
-  changed in it is the home (`home` on `<App>`, and the inbox at `/inbox`). Its look is
-  `page/style.css` as it ships, with the factory's over it in `app/globals.css`, so a newer page
-  drops in. It reads and writes through `app/api/vercel/` (`lib/forward.ts`, `lib/reach.ts`),
+  `@vercel/board` ships for its inspector (`node_modules/@vercel/board/inspector`), copied. The
+  factory changes the few files `test/page.test.ts` names, and that test fails when any other
+  differs from the release's: the home is a page of `App.tsx`'s own (`PAGES`, at `/`, so the inbox
+  is at `/inbox`), and a view's name starts with a capital, with a mark before it in the sidebar.
+  What a channel lists, what an inbox row says, and the mirror in Slack are the board's page: change
+  those in board's package. After a release, bump `@vercel/board`, copy its page over every file but
+  the named ones, and take what it changed in those by hand. Its look is `page/style.css` as it
+  ships, with the factory's over it in `app/globals.css`, where a rule says only what differs. It
+  reads and writes through `app/api/vercel/` (`lib/forward.ts`, `lib/reach.ts`),
   which adds the deployment's token: for the factory's own board alone, only while the deployment turns
   strangers away, and a write only from the page itself, under the name the person gave, never
   none (that's the agent) and never a reserved one (`isReserved`).

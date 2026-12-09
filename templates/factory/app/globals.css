@@ -1,6 +1,6 @@
 /*
  * The factory's look, over the board page's own (page/style.css, kept as it ships so a newer one
- * drops in). What changes here:
+ * drops in). A rule here says only where the factory differs from it. What changes:
  *
  * Two fonts. The page is set in a sans, the one for what people write and read; mono is for what a
  * computer wrote or reads: code, a command, an ID.
@@ -55,23 +55,18 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .sidebar .item > svg { flex-shrink: 0; color: var(--faint); }
 .sidebar .item:hover > svg, .sidebar .item[aria-current='page'] > svg { color: inherit; }
 .sidebar .item:hover { background: var(--wash); }
-.sidebar .item[aria-current='page'], .sidebar .item[data-current] { background: var(--wash-hover); color: var(--bright); }
+.sidebar .item[aria-current='page'], .sidebar .item.channel[data-current] { background: var(--wash-hover); color: var(--bright); }
 .sidebar .item.view { gap: 8px; font-size: 15px; }
 .sidebar .item.view.last { margin-bottom: 14px; }
-/* A channel's row: all of it opens the channel, and what folds its threads away is over that. */
-.sidebar .item.channel { position: relative; font-size: 15px; }
-.sidebar .item.channel .link { min-width: 0; display: flex; align-items: center; gap: 6px; }
-.sidebar .item.channel .link::after { content: ''; position: absolute; inset: 0; }
-.sidebar .item.channel .link:focus-visible { outline: 0; }
-.sidebar .item.channel:has(.link:focus-visible) { outline: 2px dashed var(--accent); outline-offset: 2px; }
+/* A channel's row: its name is as wide as it reads, with its mark and what folds its threads away right after it. */
+.sidebar .item.channel { font-size: 15px; }
+.sidebar .item.channel .link { flex: 0 1 auto; gap: 6px; }
 .sidebar .item.channel .hash { display: inline-grid; place-items: center; width: 1ch; color: var(--faint); font-weight: 400; }
-.sidebar .item.channel .name { flex: 0 1 auto; }
-.sidebar .item.channel .fold { position: relative; z-index: 1; flex-shrink: 0; display: grid; place-items: center; width: 16px; height: 16px; border-radius: var(--round-small); color: var(--faint); }
-.sidebar .item.channel .fold:hover { background: var(--wash-hover); color: var(--bright); }
-.sidebar .item.channel .badge { position: relative; margin-left: auto; }
-.sidebar .item.channel .mirrored { display: grid; place-items: center; color: var(--faint); }
-.threads { margin: 0 0 6px 13px; padding-left: 5px; border-left: 1px solid var(--hairline); }
-.sidebar .threads .item { min-height: 27px; padding-top: 3px; padding-bottom: 3px; }
+.sidebar .item.channel .fold { border-radius: var(--round-small); }
+.sidebar .item.channel .fold:hover { background: var(--wash-hover); }
+.sidebar .item.channel .mirrored { margin-left: 0; }
+.sidebar .threads { margin: 0 0 6px 13px; padding-left: 5px; border-left: 1px solid var(--hairline); }
+.sidebar .threads .item { min-height: 27px; font-size: 14px; }
 .sidebar .item.settings { font-size: 14px; }
 .sidebar .badge, .inbox-mark .count { border-radius: var(--round-small); }
 .whoami, .new-channel input, .whoami.naming input { border-radius: var(--round-small); }
@@ -239,16 +234,7 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .site-nav a { color: var(--muted); }
 .site-nav a:hover { color: var(--bright); }
 
-/* --- a channel mirrored in Slack: its mark in the header, lit while the mirror runs, and the panel that asks for one --- */
-.slack-mark { flex-shrink: 0; }
-.tool.mirror { position: relative; }
-.tool.mirror.active { color: var(--accent); }
-/* One that waits on its Slack channel is the mark as it is with no mirror, with a dot on it. */
-.tool.mirror.pending::after { content: ""; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--bg); }
-.mirror-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
-.mirror-panel p { max-width: 100%; margin: 0; font-size: 13px; line-height: 1.5; white-space: normal; }
-.mirror-panel .ask { align-self: stretch; }
-.mirror-panel .hint.refused { color: var(--red); }
-.mirror-command { align-self: stretch; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 10px; border-radius: var(--round-small); background: var(--wash); }
-.mirror-command code { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; line-height: 1.5; }
+/* --- a channel mirrored in Slack: the panel that asks for one, set as the factory's --- */
+.mirror-panel p { font-size: 13px; }
+.mirror-command { border-radius: var(--round-small); background: var(--wash); }
 .launcher .task .button .slack-mark { margin-right: 2px; }

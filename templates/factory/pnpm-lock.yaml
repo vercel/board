@@ -18,8 +18,8 @@ importers:
         specifier: 0.1.0-beta.23
         version: 0.1.0-beta.23(@types/react@19.3.0)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@vercel/board':
-        specifier: 0.70.0
-        version: 0.70.0(@chat-adapter/github@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))(@chat-adapter/slack@4.45.0(ai@7.0.176(zod@4.6.7))(debug@4.4.3)(zod@4.6.7))(@vercel/connect@2.9.4(@chat-adapter/slack@4.45.0(ai@7.0.176(zod@4.6.7))(debug@4.4.3)(zod@4.6.7))(ai@7.0.176(zod@4.6.7))(eve@1.6.0(ai@7.0.176(zod@4.6.7))(chat@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))(just-bash@3.6.1)(next@16.4.6(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)))(chat@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))
+        specifier: 0.71.2
+        version: 0.71.2(@chat-adapter/github@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))(@chat-adapter/slack@4.45.0(ai@7.0.176(zod@4.6.7))(debug@4.4.3)(zod@4.6.7))(@vercel/connect@2.9.4(@chat-adapter/slack@4.45.0(ai@7.0.176(zod@4.6.7))(debug@4.4.3)(zod@4.6.7))(ai@7.0.176(zod@4.6.7))(eve@1.6.0(ai@7.0.176(zod@4.6.7))(chat@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))(just-bash@3.6.1)(next@16.4.6(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)))(chat@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))
       '@vercel/connect':
         specifier: ^2.9.4
         version: 2.9.4(@chat-adapter/slack@4.45.0(ai@7.0.176(zod@4.6.7))(debug@4.4.3)(zod@4.6.7))(ai@7.0.176(zod@4.6.7))(eve@1.6.0(ai@7.0.176(zod@4.6.7))(chat@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))(just-bash@3.6.1)(next@16.4.6(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1))
@@ -774,8 +774,8 @@ packages:
   '@ungap/structured-clone@1.4.0':
     resolution: {integrity: sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==}
 
-  '@vercel/board@0.70.0':
-    resolution: {integrity: sha512-4XQ7bzQrd6ZKxUg+xSD8gYlfFZd/OB78ao0SzhQeSvqGgW5XSV6mCHqCXNydbCDfWEW36N3y2FZm432o6NK9Kg==}
+  '@vercel/board@0.71.2':
+    resolution: {integrity: sha512-/GnIbBfJqbUTarEfukbkawVeHiKdRcFNVMeFDp88F+v3uGADJYS6h4wdVHSxRHNdg9MTfNkX4WstlAaushS0CQ==}
     engines: {node: '>=22.18'}
     hasBin: true
     peerDependencies:
@@ -2420,7 +2420,7 @@ snapshots:
 
   '@ungap/structured-clone@1.4.0': {}
 
-  '@vercel/board@0.70.0(@chat-adapter/github@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))(@chat-adapter/slack@4.45.0(ai@7.0.176(zod@4.6.7))(debug@4.4.3)(zod@4.6.7))(@vercel/connect@2.9.4(@chat-adapter/slack@4.45.0(ai@7.0.176(zod@4.6.7))(debug@4.4.3)(zod@4.6.7))(ai@7.0.176(zod@4.6.7))(eve@1.6.0(ai@7.0.176(zod@4.6.7))(chat@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))(just-bash@3.6.1)(next@16.4.6(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)))(chat@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))':
+  '@vercel/board@0.71.2(@chat-adapter/github@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))(@chat-adapter/slack@4.45.0(ai@7.0.176(zod@4.6.7))(debug@4.4.3)(zod@4.6.7))(@vercel/connect@2.9.4(@chat-adapter/slack@4.45.0(ai@7.0.176(zod@4.6.7))(debug@4.4.3)(zod@4.6.7))(ai@7.0.176(zod@4.6.7))(eve@1.6.0(ai@7.0.176(zod@4.6.7))(chat@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))(just-bash@3.6.1)(next@16.4.6(@types/node@26.6.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)))(chat@4.45.0(ai@7.0.176(zod@4.6.7))(zod@4.6.7))':
     dependencies:
       '@vercel/oidc': 3.8.10
       jose: 6.2.17

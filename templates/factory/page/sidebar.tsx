@@ -1,4 +1,4 @@
-import { Activity, Check, ChevronDown, ChevronRight, ChevronsUpDown, House, Inbox, ListTodo, Lock, PanelLeftClose, Plus, Search, Settings } from 'lucide-react'
+import { Activity, Check, ChevronDown, ChevronRight, ChevronsUpDown, Inbox, ListTodo, Lock, PanelLeftClose, Plus, Search, Settings } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { Me } from '@vercel/board'
 import * as board from './board.ts'
@@ -7,7 +7,7 @@ import { fold, useFolded } from './folds.ts'
 import { JUMP_KEYS } from './jump.tsx'
 import { Avatar } from './message.tsx'
 import { SlackMark, slackOf } from './mirror.tsx'
-import { inboxPath, Link, navigate, useLocation, useNow, type Route } from './nav.tsx'
+import { inboxAt, Link, navigate, useLocation, useNow, type Page, type Route } from './nav.tsx'
 import { groupOf, groupsOver, held, nest, type Group } from './nest.ts'
 import { mirrorOf, namesOf, openTasks, threadItem, threadsHeld, unreadIn, type State } from './store.ts'
 import { ContextMenuArea, Menu, MenuItem, MenuSeparator } from './ui.tsx'
@@ -21,7 +21,8 @@ const THREADS = 5
 /** What folds a channel's threads away, beside what folds a group: a group's key is its path, which a channel's can be too. */
 const threadsOf = (channel: string) => `#${channel}`
 
-export function Sidebar({ state, current, onCollapse, onJump, home = false }: { state: State; current: Route; onCollapse: () => void; onJump: () => void; home?: boolean }) {
+/** The board's views and its channels, each with its latest threads under it, and who you post as at its foot. `pages` are your own, listed first. */
+export function Sidebar({ state, current, pages = [], onCollapse, onJump }: { state: State; current: Route; pages?: readonly Page[]; onCollapse: () => void; onJump: () => void }) {
   // What's unread is the inbox's to say: the same numbers in every browser.
   const now = useNow()
   const unread = useMemo(() => unreadIn(state, now), [state.inbox, now])
@@ -34,17 +35,14 @@ export function Sidebar({ state, current, onCollapse, onJump, home = false }: { 
     return tree[0]?.path === '' ? tree : [{ path: '', label: '', channels: [], groups: [] }, ...tree]
   }, [state.channels])
   const active = current.view === 'channel' ? current.channel : null
+  // How many of the items that reached you in a channel are unread, and nothing else: a number beside a channel is what waits there, never how much it holds.
+  const waits = (path: string) => unread.channels.get(path) ?? 0
   // Each channel's threads, of what the page holds: the latest across the board, and what's been opened.
   const threads = useMemo(() => threadsHeld(state, THREADS), [state.messages, state.ops])
   const names = namesOf(state)
   const open = useLocation().thread
   /** What a thread is called in a list: its first line, as it reads, or the file it brought. */
-  const called = (text: string, files: readonly { name: string }[] | undefined) =>
-    unmarked(firstLine(withNames(text, names))) ||
-    files?.[0]?.name ||
-    'Untitled'
-  // How many of the items that reached you in a channel are unread, and nothing else: a number beside a channel is what waits there, never how much it holds.
-  const waits = (path: string) => unread.channels.get(path) ?? 0
+  const called = (text: string, files: readonly { name: string }[] | undefined) => unmarked(firstLine(withNames(text, names))) || files?.[0]?.name || 'Untitled'
   const tasks = openTasks(state)
   const where = boardWords(state.discovery)
   const [adding, setAdding] = useState(false)
@@ -170,13 +168,13 @@ export function Sidebar({ state, current, onCollapse, onJump, home = false }: { 
         </span>
       </div>
       <div className="sidebar-scroll">
-        {home && (
-          <Link to="/" className="item view" current={current.view === 'home'}>
-            <House size={14} />
-            <span className="name">Home</span>
+        {pages.map((page) => (
+          <Link key={page.path} to={page.path} className="item view" current={current.view === 'page' && current.page.path === page.path}>
+            {page.icon}
+            <span className="name">{page.name}</span>
           </Link>
-        )}
-        <Link to={inboxPath()} className={`item view${unread.total > 0 ? ' unread' : ''}`} current={current.view === 'inbox'}>
+        ))}
+        <Link to={inboxAt(pages)} className={`item view${unread.total > 0 ? ' unread' : ''}`} current={current.view === 'inbox'}>
           <Inbox size={14} />
           <span className="name">Inbox</span>
           {unread.total > 0 && (

@@ -15,7 +15,7 @@
     "@agent-browser/eve": "0.43.0",
     "@chat-adapter/github": "^4.45.0",
     "@ui-sdk/react": "0.1.0-beta.23",
-    "@vercel/board": "0.70.0",
+    "@vercel/board": "0.71.2",
     "@vercel/connect": "^2.9.4",
     "@vercel/oidc": "^4.0.9",
     "@vercel/sandbox": "^4.0.0",
