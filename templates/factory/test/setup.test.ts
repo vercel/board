@@ -666,12 +666,10 @@ test("try isn't done until someone has posted and the agent has replied", async 
   assert.deepEqual(labels(todo(unanswered.try!)), ["Get a reply from the agent"]);
 });
 
-test("try says how to open the board in its own step, on this team and by the board's name, so the agent's tool has it too", async () => {
-  const waiting = fake({ deps: { messages: async () => [] } });
-  assert.deepEqual(commands((await shown(waiting.deps)).try!), ["npx @vercel/board inspect --scope acme"]);
-  const named = fake({ deps: { messages: async () => [] } });
-  named.deps.synced.board = "factory-dev";
-  assert.deepEqual(commands((await shown(named.deps)).try!), ["npx @vercel/board inspect --scope acme --name factory-dev"]);
+test("try says where to ask and links that channel on the page, with no command to open the board: the page is the board", async () => {
+  const waiting = await shown(fake({ deps: { messages: async () => [] } }).deps);
+  assert.deepEqual(todo(waiting.try!)[0]!.link, { href: "/c/project-factory/rsi", label: "Open it" });
+  assert.deepEqual(commands(waiting.try!), []);
 });
 
 /** A factory whose README is still the template's, and nothing in its channels yet. */
@@ -699,7 +697,7 @@ test("the first task isn't offered before the factory can write to its own repo,
   assert.equal(todo(unconnected.try!)[0]!.action, undefined);
   // A README the team already made its own: the step says where to ask, and how to open the board.
   const [own] = todo((await shown(fake({ deps: { messages: async () => [] } }).deps)).try!);
-  assert.deepEqual(own, { label: "Give it its first task", done: false, hint: "Ask it anything in project-factory/rsi.", commands: ["npx @vercel/board inspect --scope acme"] });
+  assert.deepEqual(own, { label: "Give it its first task", done: false, hint: "Ask it anything in project-factory/rsi.", link: { href: "/c/project-factory/rsi", label: "Open it" } });
 });
 
 test("a first task started long ago, past what one read brings, isn't offered again", async () => {
@@ -849,10 +847,16 @@ test("as markdown, a factory that isn't set up says so first, and gives each com
 
 test("the command that opens the board is on the launcher once, always: in the task that asks for it, or under the steps", async () => {
   const count = (text: string) => text.split(INSPECT).length - 1;
-  // Nobody has posted, and there's no first task to offer: the task that says to ask carries it.
+  // A team whose board nobody has opened yet: the task that says to open it carries it.
+  const refused = Object.assign(new Error("this project has no access to the team's board (prj_factory, production)."), { code: "board_not_granted" });
+  const unopened = markdown(await setup(fake({ deps: { me: () => Promise.reject(refused) } }).deps), INSPECT);
+  assert.equal(count(unopened), 1);
+  assert.ok(!unopened.includes("## Watch the board"));
+  // Nobody has posted, and there's no first task to offer: the task says where to ask, by the channel's place on the page, and the command is under the steps.
   const fresh = markdown(await setup(fake({ deps: { messages: async () => [] } }).deps), INSPECT);
+  assert.ok(fresh.includes("- [ ] Give it its first task\n  Ask it anything in project-factory/rsi. [Open it](/c/project-factory/rsi)\n"), fresh);
   assert.equal(count(fresh), 1);
-  assert.ok(!fresh.includes("## Watch the board"));
+  assert.ok(fresh.includes("## Watch the board"));
   // With the first task on offer, the task carries the button's request, and the command is under the steps.
   const offered = markdown(await setup(untouched().deps), INSPECT);
   assert.ok(offered.includes("- [ ] Give it its first task\n  It makes the README yours. Or ask it anything in project-factory/rsi.\n  Start: POST /api/launcher/first-task\n"), offered);

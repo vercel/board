@@ -5,6 +5,7 @@ import type { Task } from "@/lib/setup";
 import { Action } from "./action";
 import { Copy } from "./copy";
 import { MirrorTask } from "./mirror";
+import { Place } from "./place";
 
 const icon = { size: 14, strokeWidth: 2.5, role: "img" } as const;
 
@@ -20,9 +21,14 @@ function TaskItem({ task }: { task: Task }): ReactNode {
             {task.hint}
             {task.hint && task.link ? " " : null}
             {task.link ? (
-              <a href={task.link.href} target="_blank" rel="noreferrer">
-                {task.link.label}
-              </a>
+              // A path is somewhere on this page, and opens here. Anything else is elsewhere, and opens beside it.
+              task.link.href.startsWith("/") ? (
+                <Place to={task.link.href}>{task.link.label}</Place>
+              ) : (
+                <a href={task.link.href} target="_blank" rel="noreferrer">
+                  {task.link.label}
+                </a>
+              )
             ) : null}
           </p>
         ) : null}
