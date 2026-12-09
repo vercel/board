@@ -73,6 +73,41 @@ export function asked(to: URL, method: string): Asked {
   }
 }
 
+/** A board's name as the API keeps one: trimmed and NFC-normalized, and the same whatever its case. */
+const sameName = (one: string, other: string) => one.trim().normalize("NFC").toLowerCase() === other.trim().normalize("NFC").toLowerCase();
+
+/**
+ * Where the list is asked for, for a factory on the board `name` (none: the team's default board):
+ * the team the request named, and the factory's own name, whatever name or page the request asked for.
+ */
+export function listOf(to: URL, name: string | null): URL {
+  const list = new URL(`${to.origin}${to.pathname}`);
+  for (const key of ["teamId", "slug"]) {
+    const value = to.searchParams.get(key);
+    if (value !== null) list.searchParams.set(key, value);
+  }
+  if (name !== null) list.searchParams.set("name", name.trim().normalize("NFC"));
+  return list;
+}
+
+/**
+ * The list as the page gets it: this factory's board, and no other. The deployment's token lists
+ * every board it can use, ones the person looking was never let in included, and a handle reads
+ * one thing there: the board by its name, or with no name, the ID of the team's default board.
+ * An answer that doesn't read as a list names no board.
+ */
+export function ownOf(listed: unknown, name: string | null): { boards: unknown[]; defaultBoardId: string | null } {
+  const { boards, defaultBoardId } = (typeof listed === "object" && listed !== null ? listed : {}) as { boards?: unknown; defaultBoardId?: unknown };
+  const all = (Array.isArray(boards) ? boards : []).filter((board): board is { id: unknown; name: unknown } => typeof board === "object" && board !== null);
+  if (name !== null) {
+    // Of the few older boards that share a name, the API lists the oldest first, and that's the one.
+    const own = all.find((board) => typeof board.name === "string" && sameName(board.name, name));
+    return { boards: own ? [own] : [], defaultBoardId: null };
+  }
+  const id = typeof defaultBoardId === "string" ? defaultBoardId : null;
+  return { boards: all.filter((board) => id !== null && board.id === id), defaultBoardId: id };
+}
+
 /** The profile a request writes under, as the API reads it (`x-board-profile`), or null when it names none. */
 export const profileOf = (request: Request): string | null => request.headers.get("x-board-profile")?.trim() || null;
 

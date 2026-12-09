@@ -1,6 +1,6 @@
 import { isReserved } from "@/agent/lib/identity";
 import { boardName, factory } from "@/app/api/board/[[...path]]/factory";
-import { answered, asked, profileOf, sameOrigin, sent, target } from "@/lib/forward";
+import { answered, asked, listOf, ownOf, profileOf, sameOrigin, sent, target } from "@/lib/forward";
 import { asDeployment, credential, isClosed, isOwn } from "@/lib/reach";
 
 // The page's handle talks to Vercel's API through here: the browser holds no credential, and this
@@ -49,14 +49,22 @@ async function forward(request: Request): Promise<Response> {
     if (isReserved(profile)) return refuse(403, "reserved_profile", `${profile} is the factory's own name here: post under yours.`);
   }
 
-  const response = await fetch(url, {
+  const headers = sent(request, await credential());
+  // The list is narrowed here, so it's read whole each time: what it was a moment ago isn't asked about.
+  if (ask.for === "list") headers.delete("if-none-match");
+  const response = await fetch(ask.for === "list" ? listOf(url, boardName) : url, {
     method: request.method,
-    headers: sent(request, await credential()),
+    headers,
     redirect: "manual",
     signal: request.signal,
     ...(body ? { body } : {}),
   });
-  return new Response(response.body, { status: response.status, headers: answered(response) });
+  if (ask.for !== "list" || !response.ok) return new Response(response.body, { status: response.status, headers: answered(response) });
+  // The token lists every board it can use: of those, the page is told this factory's, and no other.
+  const own = answered(response);
+  own.delete("etag");
+  if (request.method === "HEAD") return new Response(null, { status: response.status, headers: own });
+  return Response.json(ownOf(await response.json().catch(() => null), boardName), { status: response.status, headers: own });
 }
 
 export { forward as DELETE, forward as GET, forward as PATCH, forward as POST, forward as PUT };
