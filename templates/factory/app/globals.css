@@ -125,6 +125,10 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .actions .tool { border-radius: 0; }
 .feed-wrap > .jump { border-radius: var(--round); }
 .jump > [data-slot='command'] { overflow: hidden; border-radius: var(--round); }
+/* The jump box is the page's size: its popup shares a class with the feed's "jump to latest" pill, and would take that one's. */
+.jump.popup { font-size: 15px; }
+.jump-field { height: 46px; padding: 0 16px; font-size: 15px; }
+.jump .item { min-height: 34px; padding: 6px 10px; border-radius: var(--round-small); }
 /* A menu: round, with a soft step of shadow where the dots were. */
 .menu { border-color: var(--hairline); border-radius: var(--round); box-shadow: 0 8px 28px rgb(0 0 0 / 0.22); }
 .dots { display: none; }
