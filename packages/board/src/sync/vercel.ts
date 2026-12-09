@@ -436,6 +436,9 @@ export class VercelProvider extends SyncProvider<VercelEvent> {
     throw new Error("Vercel's events only come in: nothing is sent back")
   }
 
+  /** Nobody's told what a middleware responded to an import it dropped: Vercel's events only come in. */
+  override async respond(): Promise<void> {}
+
   override event(context: SyncContext): VercelEvent {
     // An inbox may keep an event without a delivery too big for it: what it says is still its text.
     const kept = VercelWebhook.safeParse(context.raw)

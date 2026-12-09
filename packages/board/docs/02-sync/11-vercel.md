@@ -115,3 +115,6 @@ for (const message of messages) {
   delivery whole.
 - A file is kept only on a board that keeps files. On one that doesn't, the
   message says so in place of the file.
+- A [middleware](../01-board/08-middleware.md)'s answer isn't posted. When one
+  drops an event and responds, the event stays off the board and nobody is
+  told: Vercel's events only come in.

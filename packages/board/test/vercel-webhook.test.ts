@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
 import { vercel as vercelBoard } from '../src/backend-vercel/index.default.ts'
 import { board as createBoard } from '../src/server/index.ts'
+import type { Middleware } from '../src/server/middleware.ts'
 import { into, type SyncFn } from '../src/sync/fn.ts'
 import type { ReceivedEvent } from '../src/sync/provider.ts'
 import { vercel, type VercelEvent, type VercelOptions } from '../src/sync/vercel.ts'
@@ -192,6 +193,34 @@ it('lands on a board as messages from Vercel: the first about something starts a
   expect(fixed).toMatchObject({ re: failed!.id, author: { name: 'Vercel', platform: 'vercel' } })
   // Another branch's is a thread of its own.
   expect(other!.re).toBeNull()
+})
+
+it('keeps an event a middleware drops off the board, hands it to its function once, and tells nobody what the middleware said', async () => {
+  const guard: Middleware = async ({ write, respond, next }) => (write.text.includes('deployment failed') ? respond('Failed deployments stay off the board.') : next())
+  const imported: [string, string | null][] = []
+  const board = testBoard({
+    sync: {
+      'vercel-events': vercel({ secret }, async (sync) => {
+        if (sync.direction !== 'in') return
+        const { message } = await sync.import('deploys')
+        imported.push([sync.event.name, message === null ? null : 'landed'])
+      }),
+    },
+    middleware: [guard],
+  })
+  const julian = caller(board.fetch, await personToken())
+  const deliver = (delivery: unknown) => {
+    const body = JSON.stringify(delivery)
+    return board.fetch(new Request(`${BOARD_URL}/webhooks/vercel-events`, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-vercel-signature': createHmac('sha1', secret).update(body).digest('hex') } }))
+  }
+  const lines = async () => ((await julian('GET', '/messages?channel=deploys')).body.messages as { text: string }[]).map(({ text }) => text.split('\n')[0])
+
+  // Both are about one branch, so one thread: the one that is dropped doesn't hold up the next.
+  expect((await deliver(deployment('deployment.error', 'evt_1'))).status).toBe(200)
+  expect((await deliver(deployment('deployment.succeeded', 'evt_2'))).status).toBe(200)
+  await vi.waitFor(async () => expect(await lines()).toEqual(['web: production deployment succeeded (main)']))
+  // The function is told nothing landed for the one that was dropped, and isn't handed it again: Vercel has nobody to answer.
+  await vi.waitFor(() => expect(imported).toEqual([['deployment.error', null], ['deployment.succeeded', 'landed']]))
 })
 
 it('takes nothing from a delivery its secret did not sign', async () => {
