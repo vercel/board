@@ -186,6 +186,9 @@ function sourceLink(deps: Deps, file: string, label: string, find: (lines: strin
   return { link: { href: `https://github.com/${own}/blob/${deps.env.VERCEL_GIT_COMMIT_REF || "main"}/${path}${line ? `#L${line}` : ""}`, label } };
 }
 
+/** A channel's place on the factory's page, which is the board: its own path there. */
+export const channelPath = (channel: string) => `/c/${channel}`;
+
 /** The command that opens the board in a browser, as whoever runs it: on `team`, when it's known, and by its name when it has one. */
 export const inspectCommand = (team: string | undefined, board: string | null) =>
   `npx @vercel/board inspect${team ? ` --scope ${team}` : ""}${board ? ` --name ${board}` : ""}`;
@@ -528,7 +531,8 @@ async function tryStep(deps: Deps, project: Project, found: Found, github: Promi
   const start: Help =
     found.first === "offer"
       ? { hint: `It makes the README yours. Or ask it anything in ${where}.`, action: { label: "Start", path: FIRST_TASK_PATH } }
-      : { hint: `Ask it anything in ${where}.`, commands: [inspectCommand(project?.team, deps.synced.board)] };
+      : // The page this is read on is the board: the channel is a link away, and nothing is opened from a terminal for it.
+        { hint: `Ask it anything in ${where}.`, link: { href: channelPath(rsi), label: where === rsi ? "Open it" : `Open ${rsi}` } };
   return step("try", [asked ? done(FIRST) : todo(FIRST, start), replied ? done(REPLY) : todo(REPLY)]);
 }
 
