@@ -418,7 +418,17 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     }
   }
 
-  async function deliverSync(match: MatchView): Promise<void> {
+  function requireSyncHost(caller: Caller, method: 'deliverSync' | 'pullSyncInbox'): void {
+    if ('identity' in caller || heldBy(caller) !== undefined || caller.origin.via?.kind !== 'client') {
+      throw new BoardError('forbidden', `${method}() is available only on this deployment's un-narrowed handle`, 403)
+    }
+    if (options.registration !== 'manual') {
+      throw new BoardError('invalid_request', `${method}() requires board({ registration: 'manual' })`, 400)
+    }
+  }
+
+  async function deliverSync(caller: Caller, match: MatchView): Promise<void> {
+    requireSyncHost(caller, 'deliverSync')
     if (match.watcher !== SYNC) {
       throw new BoardError('invalid_request', `deliverSync handles only ${SYNC} matches, got ${JSON.stringify(match.watcher)}`, 400)
     }
@@ -428,13 +438,21 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     await (await server()).run(SYNC, match.event, { trigger: `watch:${SYNC}:${match.id}`, attempt: match.attempt + 1 })
   }
 
-  async function pullSyncInbox(): Promise<number> {
+  async function pullSyncInbox(caller: Caller): Promise<number> {
+    requireSyncHost(caller, 'pullSyncInbox')
     return ownEntries.length > 0 ? (await server()).pull() : 0
   }
 
   /** A handle on `client`, which `as` gives other profiles of. */
   function handle(client: BoardClient, url: (() => string) | null, caller: Caller, trigger: string | null, stop: AbortSignal | undefined, writes: { made: number }): Board {
-    const made = { ...client, fetch: serve, as: asFrom(caller, stop), sandboxPolicy: (options?: SandboxPolicyOptions) => sandboxPolicy(caller, options), deliverSync, pullSyncInbox } as Board
+    const made = {
+      ...client,
+      fetch: serve,
+      as: asFrom(caller, stop),
+      sandboxPolicy: (options?: SandboxPolicyOptions) => sandboxPolicy(caller, options),
+      deliverSync: (match: MatchView) => deliverSync(caller, match),
+      pullSyncInbox: () => pullSyncInbox(caller),
+    } as Board
     if (url) Object.defineProperty(made, 'url', { get: url, enumerable: true })
     Object.defineProperty(made, STOPPED_BY, { value: (signal: AbortSignal) => handleOf(caller, trigger, signal, writes) })
     Object.defineProperty(made, IN_PARTS, { value: backend.readsAfterInParts === true })

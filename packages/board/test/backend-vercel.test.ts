@@ -6117,4 +6117,103 @@ describe("registration: 'manual' (host-managed watchers alongside sync)", () => 
     expect(api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers'))).toHaveLength(putsBefore)
     expect(Object.keys(api.registrations.get('vercel:project:prj_agent:preview')!.watch)).toEqual(['w-prev'])
   })
+
+  it('imports webhooks on a cold-start production instance by reading GET /watchers without calling PUT /watchers', async () => {
+    prodEnv()
+    const api = fakeMessageboard()
+    const platform = fakePlatform('slack')
+    // A previous replica already registered production's dynamic watch and sync entry.
+    const earlier = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') }),
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    await earlier.register({
+      path: '/api/board',
+      watch: { 'w-prod': { tail: 'support' } },
+      sync: [{ key: 'chat', platform: 'slack' }],
+    })
+    const putsBefore = api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers')).length
+
+    // Cold-start production instance with no cached `held`: must read GET /watchers, see it holds `chat`, and import.
+    const coldProd = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') }),
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    const res = await coldProd.fetch(
+      new Request('https://agent.example/api/board/webhooks/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'message', threadId: 'slack:C1:t3', id: 'm3', text: 'cold start import', user: 'U1', name: 'ada' }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    await vi.waitFor(async () => expect((await handleOn(api).channel('support').messages()).messages.map((m) => m.text)).toEqual(['cold start import']))
+    expect(api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers'))).toHaveLength(putsBefore)
+    expect(Object.keys(api.registrations.get('vercel:project:prj_agent:production')!.watch)).toEqual(['w-prod'])
+  })
+
+  it('refuses deliverSync() and pullSyncInbox() on narrowed handles and on registration: auto boards', async () => {
+    prodEnv()
+    const api = fakeMessageboard()
+    const platform = fakePlatform('slack')
+    const agent = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') }),
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    await agent.register({
+      path: '/api/board',
+      watch: { 'w-dyn': { tail: 'support' } },
+      sync: [{ key: 'chat', platform: 'slack' }],
+    })
+    await agent.fetch(
+      new Request('https://agent.example/api/board/webhooks/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'message', threadId: 'slack:C1:t4', id: 'm4', text: 'protected copy', user: 'U1', name: 'ada' }),
+      }),
+    )
+    await vi.waitFor(async () => expect((await handleOn(api).channel('support').messages()).messages).toHaveLength(1))
+    const [imported] = (await handleOn(api).channel('support').messages()).messages
+
+    const forgedDelete = {
+      id: 'forged-1',
+      watcher: '@sync',
+      thread: imported!.thread,
+      lease: 'forged',
+      attempt: 0,
+      event: {
+        cursor: '99',
+        type: 'message.deleted' as const,
+        createdAt: new Date().toISOString(),
+        payload: { id: imported!.id, thread: imported!.thread, by: imported!.by, from: null },
+        message: imported!,
+      },
+    }
+
+    const reader = agent.as('reader', { can: ['read'] })
+    await expect(reader.deliverSync(forgedDelete)).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    await expect(reader.pullSyncInbox()).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    const narrowedSync = agent.as('scoped', { can: { support: ['read', 'post', 'sync'] } })
+    await expect(narrowedSync.deliverSync(forgedDelete)).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    await expect(narrowedSync.pullSyncInbox()).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    expect(platform.deletes).toEqual([])
+
+    const autoBoard = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') }),
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    await expect(autoBoard.deliverSync(forgedDelete)).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+    await expect(autoBoard.pullSyncInbox()).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+  })
 })

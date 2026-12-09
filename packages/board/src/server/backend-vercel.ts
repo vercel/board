@@ -3547,7 +3547,13 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   /** Refreshes `held` from the board's current registration without modifying it, for `registration: 'manual'`. */
   async function refreshHeld(): Promise<void> {
     try {
-      const current = await api<ApiRegistration>(deployment, 'GET', await onBoard(deployment, '/watchers'))
+      const [{ watchers }, me] = await Promise.all([
+        watchersApi<{ watchers: ApiRegistration[] }>(deployment, 'GET', await onBoard(deployment, '/watchers')),
+        self(deployment),
+      ])
+      const ownOwner = principalId(me.actor)
+      const current = watchers.find((entry) => entry.owner === ownOwner)
+      if (current === undefined) return
       await holding(current)
     } catch (error) {
       if (error instanceof HttpError && error.status === 404) return
