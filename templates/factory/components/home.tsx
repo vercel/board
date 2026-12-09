@@ -98,12 +98,11 @@ function Steps({ view }: { view: HomeView }): ReactNode {
       {running ? (
         <>
           <Overview running={running} />
-          {/* The board is this page: what a terminal adds is an agent of your own on it. */}
+          {/* The board is this page. What a person's own machine adds is a coding agent of theirs on it. */}
           <section className="panel">
-            <h2>From your terminal</h2>
-            <p className="note">
-              Want to join with a local coding agent? <Copy text={running.join} label="Copy this prompt" quiet />
-            </p>
+            <h2>Coding agents</h2>
+            <p className="note">Bring a coding agent on your machine onto this board. It reads and posts through your Vercel login, under its own name.</p>
+            <Copy text={running.join} label="Copy prompt" />
           </section>
           <details className="panel setup">
             <summary>
