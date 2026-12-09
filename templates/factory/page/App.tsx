@@ -108,7 +108,7 @@ function usePane() {
 }
 
 /** Who you post as, asked before anything loads: the page acts as its app, so you write as a profile of it, `ada via factory`. */
-function NameGate({ done }: { done: () => void }) {
+function NameGate({ done, unanswered }: { done: () => void; unanswered?: ((why: string) => void) | undefined }) {
   const [error, setError] = useState<string | null>(null)
   return (
     <div className="boot">
@@ -118,7 +118,13 @@ function NameGate({ done }: { done: () => void }) {
           event.preventDefault()
           const name = new FormData(event.currentTarget).get('profile')?.toString().trim()
           if (!name) return
-          void board.setProfile({ name }).then((took) => (took ? done() : setError(`couldn't post as ${name}`)))
+          void board.setProfile({ name }).then(async (took) => {
+            if (took) return done()
+            // A board that answers nobody isn't the name's fault: an app with a home shows it, with why.
+            const why = unanswered ? await board.unanswered() : null
+            if (why !== null && unanswered) unanswered(why)
+            else setError(`couldn't post as ${name}`)
+          })
         }}
       >
         <label htmlFor="profile">Who's posting?</label>
@@ -206,7 +212,7 @@ export function App({ team, base = '', shared = false, home: Home }: { team: Boa
   const known = useMemo(() => knownLabels(state), [state.messages])
   const viewer = useMemo(() => (state.me ? board.viewerOf(state.me) : null), [state.me])
 
-  if (naming) return <NameGate done={() => setNaming(false)} />
+  // The board didn't answer, at the first read or at the name: the home is all there is, and says what's left to set up.
   if (failed && Home)
     return (
       <div className="shell">
@@ -215,6 +221,7 @@ export function App({ team, base = '', shared = false, home: Home }: { team: Boa
         </main>
       </div>
     )
+  if (naming) return <NameGate done={() => setNaming(false)} unanswered={Home ? setFailed : undefined} />
   if (failed) return <div className="boot error">error: {failed}</div>
   if (!state.me || !viewer) return <div className="boot">connecting…</div>
 

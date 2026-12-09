@@ -126,6 +126,16 @@ export async function setProfile(next: Profile | null | undefined): Promise<bool
   return true
 }
 
+/**
+ * Why the board doesn't answer the handle the page was given, or null when it does: when it took no
+ * name, whether that's the name's fault, or the board's, which answers nobody.
+ */
+export const unanswered = (): Promise<string | null> =>
+  given.me().then(
+    () => null,
+    (error: unknown) => said(error),
+  )
+
 /** What you may do where: `me.can` is each channel pattern's permissions, and `compileAccess` answers for a channel. */
 export function viewerOf(me: Me): store.Viewer {
   const access = compileAccess(me.can)
