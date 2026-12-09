@@ -11,7 +11,7 @@ import { inboxPath, Link, navigate, useLocation, useNow, type Route } from './na
 import { groupOf, groupsOver, held, nest, type Group } from './nest.ts'
 import { mirrorOf, namesOf, openTasks, threadItem, threadsHeld, unreadIn, type State } from './store.ts'
 import { ContextMenuArea, Menu, MenuItem, MenuSeparator } from './ui.tsx'
-import { boardWords, firstLine, shownName, withNames } from './words.ts'
+import { boardWords, firstLine, shownName, unmarked, withNames } from './words.ts'
 
 // --- sidebar -------------------------------------------------------------------------
 
@@ -40,9 +40,7 @@ export function Sidebar({ state, current, onCollapse, onJump, home = false }: { 
   const open = useLocation().thread
   /** What a thread is called in a list: its first line, as it reads, or the file it brought. */
   const called = (text: string, files: readonly { name: string }[] | undefined) =>
-    firstLine(withNames(text, names))
-      .replace(/^#+\s*/, '')
-      .replace(/\*\*|`/g, '') ||
+    unmarked(firstLine(withNames(text, names))) ||
     files?.[0]?.name ||
     'Untitled'
   // How many of the items that reached you in a channel are unread, and nothing else: a number beside a channel is what waits there, never how much it holds.

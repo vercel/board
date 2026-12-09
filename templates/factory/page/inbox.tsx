@@ -6,7 +6,7 @@ import { Avatar } from './message.tsx'
 import { Ago, here, Link, navigate, useTypeToFocus, type Where } from './nav.tsx'
 import { followKey, inboxRows, itemId, itemKind, itemNamed, itemShows, namesOf, nextUnread, snoozedAt, unreadIn, type InboxList, type State } from './store.ts'
 import { ContextMenuArea, Header, Menu, MenuItem, MenuSeparator, nativeMenu } from './ui.tsx'
-import { authorName, firstLine, flat, until, withNames } from './words.ts'
+import { authorName, firstLine, flat, unmarked, until, withNames } from './words.ts'
 
 // Your inbox: what reached whoever the page reads as. Its list runs down the left, a row an item,
 // the one something last arrived in first, and the item the page is at shows beside it with its
@@ -282,7 +282,7 @@ function InboxRow({ item, state, names, now, open }: { item: InboxItemView; stat
               {/* A snoozed one says when it's back in place of why it's there: its mark still says that. */}
               {snoozed ? `Back ${until(item.snoozed!, now)} · ` : kind && KINDS[kind] ? `${KINDS[kind]} in ` : ''}
               <b>#{item.first.channel}</b>
-              {said.id === first.id ? null : ` · ${says(first, firstLine)}`}
+              {said.id === first.id ? null : ` · ${says(first, (written) => unmarked(firstLine(written)))}`}
             </span>
           </span>
         </span>

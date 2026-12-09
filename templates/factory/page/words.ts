@@ -38,8 +38,11 @@ export const said = (error: unknown): string => (error instanceof Error ? error.
 /** A message's first line, for a row that shows one. */
 export const firstLine = (text: string): string => text.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
 
-/** A text on one run of words, its line breaks and its runs of spaces each a space: what a row shows of a message, cut where the row ends. */
-export const flat = (text: string): string => text.split(/\s+/).filter(Boolean).join(' ')
+/** A line as it reads where nothing is rendered: without the marks of a heading, of bold, and of code. A `#` with no space after it is the line's own: `#428 broke it`. */
+export const unmarked = (line: string): string => line.replace(/^#+\s+/, '').replace(/\*\*|`/g, '')
+
+/** A text on one run of words, as it reads: each of its lines without its marks, and its line breaks and runs of spaces each a space. What a row shows of a message, cut where the row ends. */
+export const flat = (text: string): string => text.split('\n').map(unmarked).join(' ').split(/\s+/).filter(Boolean).join(' ')
 
 /** `58:12`, or `1h 02m` past an hour: how long is left. */
 export function clock(ms: number): string {

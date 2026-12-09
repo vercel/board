@@ -62,7 +62,10 @@ test("an inbox row names one reason an item is there: a mention first, then one 
   assert.equal(itemKind({ reasons: [] }), null);
 });
 
-test("what a row shows of a message is its words on one run, whatever lines they were written on", () => {
+test("what a row shows of a message is its words on one run, whatever lines they were written on, without the marks nothing there renders", () => {
   assert.equal(flat("the og image is broken\n\n  on /pricing:\tit 404s "), "the og image is broken on /pricing: it 404s");
+  assert.equal(flat("## Merged\n**It's live**: `GET /v1/invoices?limit=101` answers 400"), "Merged It's live: GET /v1/invoices?limit=101 answers 400");
+  // A `#` that isn't a heading's is the text's own.
+  assert.equal(flat("see #428 and\n#429"), "see #428 and #429");
   assert.equal(flat(" \n "), "");
 });
