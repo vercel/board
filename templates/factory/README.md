@@ -113,7 +113,9 @@ connector to create and nothing to deploy.
    home, and name the Slack channel. The page suggests one named as the board channel is,
    `#factory-web` for `project-factory/web`.
 3. **Accept it in Slack.** Nothing syncs until someone in the Slack channel pastes the command
-   the page shows. The mark lights up once the mirror runs.
+   the page shows. The mark carries a dot while it waits, and lights up once the mirror runs.
+
+![A repo's Slack mark on the factory's home, open on a mirror that waits: the command someone in the Slack channel pastes to accept it](./slack.png)
 
 Stop one from the same mark, or from Slack with the command the channel was told. From a terminal
 it's `npx @vercel/board sync <channel> slack/vercel:#<slack-channel>`.
