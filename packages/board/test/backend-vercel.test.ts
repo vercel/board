@@ -111,15 +111,14 @@ describe('vercel()', () => {
       'core: holds a long-poll open until the next event': 'passed',
       'core: deletes a message, leaving a tombstone': 'passed',
       'core: lists the channel and you in it': 'passed',
-      // vercel() cuts a page from the API's list, and says a profile under another isn't kept there yet.
+      // vercel() cuts a page from the API's list, and reads the profiles under an actor from the API's own pages.
       'core: lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names': 'passed',
-      'core: lists a profile under another only by a prefix that runs past the one above it, by its ID, or by its handle': 'skipped',
+      'core: lists a profile under another only by a prefix that runs past the one above it, by its ID, or by its handle': 'passed',
       'core: narrows a caller to what its x-board-can says': 'passed',
       [IDENTITY[0]!]: 'passed',
       'core: lets a profile change only its own messages, and its principal all of them': 'passed',
-      // Vercel's API takes a profile's name as one part, so vercel() says a path isn't kept there yet.
-      "core: takes a path as a profile's name: an actor of its own, shown by the path's first part, with the profile above it met": 'skipped',
-      'core: lets a profile change what the profiles under it wrote, and never what the one above it wrote': 'skipped',
+      "core: takes a path as a profile's name: an actor of its own, shown by the path's first part, with the profile above it met": 'passed',
+      'core: lets a profile change what the profiles under it wrote, and never what the one above it wrote': 'passed',
       // It still reads an avatar from x-board-avatar where the profile's header names none.
       [IDENTITY[1]!]: 'failed',
       // It keeps a session on actors, which vercel() maps no view of.
@@ -156,7 +155,7 @@ describe('vercel()', () => {
       'tasks: makes none of a batch when one of its tasks can not be made, wherever it comes in it': 'passed',
       'tasks: holds a task for a person, by its owner or its claim, and gives it back when unblocked': 'passed',
       'tasks: keeps a task assigned to a profile for that actor alone': 'passed',
-      'tasks: takes a task for a profile under another, which claims it as itself, as the profile above it may': 'skipped',
+      'tasks: takes a task for a profile under another, which claims it as itself, as the profile above it may': 'passed',
       'tasks: lets a profile change only the tasks it made, and its principal all of them': 'passed',
       'tasks: takes label in its channel to claim a task: a caller narrowed to reading and posting claims none': 'passed',
       "tasks: takes read in a prerequisite's channel to wait for it: a caller narrowed out of it makes no task that needs it": 'passed',
@@ -175,8 +174,7 @@ describe('vercel()', () => {
       "inbox: lists an inbox by its threads' labels, a page at a time, the item that changed last first": 'passed',
       "inbox: says what changed in an inbox after a cursor: an item as it is now with what happened to it, an arrival whatever its reader did since, and one its reader removed": 'passed',
       "inbox: keeps a profile's inbox apart from its principal's": 'passed',
-      // Vercel's API takes no path as a profile's name yet.
-      "inbox: keeps the inbox of a profile under another apart from the one above it": 'skipped',
+      "inbox: keeps the inbox of a profile under another apart from the one above it": 'passed',
       "inbox: names an item by any message of its thread, and answers 404 for a message that names none, or that its reader can't read": 'passed',
       'grants: grants a principal, lists it, and revokes it': 'passed',
       'grants: makes another grant for the same principals, and changes one by its ID': 'passed',
@@ -319,6 +317,16 @@ describe('vercel()', () => {
     // Someone who first writes after the names were read is named too.
     await handleOn(api, 'user:u_ada').reply(id, { text: 'me too' })
     expect((await julian.thread(id)).replies[1]!.author).toMatchObject({ handle: 'ada', name: 'Ada Lovelace' })
+  })
+
+  it("writes as a profile under another, and refuses a name no profile can have before it asks the API", async () => {
+    const api = fakeMessageboard()
+    const posted = await handleOn(api).as('Claude/812').post('dev', { text: 'the fix is up' })
+    expect([posted.by.actor, posted.by.profile, posted.author?.handle, posted.author?.name]).toEqual(['vercel:user:u_jb+claude/812', 'Claude/812', 'julian/claude/812', 'Claude'])
+    api.requests.length = 0
+    for (const name of ['claude//812', '812', 'claude/run_', `claude/${'a'.repeat(122)}`])
+      await expect(handleOn(api).as(name).post('dev', { text: 'hi' })).rejects.toMatchObject({ status: 400, code: 'invalid_profile', message: expect.stringContaining('parts joined by /') })
+    expect(api.requests).toEqual([])
   })
 
   it("sends an agent's profile to Vercel's API as board's protocol has it: its name and its avatar in one x-board-profile", async () => {
@@ -5894,6 +5902,113 @@ describe('naming the authors on a page', () => {
     expect(page.actors.map((actor) => [actor.id, actor.handle])).toEqual([['vercel:user:u_ada', 'ada']])
     expect(page.next).toBeNull()
     expect(lists).toHaveLength(1)
+  })
+
+  /** A board where each of `profiles` wrote, as Julian's unless it names a principal, and what each request for actors Julian's reads then make asks. */
+  const met = async (profiles: (string | [principal: string, profile: string])[], options: Parameters<typeof fakeMessageboard>[0] = {}) => {
+    const api = fakeMessageboard(options)
+    for (const named of profiles) {
+      const [principal, profile] = typeof named === 'string' ? ['user:u_jb', named] : named
+      await handleOn(api, principal).as(profile).post('dev', { text: `from ${profile}`, noSync: true })
+    }
+    const inner = as(api, 'user:u_jb')
+    const sent: string[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      // What it asks past the team every request names.
+      if (url.pathname.endsWith('/actors')) sent.push(decodeURIComponent(url.search).replace(/^\?teamId=[^&]*&?/, ''))
+      return inner(input, init)
+    }
+    return { sent, julian: board({ backend: vercel({ team: 'team_test', api: API, fetch }) }) }
+  }
+  const shown = (page: { actors: { handle: string }[] }) => page.actors.map((actor) => actor.handle)
+
+  it("lists the profiles under an agent from the API's own pages of them, one level at a time, by what the prefix holds past the agent's handle", async () => {
+    // A workflow whose token's subject is long: an agent of it has little room left in an actor's ID.
+    const long = 's'.repeat(200)
+    const { julian, sent } = await met(['claude/a1', 'claude/a2', 'claude/b1', 'claude/w-7/m1', [`oidc:example.com:${long}`, 'ci/run']])
+    const first = await julian.actors({ prefix: 'julian/claude/', limit: 3 })
+    expect(shown(first)).toEqual(['julian/claude/a1', 'julian/claude/a2', 'julian/claude/b1'])
+    // The profile above one that wrote is met with it, and what's under it is a level further down.
+    const second = await julian.actors({ prefix: 'julian/claude/', limit: 3, after: first.next! })
+    expect([shown(second), second.next]).toEqual([['julian/claude/w-7'], null])
+    expect(shown(await julian.actors({ prefix: 'Julian/Claude/W-7/' }))).toEqual(['julian/claude/w-7/m1'])
+    expect(shown(await julian.actors({ prefix: 'julian/claude/B' }))).toEqual(['julian/claude/b1'])
+    // No actor's handle holds these, a part that isn't one or a name or an ID too long to be one, so nothing is asked for them.
+    const ci = `${long.slice(0, 128)}/ci/`
+    expect(shown(await julian.actors({ prefix: ci }))).toEqual([`${ci}run`])
+    for (const prefix of ['julian/claude//', 'julian/claude/a_/', 'julian/claude/a 1', `julian/claude/${'a'.repeat(130)}`, `${ci}${'d'.repeat(100)}/`])
+      expect(shown(await julian.actors({ prefix }))).toEqual([])
+    // The API's list once, for whose handle leads the prefix, and then one page of the profiles under them a read.
+    expect(sent.map((query) => query.replace(/&cursor=.*/, '&cursor='))).toEqual([
+      '',
+      'under=vercel:user:u_jb+claude&limit=3',
+      'under=vercel:user:u_jb+claude&limit=3&cursor=',
+      'under=vercel:user:u_jb+claude/w-7&limit=100',
+      'under=vercel:user:u_jb+claude&prefix=b&limit=100',
+      `under=oidc:example.com:${long}+ci&limit=100`,
+    ])
+    // A page's next reads on the list it ended, and no other.
+    const refused = { status: 400, code: 'invalid_cursor', message: expect.stringContaining("isn't where a page of actors ended") }
+    await expect(julian.actors({ prefix: 'julian/claude/', after: 'vercel:user:u_jb+claude/a1' })).rejects.toMatchObject(refused)
+    await expect(julian.actors({ prefix: 'julian/claude/w-7/', after: first.next! })).rejects.toMatchObject(refused)
+    await expect(julian.actors({ after: first.next! })).rejects.toMatchObject(refused)
+  })
+
+  it('fills a page of the profiles under an agent from as many of the API\'s pages as it takes, and reads no more of them than the page holds', async () => {
+    const names = Array.from({ length: 120 }, (_, n) => `claude/s${String(n).padStart(3, '0')}`)
+    const { julian, sent } = await met(names)
+    const all = await julian.actors({ prefix: 'julian/claude/', limit: 150 })
+    expect([shown(all), all.next]).toEqual([names.map((name) => `julian/${name}`), null])
+    // The API answers 100 at most: the rest is its next page.
+    expect(sent.slice(1).map((query) => query.replace(/&cursor=.*/, '&cursor='))).toEqual(['under=vercel:user:u_jb+claude&limit=100', 'under=vercel:user:u_jb+claude&limit=50&cursor='])
+    sent.length = 0
+    const two = await julian.actors({ prefix: 'julian/claude/', limit: 2 })
+    expect(shown(two)).toEqual(['julian/claude/s000', 'julian/claude/s001'])
+    expect(shown(await julian.actors({ prefix: 'julian/claude/', limit: 2, after: two.next! }))).toEqual(['julian/claude/s002', 'julian/claude/s003'])
+    // Two of 120, and two more: a request each, however many there are.
+    expect(sent).toHaveLength(2)
+  })
+
+  it('names a profile under another by its handle in full, asked for by the ID it has under whoever that handle starts with', async () => {
+    const { julian, sent } = await met(['claude/w-7/m1'])
+    // The last two end as no profile's name does.
+    const page = await julian.actors({ handle: ['Julian/Claude/W-7/M1', 'julian/claude', 'julian/claude/nobody', 'julian/claude/w-7/m', 'julian/claude/', 'julian/claude/w-7/m_'] })
+    expect(page.actors.map((actor) => [actor.id, actor.handle])).toEqual([
+      ['vercel:user:u_jb+claude', 'julian/claude'],
+      ['vercel:user:u_jb+claude/w-7/m1', 'julian/claude/w-7/m1'],
+    ])
+    // The list, and one request for the IDs those handles would have.
+    expect(sent).toEqual(['', 'id=vercel:user:u_jb+claude/w-7/m1&id=vercel:user:u_jb+claude/nobody&id=vercel:user:u_jb+claude/w-7/m'])
+  })
+
+  it("lists the profiles under everyone whose handle a prefix runs past, and whoever's own handle starts with it, in one order", async () => {
+    // A project named as Julian is: its agent claude has his agent's handle, and each has profiles under it.
+    const twins = await met(['claude/b', ['project:prj_twin:production', 'claude/a'], ['project:prj_twin:production', 'claude/c']], { projects: { prj_twin: 'julian' } })
+    const first = await twins.julian.actors({ prefix: 'julian/claude/', limit: 2 })
+    expect(first.actors.map((actor) => [actor.id, actor.handle])).toEqual([
+      ['vercel:project:prj_twin:production+claude/a', 'julian/claude/a'],
+      ['vercel:user:u_jb+claude/b', 'julian/claude/b'],
+    ])
+    expect(shown(await twins.julian.actors({ prefix: 'julian/claude/', limit: 2, after: first.next! }))).toEqual(['julian/claude/c'])
+    // A repository named as Julian's agent is: its workflow's agent is no profile under claude, and its handle starts as theirs do.
+    const beside = await met(['claude/b', 'claude/d', ['github:repo:700009', 'ci']], { repositories: { 'julian/claude': '700009' } })
+    const page = await beside.julian.actors({ prefix: 'julian/claude/', limit: 2 })
+    expect(page.actors.map((actor) => [actor.id, actor.handle])).toEqual([
+      ['vercel:user:u_jb+claude/b', 'julian/claude/b'],
+      ['github:repo:700009+ci', 'julian/claude/ci'],
+    ])
+    expect(shown(await beside.julian.actors({ prefix: 'julian/claude/', limit: 2, after: page.next! }))).toEqual(['julian/claude/d'])
+  })
+
+  it("asks for no profiles under a platform user, whose profile has none, when a prefix runs past their handle", async () => {
+    const api = fakeMessageboard()
+    const project = handleOn(api, 'project:prj_pong:production')
+    await project.register({ url: null, watch: {}, sync: [{ key: 'slack', platform: 'slack' }] })
+    await project.syncImport({ op: 'post', author: { id: 'slack:user:U_MALTE', handle: 'malte', name: 'Malte Ubl', avatar: null, isBot: false }, from: 'slack', channel: 'general', text: 'hi' })
+    const julian = handleOn(api)
+    expect((await julian.actors({ prefix: 'pong/m' })).actors.map((actor) => actor.handle)).toEqual(['pong/malte'])
+    expect((await julian.actors({ prefix: 'pong/malte/' })).actors).toEqual([])
   })
 
   it("reads the API's list again when the read it would have reused was cut short", async () => {
