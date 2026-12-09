@@ -6056,6 +6056,86 @@ describe('naming the authors on a page', () => {
     expect(shown(await beside.julian.actors({ prefix: 'julian/claude/', limit: 2, after: page.next! }))).toEqual(['julian/claude/d'])
   })
 
+  it('pages the profiles under several actors with one handle a page of each at a time, and reads no more of them than a page holds', async () => {
+    // 120 under Julian's claude, 30 under the agent of a project named as he is, and a repository's workflow among them.
+    const pad = (n: number) => `s${String(n).padStart(3, '0')}`
+    const mine = Array.from({ length: 120 }, (_, n) => `claude/${pad(n * 2)}`)
+    const theirs = Array.from({ length: 30 }, (_, n) => ['project:prj_twin:production', `claude/${pad(n * 2 + 1)}`] as [string, string])
+    const { julian, sent } = await met([...mine, ...theirs, ['github:repo:700009', 's0505'], 'codex/x'], { projects: { prj_twin: 'julian' }, repositories: { 'julian/claude': '700009' } })
+    const everyone = [...mine.map((name) => `julian/${name}`), ...theirs.map(([, name]) => `julian/${name}`), 'julian/claude/s0505'].sort()
+    // What a page asked the API, in no order: it asks under each at once.
+    const asked = () => sent.splice(0).map((query) => query.replace(/&cursor=.*/, '&cursor=')).sort()
+    const [mineAt, theirsAt] = ['under=vercel:user:u_jb+claude&limit=2', 'under=vercel:project:prj_twin:production+claude&limit=2']
+    const first = await julian.actors({ prefix: 'julian/claude/', limit: 2 })
+    expect(shown(first)).toEqual(everyone.slice(0, 2))
+    // The API's list, and a page of two under each: not the 150 there are.
+    expect(asked()).toEqual(['', mineAt, theirsAt].sort())
+    const second = await julian.actors({ prefix: 'julian/claude/', limit: 2, after: first.next! })
+    expect(shown(second)).toEqual(everyone.slice(2, 4))
+    // The page each was on again, and the next of each as it runs out.
+    expect(asked()).toEqual([mineAt, theirsAt, `${mineAt}&cursor=`, `${theirsAt}&cursor=`].sort())
+    const third = await julian.actors({ prefix: 'julian/claude/', limit: 2, after: second.next! })
+    expect(shown(third)).toEqual(everyone.slice(4, 6))
+    expect(asked()).toEqual([`${mineAt}&cursor=`, `${theirsAt}&cursor=`].sort())
+    // Every page size reads the same list in the same order, to its end.
+    for (const limit of [1, 7, 50, 500]) {
+      const read: string[] = []
+      let after: string | undefined
+      let pages = 0
+      do {
+        const page = await julian.actors({ prefix: 'julian/claude/', limit, ...(after !== undefined ? { after } : {}) })
+        expect(page.actors.length).toBeLessThanOrEqual(limit)
+        read.push(...shown(page))
+        after = page.next ?? undefined
+        // A page that shows someone again would never be the last.
+        if (++pages > everyone.length) throw new Error(`pages of ${limit} never end`)
+      } while (after !== undefined)
+      expect(read).toEqual(everyone)
+      expect(pages).toBe(Math.ceil(everyone.length / limit))
+      // A page of one never asks for more than a page of each, the one after, and the one that says it's the last.
+      if (limit === 1) expect(asked().length).toBeLessThanOrEqual(pages * 4)
+      sent.length = 0
+    }
+    expect(shown(await julian.actors({ prefix: 'julian/claude/s05', limit: 3, after: (await julian.actors({ prefix: 'julian/claude/s05', limit: 3 })).next! }))).toEqual(['julian/claude/s052', 'julian/claude/s053', 'julian/claude/s054'])
+    // A page's next reads on the list it ended, and no other: not the one under a single actor, nor that one's here.
+    const refused = { status: 400, code: 'invalid_cursor', message: expect.stringContaining("isn't where a page of actors ended") }
+    const single = await julian.actors({ prefix: 'julian/claude/s000/', limit: 1 })
+    expect([single.actors, single.next]).toEqual([[], null])
+    await expect(julian.actors({ prefix: 'julian/codex/', after: second.next! })).rejects.toMatchObject(refused)
+    for (const after of [first.next!, second.next!]) await expect(julian.actors({ prefix: 'julian/claude/s1', after })).rejects.toMatchObject(refused)
+    await expect(julian.actors({ after: second.next! })).rejects.toMatchObject(refused)
+    // As long as a cursor of the API's can be, and still one to read: not too long to be asked.
+    const made = (place: unknown) => `m1.${btoa(JSON.stringify(place))}`
+    const places = [{}, { last: { handle: 'julian/claude/s000' }, at: {} }, { last: { handle: 'julian/claude/s000', id: 'x' }, at: { 'vercel:user:u_jb+claude': 'nowhere' } }]
+    for (const after of ['vercel:user:u_jb+claude/s000', 'x'.repeat(4096), 'm1.', ...places.map(made)]) await expect(julian.actors({ prefix: 'julian/claude/', after })).rejects.toMatchObject(refused)
+  })
+
+  it("refuses a page whose next can't hold where each of the actors with one handle is, and never reads them whole for it", async () => {
+    // Thirty projects named as Julian is, each with an agent claude and two profiles under it.
+    const twins = Object.fromEntries(Array.from({ length: 30 }, (_, n) => [`prj_twin${n}`, 'julian']))
+    const { julian, sent } = await met(
+      Object.keys(twins).flatMap((id) => [[`project:${id}:production`, 'claude/a'], [`project:${id}:production`, 'claude/b']] as [string, string][]),
+      { projects: twins },
+    )
+    // In one page they fit: its next is null.
+    const whole = await julian.actors({ prefix: 'julian/claude/', limit: 100 })
+    expect([whole.actors.length, whole.next]).toEqual([60, null])
+    const read: string[] = []
+    const paged = async () => {
+      let after: string | undefined
+      do {
+        const page = await julian.actors({ prefix: 'julian/claude/', limit: 1, ...(after !== undefined ? { after } : {}) })
+        read.push(...shown(page))
+        after = page.next ?? undefined
+      } while (after !== undefined && read.length < 60)
+    }
+    await expect(paged()).rejects.toMatchObject({ status: 501, code: 'not_supported', message: expect.stringContaining('30 actors') })
+    expect(read.length).toBeGreaterThan(5)
+    expect(new Set(read)).toEqual(new Set(['julian/claude/a']))
+    // Each request it made asked for a page of one.
+    expect(sent.filter((query) => query.includes('under=') && !query.includes('limit=100')).every((query) => /&limit=1(&|$)/.test(query))).toBe(true)
+  })
+
   it("asks for no profiles under a platform user, whose profile has none, when a prefix runs past their handle", async () => {
     const api = fakeMessageboard()
     const project = handleOn(api, 'project:prj_pong:production')

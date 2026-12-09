@@ -1,5 +1,5 @@
 import type { Protocol } from '../api/protocol.ts'
-import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, CHANNELS_LIMIT_MAX, EVENTS_LAST_MAX, LEASE_DEFAULT_S, RegisterBody, THREADS_LIMIT_DEFAULT, type ActorView, type BoardEventView, type ChannelView, type Discovery, type FollowView, type GrantView, type SourceEvent, type InboxChange, type InboxItemView, type ManagedSyncView, type MessageView, type RegistrationView, type ScheduleView, type SchemaView, type TaskClaim, type TaskView, type ThreadSummaryView } from '../api/routes.ts'
+import { ACTORS_AFTER_MAX, ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, CHANNELS_LIMIT_MAX, EVENTS_LAST_MAX, LEASE_DEFAULT_S, RegisterBody, THREADS_LIMIT_DEFAULT, type ActorView, type BoardEventView, type ChannelView, type Discovery, type FollowView, type GrantView, type SourceEvent, type InboxChange, type InboxItemView, type ManagedSyncView, type MessageView, type RegistrationView, type ScheduleView, type SchemaView, type TaskClaim, type TaskView, type ThreadSummaryView } from '../api/routes.ts'
 import { duration, refusalCode, type ProfileOption } from '../client/client.ts'
 import { sha256 } from '../client/ids.ts'
 import { ACTOR_ID_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, RemoteWatcherId, TASK_LABEL, type Attachment, type Author, type Labels, type TaskState } from '../contract/schemas.ts'
@@ -7,7 +7,7 @@ import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { blocksIn } from '../contract/blocks.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
 import { mentionsIn, mentionTerm, meTerms, replaceMentions, type MentionMatch } from '../contract/mentions.ts'
-import { actorsPage } from './actors-page.ts'
+import { actorsPage, byHandle as inHandleOrder } from './actors-page.ts'
 import { actorParts, importedHandle, isProfileName, leads, platformProfile, profileAbove, PROFILE_MAX, PROFILE_RULE, profileShownName, underPrefix, underPrincipal, type Via } from '../contract/profiles.ts'
 import { VERSION } from '../version.ts'
 import { compileAccess, parseCan, parsePattern, PERMISSIONS, type AccessSummary, type Permission } from './access.ts'
@@ -2949,6 +2949,23 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   const ACTORS_KEPT_MS = 5000
   /** How many of the profiles under an actor the API answers in one page at most. */
   const UNDER_AT_ONCE = 100
+  /** A page's `next` where it was merged from several actors' profiles: the last actor it showed, and each of those actors' place. */
+  type MergedActors = { last: { handle: string; id: string }; at: Record<string, string | 0> }
+  const MERGED_ACTORS = 'm1.'
+  const mergedActorsCursor = (place: MergedActors) => `${MERGED_ACTORS}${base64url(new TextEncoder().encode(JSON.stringify(place)))}`
+  /** What a merged page's `next` holds, or null for anything else. */
+  function mergedActorsPlace(after: string): MergedActors | null {
+    if (!after.startsWith(MERGED_ACTORS)) return null
+    try {
+      const bytes = Uint8Array.from(atob(after.slice(MERGED_ACTORS.length).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+      const { last, at } = JSON.parse(new TextDecoder().decode(bytes)) as Partial<MergedActors>
+      const whole =
+        typeof last?.handle === 'string' && typeof last.id === 'string' && typeof at === 'object' && at !== null && !Array.isArray(at) && Object.values(at).every((value) => value === 0 || (typeof value === 'string' && value !== ''))
+      return whole ? { last: { handle: last.handle, id: last.id }, at: Object.assign(Object.create(null) as Record<string, string | 0>, at) } : null
+    } catch {
+      return null
+    }
+  }
   /** The API's whole list of actors as the last call read it, and for whom. */
   let actorsRead: { who: string; at: number; views: Promise<ApiActorView[]> } | null = null
 
@@ -4348,6 +4365,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         const [one] = reached
         // A handle is as it shows here, which a project's or a platform user's isn't always as the API has it.
         const beside = show(views).some((actor) => actor.handle.toLowerCase().startsWith(prefix!.toLowerCase()))
+        const lost = () => new HttpError(400, 'invalid_cursor', `after: ${after} isn't where a page of actors ended: pass a page's next`)
         if (one && reached.length === 1 && !beside) {
           // Under one actor, as nearly always: a page is the API's own, and `next` its cursor.
           const found: ApiActorView[] = []
@@ -4363,13 +4381,65 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
             } while (from !== undefined && found.length < limit)
           } catch (error) {
             // A cursor of another list, or one the API no longer keeps, is no page's `next` here.
-            if (after !== undefined && lostCursor(error)) throw new HttpError(400, 'invalid_cursor', `after: ${after} isn't where a page of actors ended: pass a page's next`)
+            if (after !== undefined && lostCursor(error)) throw lost()
             throw error
           }
           return { actors: show(found), cursor, next: from ?? null }
         }
-        // Under several who share a handle, or beside someone whose own handle starts as theirs do: all of them, cut here.
-        for (const { under, part } of reached) views.push(...(await all<ApiActorView>(who, path, 'actors', { under, prefix: part || undefined, limit: String(UNDER_AT_ONCE) }, signal)))
+        // Under several who share a handle, or beside someone whose own handle starts as theirs do: one page in
+        // handle order, from a page of each. `next` holds the last actor shown and where each of them is, so a page
+        // costs what it shows, however many profiles are under them.
+        const place = after === undefined ? null : mergedActorsPlace(after)
+        // The last actor of a page of this list has a handle that starts as the prefix does.
+        if (after !== undefined && !place?.last.handle.startsWith(prefix!.toLowerCase())) throw lost()
+        const past = (actor: { id: string; handle: string }) => place === null || inHandleOrder(actor, place.last) > 0
+        type Shown = ReturnType<typeof show>[number]
+        // Each of them: the profiles of the API's page it is on that are yet to show, the cursor that page was read
+        // with, and the one for the page after it, null when it has none.
+        const sources = [...new Map(reached.map((source) => [source.under, source])).values()].map(({ under, part }) => {
+          const at = place?.at[under]
+          return { under, part, heads: [] as Shown[], read: undefined as string | undefined, next: at === 0 ? null : (at as string | undefined) }
+        })
+        const fill = async (source: (typeof sources)[number]) => {
+          while (source.heads.length === 0 && source.next !== null) {
+            const from = source.next
+            const read = await api<{ actors: ApiActorView[]; cursor: string | null }>(who, 'GET', path, {
+              query: { under: source.under, prefix: source.part || undefined, limit: String(Math.min(UNDER_AT_ONCE, limit)), cursor: from },
+              ...(signal ? { signal } : {}),
+            }).catch((error: unknown) => {
+              if (from !== undefined && lostCursor(error)) throw lost()
+              throw error
+            })
+            source.read = from
+            source.next = read.cursor ?? null
+            source.heads = show(read.actors).filter(past)
+          }
+        }
+        // Whoever's own handle starts with the prefix is in the API's list, which is here whole.
+        const tops = actorsPage(show(views), { prefix, limit: Number.MAX_SAFE_INTEGER }).actors.filter(past)
+        await Promise.all(sources.map(fill))
+        const found: Shown[] = []
+        while (found.length < limit) {
+          const heads = [...sources.flatMap((source) => (source.heads[0] ? [{ actor: source.heads[0], source }] : [])), ...(tops[0] ? [{ actor: tops[0], source: null }] : [])]
+          if (heads.length === 0) break
+          const first = heads.reduce((a, b) => (inHandleOrder(b.actor, a.actor) < 0 ? b : a))
+          found.push(first.actor)
+          if (first.source === null) tops.shift()
+          else {
+            first.source.heads.shift()
+            await fill(first.source)
+          }
+        }
+        const last = found.at(-1)
+        const more = tops.length > 0 || sources.some((source) => source.heads.length > 0)
+        if (!last || !more) return { actors: found, cursor, next: null }
+        const next = mergedActorsCursor({
+          last: { handle: last.handle.toLowerCase(), id: last.id },
+          // The page it's on is read again from its cursor, and from its start with none: a 0 is one with no more.
+          at: Object.fromEntries(sources.flatMap((source): [string, string | 0][] => (source.heads.length === 0 ? [[source.under, 0]] : source.read === undefined ? [] : [[source.under, source.read]]))),
+        })
+        if (next.length > ACTORS_AFTER_MAX) throw notSupported(`paging the profiles under ${sources.length} actors a prefix runs past at once`)
+        return { actors: found, cursor, next }
       }
       const listed = show(views)
       // A handle is as it shows here, which a project's or a platform user's isn't always as the API has it.
