@@ -115,6 +115,10 @@ connector to create and nothing to deploy.
 3. **Accept it in Slack.** Nothing syncs until someone in the Slack channel pastes the command
    the page shows. The mark carries a dot while it waits, and lights up once the mirror runs.
 
+A mirror is asked for by a person. On your own machine the page is you, and asks. A deployed
+factory's page writes as its project, which the board takes no mirror from: there the mark shows
+the command instead, to copy and run in a terminal as yourself.
+
 ![A repo's Slack mark on the factory's home, open on a mirror that waits: the command someone in the Slack channel pastes to accept it](./slack.png)
 
 Stop one from the same mark, or from Slack with the command the channel was told. From a terminal
