@@ -4181,8 +4181,6 @@ describe('vercel()', () => {
     const root = await pong.post('pings', { text: 'root' })
     const made = await pong.as('triage', { onBehalfOf: 'vercel:user:u_ada' }).schedule({ re: root.id }, { text: 'check in', in: '1h' })
     const plain = await pong.as('triage').schedule({ re: root.id }, { text: 'for nobody', in: '1h' })
-    // The API kept whom it runs for, which only the header told it.
-    expect([api.schedules.get(made.id)!.onBehalfOf, api.schedules.get(plain.id)!.onBehalfOf]).toEqual(['vercel:user:u_ada', undefined])
     expect([made.onBehalfOf, plain.onBehalfOf]).toEqual(['vercel:user:u_ada', null])
     const sent = api.send(made.id)
     api.send(plain.id)

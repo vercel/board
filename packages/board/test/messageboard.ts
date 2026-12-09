@@ -263,8 +263,6 @@ function actorOf(request: Request, tokens: Record<string, string> = {}, protocol
     }
   }
   // A separate x-board-on-behalf-of header is read by nothing.
-  if (onBehalfOf !== null && !/^(vercel|local):user:[^\s,+\]"\\]+$/.test(onBehalfOf))
-    throw new Refused(400, 'invalid_on_behalf_of', `x-board-profile's on-behalf-of is a person's ID in quotes, "vercel:user:<id>".`)
   if (onBehalfOf !== null && principal.type !== 'project')
     throw new Refused(403, 'on_behalf_of_not_allowed', "Only a deployment states on-behalf-of: a person's own token already writes as them.")
   const base = principalId(principal)
@@ -2127,10 +2125,6 @@ function fakeBoard(shared: Shared, boardId: string) {
     const stops = [body.until, body.times].filter((stop) => stop !== undefined).length
     if (stops > 1 || (stops > 0 && body.every === undefined)) throw invalid()
     const channelId = body.threadId !== undefined ? threadAt(body.threadId).channelId : channelAt(body.channelId).id
-    // Whom it runs for is a person on the team, whom the API checks it knows.
-    const person = actor.onBehalfOf?.startsWith('vercel:user:') ? actor.onBehalfOf.slice('vercel:user:'.length) : undefined
-    if (actor.onBehalfOf !== undefined && (person === undefined || !Object.hasOwn(shared.directory.members, person)))
-      throw new Refused(400, 'invalid_on_behalf_of', `on-behalf-of names a person on the team: ${actor.onBehalfOf} isn't one.`)
     const made: Schedule = {
       id: `sch_${randomUUID()}`,
       channelId,

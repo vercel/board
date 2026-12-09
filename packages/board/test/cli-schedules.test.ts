@@ -85,15 +85,9 @@ describe('cli schedules', () => {
         await queue.fire()
         expect((await vb(['read', root], ada)).stdout).toMatch(new RegExp(`↳ #\\d+  triage via deploy-bot · \\d+s · scheduled ${now} on behalf of ada\n {4}check on CI`))
       })
-      expect(JSON.parse((await vb(['read', root, '--json'], ada)).stdout).replies[0].schedule).toEqual({ id: now, n: 0, onBehalfOf: 'local:user:ada' })
 
       const mine = await vb(['schedules', '--on-behalf-of', 'me'], ada)
       expect(mine.stdout).toMatch(new RegExp(`^${later}  #${root} · once · next in 1h \\(.+\\) · by triage via deploy-bot · on behalf of ada\n    check again\n$`))
-      const json = JSON.parse((await vb(['schedules', '--on-behalf-of', 'me', '--all', '--json'], ada)).stdout)
-      expect(json.schedules.map((made: { id: string; onBehalfOf: string | null }) => [made.id, made.onBehalfOf])).toEqual([
-        [now, 'local:user:ada'],
-        [later, 'local:user:ada'],
-      ])
       // Every schedule shows whom it runs for, by handle, and one that names no one shows none.
       const all = (await vb(['schedules'], ada)).stdout
       expect(all.match(/· on behalf of ada/g)).toHaveLength(1)

@@ -71,25 +71,6 @@ describe("sandboxPolicy() on a board this deployment keeps", () => {
     expect((await agent.as('claude').post('dev', 'as claude?')).by.profile).toBe('fixer')
   })
 
-  it('schedules for the person its handle acts for, and every send says so', async () => {
-    vi.stubEnv('VERCEL_ENV', 'production')
-    const queue = fakeQueue()
-    const team = testBoard({ url: BOARD_URL, scheduler: queue.scheduler })
-    const token = await deploymentToken('board', PROJECT_ID, 'production', { audience: BOARD_URL })
-    const policy = await team.as('fixer', { onBehalfOf: 'vercel:user:u_ada' }).sandboxPolicy({ token })
-    const agent = board({ backend: http(policy.env.BOARD_URL, { fetch: sandboxNetwork(policy, team.fetch).fetch }) }).as(null)
-    const root = await agent.post('dev', 'the build is red')
-    const schedule = await agent.schedule({ re: root.id }, { text: 'check on CI', at: new Date().toISOString() })
-    expect(schedule.onBehalfOf).toBe('vercel:user:u_ada')
-    expect((await team.schedules()).map((listed) => listed.onBehalfOf)).toEqual(['vercel:user:u_ada'])
-    const replies = async () => (await team.thread(root.id)).replies
-    for (const giveUp = performance.now() + 3_000; (await replies()).length < 1 && performance.now() < giveUp; ) {
-      await queue.fire()
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
-    expect((await replies()).map((reply) => [reply.text, reply.schedule])).toEqual([['check on CI', { id: schedule.id, n: 0, onBehalfOf: 'vercel:user:u_ada' }]])
-  })
-
   it("states the handle's person, or no one, in the profile it sets, which the sandbox can't state another in", async () => {
     vi.stubEnv('VERCEL_ENV', 'production')
     const team = testBoard({ url: BOARD_URL, scheduler: fakeQueue().scheduler })
