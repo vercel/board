@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, ChevronsUpDown, Lock, PanelLeftClose, Plus, Search, Settings } from 'lucide-react'
+import { Activity, Check, ChevronDown, ChevronRight, ChevronsUpDown, House, Inbox, ListTodo, Lock, PanelLeftClose, Plus, Search, Settings } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { Me } from '@vercel/board'
 import * as board from './board.ts'
@@ -6,13 +6,19 @@ import { toast } from './chrome.ts'
 import { fold, useFolded } from './folds.ts'
 import { JUMP_KEYS } from './jump.tsx'
 import { Avatar } from './message.tsx'
-import { inboxPath, Link, navigate, useNow, type Route } from './nav.tsx'
+import { inboxPath, Link, navigate, useLocation, useNow, type Route } from './nav.tsx'
 import { groupOf, groupsOver, held, nest, type Group } from './nest.ts'
-import { openTasks, unreadIn, type State } from './store.ts'
+import { namesOf, openTasks, threadItem, threadsHeld, unreadIn, type State } from './store.ts'
 import { ContextMenuArea, Menu, MenuItem, MenuSeparator } from './ui.tsx'
-import { boardWords, shownName } from './words.ts'
+import { boardWords, firstLine, shownName, withNames } from './words.ts'
 
 // --- sidebar -------------------------------------------------------------------------
+
+/** How many of a channel's threads are listed under it: the ones last written in. The channel has the rest. */
+const THREADS = 5
+
+/** What folds a channel's threads away, beside what folds a group: a group's key is its path, which a channel's can be too. */
+const threadsOf = (channel: string) => `#${channel}`
 
 export function Sidebar({ state, current, onCollapse, onJump, home = false }: { state: State; current: Route; onCollapse: () => void; onJump: () => void; home?: boolean }) {
   // What's unread is the inbox's to say: the same numbers in every browser.
@@ -27,33 +33,69 @@ export function Sidebar({ state, current, onCollapse, onJump, home = false }: { 
     return tree[0]?.path === '' ? tree : [{ path: '', label: '', channels: [], groups: [] }, ...tree]
   }, [state.channels])
   const active = current.view === 'channel' ? current.channel : null
+  // Each channel's threads, of what the page holds: the latest across the board, and what's been opened.
+  const threads = useMemo(() => threadsHeld(state, THREADS), [state.messages, state.ops])
+  const names = namesOf(state)
+  const open = useLocation().thread
+  /** What a thread is called in a list: its first line, as it reads, or the file it brought. */
+  const called = (text: string, files: readonly { name: string }[] | undefined) =>
+    firstLine(withNames(text, names))
+      .replace(/^#+\s*/, '')
+      .replace(/\*\*|`/g, '') ||
+    files?.[0]?.name ||
+    'Untitled'
   // How many of the items that reached you in a channel are unread, and nothing else: a number beside a channel is what waits there, never how much it holds.
   const waits = (path: string) => unread.channels.get(path) ?? 0
-  const open = openTasks(state)
+  const tasks = openTasks(state)
   const where = boardWords(state.discovery)
   const [adding, setAdding] = useState(false)
   const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => toast(`copied ${text}`))
   const row = (path: string) => {
     const news = waits(path)
+    const under = threads.get(path) ?? []
+    const shut = folded.includes(threadsOf(path))
     return (
-      <ContextMenuArea
-        key={path}
-        menu={
-          <>
-            <MenuItem onClick={() => copy(path)}>copy name</MenuItem>
-            <MenuItem onClick={() => copy(`vb read ${path}`)}>copy vb read command</MenuItem>
-          </>
-        }
-      >
-        <Link to={`/c/${path}`} className={`item${news > 0 ? ' unread' : ''}`} current={path === active} title={path}>
-          <span className="name">#{path.slice(path.lastIndexOf('/') + 1)}</span>
-          {news > 0 && (
-            <span className="badge" title={`${news} unread in your inbox`}>
-              {news}
-            </span>
-          )}
-        </Link>
-      </ContextMenuArea>
+      <div key={path}>
+        <ContextMenuArea
+          menu={
+            <>
+              <MenuItem onClick={() => copy(path)}>copy name</MenuItem>
+              <MenuItem onClick={() => copy(`vb read ${path}`)}>copy vb read command</MenuItem>
+            </>
+          }
+        >
+          {/* The row is lit when the channel is open, and when the thread that's open is folded away under it: that's where the reader is. */}
+          <div className={`item channel${news > 0 ? ' unread' : ''}`} data-current={(path === active && (open === null || shut || !under.some((root) => root.id === open))) || undefined}>
+            <Link to={`/c/${path}`} className="link" current={path === active && open === null} title={path}>
+              <span className="hash">#</span>
+              <span className="name">{path.slice(path.lastIndexOf('/') + 1)}</span>
+            </Link>
+            {under.length > 0 && (
+              <button type="button" className="fold" aria-expanded={!shut} aria-label={`Threads in ${path}`} title={shut ? 'Expand' : 'Collapse'} onClick={() => fold(here, [threadsOf(path)], !shut)}>
+                {shut ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+              </button>
+            )}
+            {news > 0 && (
+              <span className="badge" title={`${news} unread in your inbox`}>
+                {news}
+              </span>
+            )}
+          </div>
+        </ContextMenuArea>
+        {/* Its threads, under it: the ones last written in, each by its first line. */}
+        {under.length > 0 && !shut && (
+          <div className="threads">
+            {under.map((root) => {
+              const title = called(root.text, root.attachments)
+              return (
+                <Link key={root.id} to={`/c/${path}?thread=${root.id}`} className={`item thread${(threadItem(state, root.id)?.unread ?? 0) > 0 ? ' unread' : ''}`} current={path === active && open === root.id} title={title}>
+                  <span className="name">{title}</span>
+                </Link>
+              )
+            })}
+          </div>
+        )}
+      </div>
     )
   }
   /**
@@ -77,12 +119,12 @@ export function Sidebar({ state, current, onCollapse, onJump, home = false }: { 
               title={one.path || undefined}
               onClick={() => fold(here, [one.path], !shut)}
             >
-              <span className="name">{one.label || 'channels'}</span>
+              <span className="name">{one.label || 'Channels'}</span>
               {shut ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
             </button>
           ) : (
             <span className="group-name">
-              <span className="name">{one.label || 'channels'}</span>
+              <span className="name">{one.label || 'Channels'}</span>
             </span>
           )}
           {shut &&
@@ -124,31 +166,35 @@ export function Sidebar({ state, current, onCollapse, onJump, home = false }: { 
       </div>
       <div className="sidebar-scroll">
         {home && (
-          <Link to="/" className="item" current={current.view === 'home'}>
-            <span className="name">home</span>
+          <Link to="/" className="item view" current={current.view === 'home'}>
+            <House size={14} />
+            <span className="name">Home</span>
           </Link>
         )}
-        <Link to={inboxPath()} className={`item${unread.total > 0 ? ' unread' : ''}`} current={current.view === 'inbox'}>
-          <span className="name">inbox</span>
+        <Link to={inboxPath()} className={`item view${unread.total > 0 ? ' unread' : ''}`} current={current.view === 'inbox'}>
+          <Inbox size={14} />
+          <span className="name">Inbox</span>
           {unread.total > 0 && (
             <span className="badge" title={`${unread.total} unread`}>
               {unread.total}
             </span>
           )}
         </Link>
-        <Link to="/activity" className="item" current={current.view === 'activity'}>
-          <span>activity</span>
+        <Link to="/activity" className="item view" current={current.view === 'activity'}>
+          <Activity size={14} />
+          <span className="name">Activity</span>
         </Link>
-        <Link to="/tasks" className="item" current={current.view === 'tasks'}>
-          <span className="name">tasks</span>
-          {open !== null && open > 0 && <span className="count">{open}</span>}
+        <Link to="/tasks" className="item view last" current={current.view === 'tasks'}>
+          <ListTodo size={14} />
+          <span className="name">Tasks</span>
+          {tasks !== null && tasks > 0 && <span className="count">{tasks}</span>}
         </Link>
         {groups.map(group)}
       </div>
       <div className="sidebar-foot">
         <Link to="/settings/access" className="item settings" current={current.view === 'settings'}>
-          <Settings size={14} strokeWidth={1.75} />
-          <span>settings</span>
+          <Settings size={14} />
+          <span>Settings</span>
         </Link>
         <ProfileMenu me={state.me!} />
       </div>
@@ -257,7 +303,8 @@ function ProfileMenu({ me }: { me: Me }) {
         trigger={
           <>
             <Avatar name={shownName(me)} url={me.avatar} size={24} />
-            <span className="as grow">as {shownName(me)}</span>
+            {/* As yourself, the row is your name. As a profile, it says so. */}
+            <span className="as grow">{me.profile === null ? shownName(me) : `as ${shownName(me)}`}</span>
             <ChevronsUpDown size={13} />
           </>
         }

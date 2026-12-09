@@ -359,7 +359,7 @@ function Activity(props: { state: State; options: RowOptions; known: KnownLabels
       <Composer
         scope="activity"
         role="main"
-        placeholder="start a thread…"
+        placeholder="Start a thread…"
         known={known}
         channels={Object.keys(state.channels).sort()}
         tasks={{ state }}
@@ -423,7 +423,7 @@ function Channel(props: { channel: string; state: State; options: RowOptions; kn
       <Composer
         scope={`channel:${channel}`}
         role="main"
-        placeholder={`message #${channel}…`}
+        placeholder={`Message #${channel}…`}
         known={props.known}
         tasks={{ state }}
         onSend={({ text, noSync, labels, files, task, later }) => void board.send({ channel, re: null, text, noSync, labels, files, ...(task ? { task } : {}), ...(later ? { later } : {}) })}
@@ -566,7 +566,7 @@ function ThreadPane(props: { id: string; target: Where['target']; state: State; 
         <Composer
           scope={`thread:${id}`}
           role="thread"
-          placeholder="reply to thread…"
+          placeholder="Reply to thread…"
           known={props.known}
           // The inbox's item is acted on by keys, which a field with focus would take: typing starts the reply.
           unfocused={props.one !== undefined}

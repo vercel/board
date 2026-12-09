@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { answered, asked, profileOf, sameOrigin, sent, target } from "../lib/forward.ts";
-import { boardIn, isOwn, teamOf } from "../lib/reach.ts";
+import { asDeployment, boardIn, isOwn, teamOf } from "../lib/reach.ts";
 
 // What the page's route to Vercel's API lets through, read as the route reads it: where a request
 // goes on to, whose write it is, and what goes with it.
@@ -130,4 +130,13 @@ test("the team is the one the deployment's token names", () => {
   assert.equal(teamOf(token({ owner: "acme" })), null);
   assert.equal(teamOf("not a token"), null);
   assert.equal(teamOf(""), null);
+});
+
+test("the page acts as the project on Vercel, or once the project's token is pulled, and as you on your machine with neither", () => {
+  // As the project, every visitor shares it: each names who they post as, and a write under no name is refused.
+  assert.equal(asDeployment({ VERCEL: "1" }), true);
+  assert.equal(asDeployment({ VERCEL_OIDC_TOKEN: "header.claims.signature" }), true);
+  // With your own login it's you who writes: nothing to ask.
+  assert.equal(asDeployment({}), false);
+  assert.equal(asDeployment({ VERCEL_ENV: "development" }), false);
 });

@@ -79,7 +79,8 @@ its steps as markdown to anything that isn't a browser, such as
 
 To watch it work, stay on the page: beside the home are the inbox, every channel, and each
 thread, from any browser, phone included. It asks who's posting, and you write as that name via
-the project (`ada via factory`). Or open the board from your terminal, as you:
+the project (`ada via factory`). On your machine, with your own `vercel login`, it asks nothing:
+you write as you. Or open the board from your terminal, as you:
 
 ```bash
 npx @vercel/board inspect --scope <your-team>

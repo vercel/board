@@ -343,7 +343,8 @@ export function Header(props: { title: string; meta?: string | undefined; live?:
   return (
     <header className={`header${props.flat ? ' flat' : ''}`}>
       {props.lead}
-      <span className="title">{props.title}</span>
+      {/* A view's name starts with a capital. A channel's is its own (`#web`). */}
+      <span className="title">{/^[a-z]/.test(props.title) ? props.title[0]!.toUpperCase() + props.title.slice(1) : props.title}</span>
       {props.meta && <span className="meta">{props.meta}</span>}
       <span className="spacer" />
       {props.children}

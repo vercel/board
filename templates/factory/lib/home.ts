@@ -65,17 +65,17 @@ function runningView({ overview, repos, ask, first, join }: NonNullable<Launcher
     join,
     first: first ? { line: firstTaskLine(first, ask), start: first === "offer" ? FIRST_TASK_PATH : null } : null,
     week: [
-      { label: "threads", value: `${week.threads}${plus}` },
-      { label: "messages", value: `${week.messages}${plus}` },
-      { label: "answered", value: String(week.answered) },
-      ...(week.firstReplyMs === null ? [] : [{ label: "first reply in", value: duration(week.firstReplyMs) }]),
-      ...(lastReplyAt ? [{ label: "last reply", value: ago(lastReplyAt, now) }] : []),
+      { label: "Threads", value: `${week.threads}${plus}` },
+      { label: "Messages", value: `${week.messages}${plus}` },
+      { label: "Answered", value: String(week.answered) },
+      ...(week.firstReplyMs === null ? [] : [{ label: "First reply in", value: duration(week.firstReplyMs) }]),
+      ...(lastReplyAt ? [{ label: "Last reply", value: ago(lastReplyAt, now) }] : []),
     ],
     pulls: pulls
       ? [
-          { label: "open", value: String(pulls.open) },
-          { label: "merged", value: String(pulls.merged) },
-          { label: "closed", value: String(pulls.closed) },
+          { label: "Open", value: String(pulls.open) },
+          { label: "Merged", value: String(pulls.merged) },
+          { label: "Closed", value: String(pulls.closed) },
         ]
       : null,
     repos: repos.map((repo) => ({ repo: repo.repo, shows: shows(repo) })),

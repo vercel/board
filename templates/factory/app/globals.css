@@ -46,22 +46,43 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .time, .id, .edited, .hint, .header .meta, .sidebar h2, .brand .at, .whoami, .live, .divider, .clear, .filter-name, .facts dt, .small, .page h3, .sidebar .count, .tool .count, .tool .tool-label { font-size: 12px; }
 .where, .task-line, .task-now, .task-where, .inbox-why, .inbox-where, .link-meta, .link-file, .schema-about, .replies { font-size: 13px; }
 
-/* --- the sidebar: its own surface, and rows that are slightly round --- */
+/* --- the sidebar: its own surface. The views lead it, each with its mark, then the channels, and under each its threads, a step in beside a line. --- */
 .sidebar { background: var(--side); }
 .brand { border-bottom: 0; }
-.sidebar-scroll { padding-top: 4px; }
+.sidebar-scroll { padding: 4px 8px 20px; }
+.sidebar h2 { margin-top: 18px; font-size: 13px; }
 .sidebar .item { min-height: 29px; margin-bottom: 1px; padding: 4px 8px; border-radius: var(--round-small); font-size: 14px; }
+.sidebar .item > svg { flex-shrink: 0; color: var(--faint); }
+.sidebar .item:hover > svg, .sidebar .item[aria-current='page'] > svg { color: inherit; }
 .sidebar .item:hover { background: var(--wash); }
-.sidebar .item[aria-current='page'] { background: var(--wash-hover); color: var(--bright); }
-.sidebar .item.settings { font-size: 13px; }
+.sidebar .item[aria-current='page'], .sidebar .item[data-current] { background: var(--wash-hover); color: var(--bright); }
+.sidebar .item.view { gap: 8px; font-size: 15px; }
+.sidebar .item.view.last { margin-bottom: 14px; }
+/* A channel's row: all of it opens the channel, and what folds its threads away is over that. */
+.sidebar .item.channel { position: relative; font-size: 15px; }
+.sidebar .item.channel .link { min-width: 0; display: flex; align-items: center; gap: 6px; }
+.sidebar .item.channel .link::after { content: ''; position: absolute; inset: 0; }
+.sidebar .item.channel .link:focus-visible { outline: 0; }
+.sidebar .item.channel:has(.link:focus-visible) { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.sidebar .item.channel .hash { display: inline-grid; place-items: center; width: 1ch; color: var(--faint); font-weight: 400; }
+.sidebar .item.channel .name { flex: 0 1 auto; }
+.sidebar .item.channel .fold { position: relative; z-index: 1; flex-shrink: 0; display: grid; place-items: center; width: 16px; height: 16px; border-radius: var(--round-small); color: var(--faint); }
+.sidebar .item.channel .fold:hover { background: var(--wash-hover); color: var(--bright); }
+.sidebar .item.channel .badge { position: relative; margin-left: auto; }
+.threads { margin: 0 0 6px 13px; padding-left: 5px; border-left: 1px solid var(--hairline); }
+.sidebar .threads .item { min-height: 27px; padding-top: 3px; padding-bottom: 3px; }
+.sidebar .item.settings { font-size: 14px; }
 .sidebar .badge { border-radius: var(--round-small); }
 .whoami, .new-channel input, .whoami.naming input { border-radius: var(--round-small); }
+.whoami { font-size: 13px; }
 .whoami:hover, .whoami[data-open] { background: var(--wash); }
 /* Beside a surface of its own, the edge needs no line until it's reached for. */
 .resize.right i { background: none; }
 @media (max-width: 900px) {
   .shell.nav .sidebar { background: var(--side); }
 }
+/* What's pressed, and what a view says when it holds nothing, starts with a capital, as a row does. */
+.send::first-letter, .tab::first-letter, .empty::first-letter, .empty-item::first-letter, .menu .item > .grow::first-letter, .composer-footer .hint::first-letter { text-transform: uppercase; }
 
 /* --- a message: its words in the page's ink, a line taller, and nothing in it boxed --- */
 .message { padding: calc(var(--gap) / 2) 20px calc(var(--gap) / 2) 8px; }
@@ -105,7 +126,7 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .feed-wrap > .jump { border-radius: var(--round); }
 .jump > [data-slot='command'] { overflow: hidden; border-radius: var(--round); }
 /* A menu: round, with a soft step of shadow where the dots were. */
-.menu { border-radius: var(--round); box-shadow: 4px 4px 0 var(--accent-transparent); }
+.menu { border-color: var(--hairline); border-radius: var(--round); box-shadow: 0 8px 28px rgb(0 0 0 / 0.22); }
 .dots { display: none; }
 
 /* --- the composer: a line around it, which darkens when it's typed in --- */
@@ -217,3 +238,4 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .site-nav { display: flex; align-items: center; gap: 16px; margin-left: auto; font-size: 13px; font-weight: 400; }
 .site-nav a { color: var(--muted); }
 .site-nav a:hover { color: var(--bright); }
+

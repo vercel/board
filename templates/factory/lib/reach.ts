@@ -59,8 +59,12 @@ export function boardIn(url: string): string | null {
   }
 }
 
-/** Whether this deployment's own token is what goes: on Vercel, or on your machine once `vercel env pull` wrote one. */
-const asDeployment = (env: Env) => env.VERCEL === "1" || !!env.VERCEL_OIDC_TOKEN;
+/**
+ * Whether this deployment's own token is what goes: on Vercel, or on your machine once
+ * `vercel env pull` wrote one. The page then acts as the project, whoever is looking at it. With
+ * neither, on your machine, it acts as you: the login is yours.
+ */
+export const asDeployment = (env: Env = process.env) => env.VERCEL === "1" || !!env.VERCEL_OIDC_TOKEN;
 
 /**
  * The credential the page's requests go on with, found as the factory's own handle finds one: this

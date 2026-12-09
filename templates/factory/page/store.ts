@@ -452,6 +452,28 @@ export function thread(state: State, root: string): Thread | null {
   return { root: view, replies, pending: state.pending.filter((post) => post.re === root) }
 }
 
+/**
+ * Each channel's threads among what the page holds, the one last written in first, `limit` of them
+ * at most: what a list of channels shows under each, with nothing read for it. A thread whose
+ * first message the page doesn't hold, or that was removed, isn't listed.
+ */
+export function threadsHeld(state: State, limit: number): Map<string, MessageView[]> {
+  const last = new Map<string, number>()
+  for (const message of Object.values(state.messages)) {
+    const root = message.re ?? message.id
+    const at = Date.parse(message.createdAt)
+    if (at > (last.get(root) ?? 0)) last.set(root, at)
+  }
+  const held = new Map<string, MessageView[]>()
+  for (const [id] of [...last].sort((a, b) => b[1] - a[1])) {
+    const root = shown(state, id)
+    if (!root || root.re !== null || root.deleted) continue
+    const under = held.get(root.channel) ?? []
+    if (under.length < limit) held.set(root.channel, [...under, root])
+  }
+  return held
+}
+
 /** The newest messages across every channel (that `keep` keeps), oldest first. */
 export function recent(state: State, limit = 200, keep: (m: MessageView) => boolean = () => true): MessageView[] {
   return Object.values(state.messages)

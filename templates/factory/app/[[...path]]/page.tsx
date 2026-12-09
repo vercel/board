@@ -4,7 +4,7 @@ import { boardName } from "@/app/api/board/[[...path]]/factory";
 import { Protect } from "@/components/protect";
 import { Workspace } from "@/components/workspace";
 import { check } from "@/lib/launcher";
-import { isClosed, team } from "@/lib/reach";
+import { asDeployment, isClosed, team } from "@/lib/reach";
 
 // Every path is the page's: it reads the address bar and finds its own way from there. `/` is the
 // factory's home, and the rest is its team's board.
@@ -19,5 +19,6 @@ export default async function Page(): Promise<ReactNode> {
     const { result } = await check(host);
     if (result.open) return <Protect result={result} />;
   }
-  return <Workspace team={await team()} name={boardName} />;
+  // As the project, the page is one every visitor shares, and asks each who they post as. On your machine as you, it doesn't.
+  return <Workspace team={await team()} name={boardName} shared={asDeployment()} />;
 }

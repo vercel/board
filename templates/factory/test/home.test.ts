@@ -56,16 +56,16 @@ test("once it runs, the home is what the factory has been doing, in the words th
     first: { line: "Make the README yours: the factory opens a pull request.", start: "/api/launcher/first-task" },
     week: [
       // The board had more than one read brings: the counts say so.
-      { label: "threads", value: "12+" },
-      { label: "messages", value: "200+" },
-      { label: "answered", value: "9" },
-      { label: "first reply in", value: "2m" },
-      { label: "last reply", value: "1h ago" },
+      { label: "Threads", value: "12+" },
+      { label: "Messages", value: "200+" },
+      { label: "Answered", value: "9" },
+      { label: "First reply in", value: "2m" },
+      { label: "Last reply", value: "1h ago" },
     ],
     pulls: [
-      { label: "open", value: "2" },
-      { label: "merged", value: "5" },
-      { label: "closed", value: "1" },
+      { label: "Open", value: "2" },
+      { label: "Merged", value: "5" },
+      { label: "Closed", value: "1" },
     ],
     repos: [
       { repo: "acme/web", shows: "project-factory/web · #factory-web" },
@@ -89,7 +89,7 @@ test("a first task that started has nothing to press, and a quiet week leaves ou
   assert.deepEqual(view.first, { line: "The factory is making the README yours, in project-factory/rsi.", start: null });
   assert.deepEqual(
     view.week.map(({ label }) => label),
-    ["threads", "messages", "answered"],
+    ["Threads", "Messages", "Answered"],
   );
   assert.equal(view.pulls, null);
   assert.equal(view.onboard.where, "project-factory/rsi");

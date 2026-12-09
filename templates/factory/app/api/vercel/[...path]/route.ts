@@ -1,12 +1,13 @@
 import { isReserved } from "@/agent/lib/identity";
 import { boardName, factory } from "@/app/api/board/[[...path]]/factory";
 import { answered, asked, profileOf, sameOrigin, sent, target } from "@/lib/forward";
-import { credential, isClosed, isOwn } from "@/lib/reach";
+import { asDeployment, credential, isClosed, isOwn } from "@/lib/reach";
 
 // The page's handle talks to Vercel's API through here: the browser holds no credential, and this
 // adds the deployment's own. It's lent for this factory's board alone, and only while Deployment
 // Protection turns strangers away. A write is under the name the person gave ("ada via factory"):
 // never none, which is the agent, and never one the agent, its watcher, or the launcher writes under.
+// On your machine with no token of the project's, the credential is your own login, and so is a write.
 
 // The page follows the board's events on a request that's held open: the page asks again when it ends.
 export const maxDuration = 300;
@@ -42,7 +43,7 @@ async function forward(request: Request): Promise<Response> {
     // The one write that's nobody's post, which the factory's own handle sends too: for its own board, and no other.
     const own = ask.default ? boardName === null : boardName !== null && ensured(body!)?.toLowerCase() === boardName.toLowerCase();
     if (!own) return refuse(403, "other_board", OTHER);
-  } else if (!reading) {
+  } else if (!reading && asDeployment()) {
     const profile = profileOf(request);
     if (profile === null) return refuse(401, "profile_required", "Name a profile to write as: this page doesn't know who you are.");
     if (isReserved(profile)) return refuse(403, "reserved_profile", `${profile} is the factory's own name here: post under yours.`);
