@@ -831,12 +831,12 @@ function build(options: A2Options, binding: BoardBinding) {
       ownWatchers(principal)
       if (!(await registry.state()).byOwner[principal.id]) throw notFound('this token has no watchers registered here', 'no_registration')
       const queue = queueOf(principal.id) as unknown as QueueSession
-      const pulling = { access: principal.access, limit: query.limit ?? 10 }
+      const pulling = { access: principal.access, limit: query.limit ?? 10, channelsNow: (ids: readonly number[]) => reads.channelsNow(ids, signal) }
       const deadline = Date.now() + (query.wait ?? 0) * 1000
       for (let pause = 100; ; pause = Math.min(pause * 2, 1000)) {
         const matches = await pull(queue, { ...pulling, now: Date.now() })
         if (matches.length > 0) {
-          // Each was made for what its registrant could read when it matched: its links show what it may read now.
+          // Each was made for what its registrant could read when it matched: it comes where its message is now, and its links show what it may read now.
           const reader = await reads.readerOf(principal.access, matches.flatMap((match) => viewLinkedIds(match.event)))
           return { matches: matches.map((match) => ({ ...match, event: viewedBy(match.event, reader) })) }
         }

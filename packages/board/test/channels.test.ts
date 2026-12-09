@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { caller, personToken, testBoard, workflowToken } from './harness.ts'
+import { fakeQueue } from './queue.ts'
 
 describe('creating a channel', () => {
   it('makes it once, however many ask at the same time', async () => {
@@ -215,6 +216,37 @@ describe('renaming a channel', () => {
     expect((await widget('GET', '/events?after=0&all=1')).body.events).toEqual([])
     expect((await widget('GET', '/events?last=10&all=1')).body.events).toEqual([])
     expect((await widget('GET', '/threads')).body.threads).toEqual([])
+  })
+
+  it('shows and cancels a schedule that replies by where its thread is now, and one that starts threads by its path', async () => {
+    const board = testBoard({ scheduler: fakeQueue().scheduler })
+    const julian = caller(board.fetch, await personToken())
+    const root = (await julian('POST', '/messages', { channel: 'ada/notes', text: 'the plan' })).body.message
+    const replying = (await julian('POST', '/schedules', { re: root.id, text: 'is the plan done?', in: '1h' })).body.schedule
+    const starting = (await julian('POST', '/schedules', { channel: 'ada/notes', text: 'weekly notes', in: '1h' })).body.schedule
+    // One reads and manages what's under the old path, the other what's under the new one.
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'ada/': ['read', 'manage'] } })
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/api' }], can: { 'channels/': ['read', 'manage'] } })
+    const old = caller(board.fetch, await workflowToken())
+    const next = caller(board.fetch, await workflowToken({ repository: 'acme/api', repository_id: '654321', workflow_ref: 'acme/api/.github/workflows/deploy.yml@refs/heads/main' }))
+    const listed = async (as: typeof julian, query = '') =>
+      (await as('GET', `/schedules${query}`)).body.schedules.map((schedule: { id: string; channel: string; text: string }) => [schedule.id, schedule.channel, schedule.text])
+    expect(await listed(old)).toEqual([[replying.id, 'ada/notes', 'is the plan done?'], [starting.id, 'ada/notes', 'weekly notes']])
+    expect(await listed(next)).toEqual([])
+
+    await julian('POST', '/channels/rename', { from: 'ada/notes', to: 'channels/notes' })
+    // The reply went with its thread. The other names a path: it stays there, and its send makes a channel at it.
+    expect(await listed(old)).toEqual([[starting.id, 'ada/notes', 'weekly notes']])
+    expect(await listed(next)).toEqual([[replying.id, 'channels/notes', 'is the plan done?']])
+    expect(await listed(julian, '?channel=channels/notes')).toEqual([[replying.id, 'channels/notes', 'is the plan done?']])
+    expect(await listed(julian, '?channel=ada/notes')).toEqual([[starting.id, 'ada/notes', 'weekly notes']])
+    expect((await next('GET', `/messages/${root.id}`)).body.schedules.map((schedule: { id: string; channel: string }) => [schedule.id, schedule.channel])).toEqual([[replying.id, 'channels/notes']])
+    // Managing the old path cancels nothing in the thread, and doesn't say it's there. Managing the new one does.
+    const refused = await old('POST', `/schedules/${replying.id}/cancel`)
+    expect([refused.status, refused.body.error.code]).toEqual([404, 'schedule_not_found'])
+    const canceled = await next('POST', `/schedules/${replying.id}/cancel`)
+    expect([canceled.status, canceled.body.canceled, canceled.body.schedule.channel]).toEqual([200, true, 'channels/notes'])
+    expect((await old('POST', `/schedules/${starting.id}/cancel`)).status).toBe(200)
   })
 
   it('renames once, however many ask at the same time', async () => {
