@@ -38,6 +38,9 @@ export const said = (error: unknown): string => (error instanceof Error ? error.
 /** A message's first line, for a row that shows one. */
 export const firstLine = (text: string): string => text.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
 
+/** A text on one run of words, its line breaks and its runs of spaces each a space: what a row shows of a message, cut where the row ends. */
+export const flat = (text: string): string => text.split(/\s+/).filter(Boolean).join(' ')
+
 /** `58:12`, or `1h 02m` past an hour: how long is left. */
 export function clock(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000))

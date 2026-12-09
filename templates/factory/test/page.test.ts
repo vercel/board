@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ManagedSyncView, MessageView } from "@vercel/board";
-import { initialState, mirrorOf, threadsHeld, type State } from "../page/store.ts";
+import { initialState, itemKind, mirrorOf, threadsHeld, type State } from "../page/store.ts";
+import { flat } from "../page/words.ts";
 
 // What this factory's page adds to the board's own, as the sidebar and a channel's header read it:
 // each channel's latest threads, and where its mirror in Slack stands.
@@ -50,4 +51,18 @@ test("a channel's mirror in Slack is the one that runs, else the newest one wait
   // Another channel's isn't this one's, and a connector's events aren't a mirror.
   assert.equal(of([sync("syn_1", "docs", "active")]), undefined);
   assert.equal(of([sync("syn_1", "web", "active", { source: "connect" })]), undefined);
+});
+
+test("an inbox row names one reason an item is there: a mention first, then one you added, a thread you follow, and its channel last", () => {
+  assert.equal(itemKind({ reasons: ["channel", "thread", "mention"] }), "mention");
+  assert.equal(itemKind({ reasons: ["thread", "added"] }), "added");
+  assert.equal(itemKind({ reasons: ["channel", "thread"] }), "thread");
+  assert.equal(itemKind({ reasons: ["channel"] }), "channel");
+  // The board gave none: the row says where, and no why.
+  assert.equal(itemKind({ reasons: [] }), null);
+});
+
+test("what a row shows of a message is its words on one run, whatever lines they were written on", () => {
+  assert.equal(flat("the og image is broken\n\n  on /pricing:\tit 404s "), "the og image is broken on /pricing: it 404s");
+  assert.equal(flat(" \n "), "");
 });

@@ -44,7 +44,7 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .time, .count, .lease { font-variant-numeric: tabular-nums; }
 /* The smallest words, a time, a hint, a group's name, are a size up from what mono had them at. */
 .time, .id, .edited, .hint, .header .meta, .sidebar h2, .brand .at, .whoami, .live, .divider, .clear, .filter-name, .facts dt, .small, .page h3, .sidebar .count, .tool .count, .tool .tool-label { font-size: 12px; }
-.where, .task-line, .task-now, .task-where, .inbox-why, .inbox-where, .link-meta, .link-file, .schema-about, .replies { font-size: 13px; }
+.where, .task-line, .task-now, .task-where, .link-meta, .link-file, .schema-about, .replies { font-size: 13px; }
 
 /* --- the sidebar: its own surface. The views lead it, each with its mark, then the channels, and under each its threads, a step in beside a line. --- */
 .sidebar { background: var(--side); }
@@ -73,7 +73,7 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 .threads { margin: 0 0 6px 13px; padding-left: 5px; border-left: 1px solid var(--hairline); }
 .sidebar .threads .item { min-height: 27px; padding-top: 3px; padding-bottom: 3px; }
 .sidebar .item.settings { font-size: 14px; }
-.sidebar .badge { border-radius: var(--round-small); }
+.sidebar .badge, .inbox-mark .count { border-radius: var(--round-small); }
 .whoami, .new-channel input, .whoami.naming input { border-radius: var(--round-small); }
 .whoami { font-size: 13px; }
 .whoami:hover, .whoami[data-open] { background: var(--wash); }
@@ -137,7 +137,7 @@ code, pre, kbd, samp, .id, .block-raw, .schema-json pre, .schema-detail code, .w
 
 /* --- the inbox's rows, and the rows of a list: lit by the same wash --- */
 .inbox-item:hover, .inbox-item[aria-current], .task-row:hover, .task-row[aria-current], .schema-row:hover, .grant-row:hover, .sched-row:hover, .watch-row:hover, .label-row:hover { background: var(--wash); }
-.inbox-title, .inbox-latest { font-size: 13px; }
+.inbox-said { font-size: 13px; }
 
 /*
  * --- the factory's own words: its home in the board, and the page that says to protect it ---
