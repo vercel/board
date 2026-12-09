@@ -878,6 +878,8 @@ let managed = true
 /** How long until a first read that failed is tried again, and the timer that waits for it. */
 let syncsWait = 2_500
 let syncsRetry: ReturnType<typeof setTimeout> | undefined
+/** How many of the page's own writes to the syncs the board has answered. A read asked before one of them and answered after it may be from before it. */
+let syncsWritten = 0
 
 /** Whether the board may run syncs itself: true until it says it doesn't. */
 export const runsSyncs = () => managed
@@ -888,10 +890,13 @@ export const runsSyncs = () => managed
  * to try again: one that fails later leaves what the page already knows, and one that fails before
  * the page knows any is asked again by itself, a little later each time, up to a minute apart.
  */
-export async function loadSyncs() {
+export async function loadSyncs(): Promise<void> {
   if (!managed) return
+  const written = syncsWritten
   try {
     const syncs = await team.syncs()
+    // The page wrote meanwhile: what this read says may be from before, so it's left, and the syncs are read again.
+    if (written !== syncsWritten) return loadSyncs()
     set((s) => ({ ...s, syncs }))
   } catch (error) {
     if (error instanceof BoardError && error.code === 'no_managed_sync') managed = false
@@ -916,6 +921,7 @@ export async function mirror(channel: string, slack: string): Promise<void> {
     set((s) => (s.channels[made.path] ? s : { ...s, channels: { ...s.channels, [made.path]: made } }))
   }
   const sync = await team.createSync({ channel, source: 'slack', slack: { app: 'slack/vercel', channel: slack } })
+  syncsWritten++
   set((s) => ({ ...s, syncs: [...(s.syncs ?? []).filter((known) => known.id !== sync.id), sync] }))
   // One that wasn't running gives way to the one asked for: the list says which are left.
   void loadSyncs()
@@ -925,6 +931,7 @@ export async function mirror(channel: string, slack: string): Promise<void> {
 export async function unmirror(id: string) {
   try {
     await team.removeSync(id)
+    syncsWritten++
     set((s) => ({ ...s, syncs: (s.syncs ?? []).filter((sync) => sync.id !== id) }))
   } catch (error) {
     toast(said(error))
