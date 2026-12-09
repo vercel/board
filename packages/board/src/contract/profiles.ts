@@ -68,15 +68,16 @@ export const PROFILE_MAX = 128
 /**
  * A profile's name as an agent picks one: a path, its parts with `/` between them. The first is a
  * name, a letter and then letters, numbers, and hyphens; a part after it may start with a number
- * and hold an underscore, so an ID fits: `claude`, `claude/812`, `ink/w-7k3p2q/msg_0e6d3fc9_1`.
+ * and hold an underscore, so an ID fits: `claude`, `claude/812`, `ink/w-7k3p2q/msg_0e6d3fc9_1`. It
+ * ends with a letter or a number, as a handle in a mention does: `@julian/claude/run_` names no one.
  */
-const PROFILE_NAME = /^[a-z][a-z0-9-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/i
+const PROFILE_NAME = /^[a-z][a-z0-9-]*(?:\/[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?)*$/i
 
 /** Whether `name` is one a profile can have. */
 export const isProfileName = (name: string): boolean => name.length <= PROFILE_MAX && PROFILE_NAME.test(name)
 
 /** The rule `isProfileName` holds a name to, as a refusal says it. */
-export const PROFILE_RULE = `profile names are up to ${PROFILE_MAX} characters, parts joined by /: letters, numbers, and hyphens, starting with a letter; after a /, _ and a leading number too`
+export const PROFILE_RULE = `profile names are up to ${PROFILE_MAX} characters, parts joined by /: letters, numbers, and hyphens, starting with a letter; after a /, _ and a leading number too, ending with a letter or number`
 
 /**
  * The profile above one: `claude` above `claude/812`. Null for a profile with none above it, and for

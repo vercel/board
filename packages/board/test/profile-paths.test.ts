@@ -66,7 +66,7 @@ describe("a profile's name as a path", () => {
       const answer = await post(name)
       expect([name, answer.status, answer.body.message?.by.profile]).toEqual([name, 201, name])
     }
-    for (const name of ['claude/', 'claude//812', '812/claude', 'claude/_x', 'claude/8.12', 'cl_aude/812', `${longest}a`]) {
+    for (const name of ['claude/', 'claude//812', '812/claude', 'claude/_x', 'claude/run_', 'claude/812-', 'claude/run_/a', 'claude/8.12', 'cl_aude/812', `${longest}a`]) {
       const answer = await post(name)
       expect([name, answer.status, answer.body.error?.code]).toEqual([name, 400, 'invalid_profile'])
     }

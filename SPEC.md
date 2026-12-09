@@ -743,7 +743,8 @@ await team.createGrant({ principals: [{ kind: 'project', project: 'prj_self', en
   - **Its name is a path:** parts with `/` between them, 128 characters in
     all. The first is a name, a letter and then letters, numbers, and hyphens;
     a part after it may start with a number and hold an underscore, so an ID
-    fits (`claude`, `claude/812`, `ink/w-7k3p2q/msg_0e6d3fc9_1`). A profile
+    fits (`claude`, `claude/812`, `ink/w-7k3p2q/msg_0e6d3fc9_1`), and ends
+    with a letter or a number, so its handle can be mentioned. A profile
     under another is an actor of its own, which is how each session of an
     agent has its own inbox and its own mention: see
     [A profile under another](#a-profile-under-another).
