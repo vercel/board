@@ -2122,10 +2122,11 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   /**
    * What `--mentions` matches, for a read, a tail and a wait alike, once for each: `me` as the caller's ID and
    * handle; or, read as a channel is, an actor ID and the handle it goes by; a name as written, with each actor the actors list
-   * shows by it (their ID), the profile it names under one of them, and the person of each agent under it (their
-   * principal). With a trailing `/`, what is under each too: an ID's (a principal's profiles, `<id>+`, or a profile's
-   * own, `<id>/`) and a handle's (`<handle>/`). A caller the API lists no actors to gets the name alone. Null for a
-   * value that mentions nothing on any board (white space or `]`).
+   * shows by it (their ID), the profile it names under one of them, and the principal that goes by it where only its
+   * profiles show (a person by their agents). With a trailing `/`, what is under each too: an ID's (a principal's
+   * profiles, `<id>+`, or a profile's own, `<id>/`), a handle's (`<handle>/`), and each actor whose handle the name
+   * leads (`acme/web` for `acme/`). A caller the API lists no actors to gets the name alone. Null for a value that
+   * mentions nothing on any board (white space or `]`).
    */
   async function mentionMatchOf(who: Who, value: string): Promise<MentionMatch | null> {
     if (value === '' || /[\s\]]/.test(value)) return null
@@ -2149,7 +2150,13 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       ...[...views].flatMap(([id, view]) => {
         const shown = mentionTerm(shownHandle(id, view, names))
         if (shown === v) return [id]
-        return shown.startsWith(`${v}/`) ? [actorParts(id).principal] : []
+        if (!shown.startsWith(`${v}/`)) return []
+        // Its principal, when that's who goes by the name: a person only their agents show, a project only its imports do.
+        const { principal, profile } = actorParts(id)
+        const parts = profile === null ? 0 : platformProfile(profile) ? 1 : profile.split('/').length
+        if (parts > 0 && shown.split('/').slice(0, -parts).join('/') === v) return [principal]
+        // Anyone else is under the name only by their handle (`acme/web` for `acme`), which a trailing `/` asks for.
+        return under ? [id] : []
       }),
       ...underBy([...views.values()], v),
     ]).catch((error: unknown) => {

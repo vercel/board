@@ -238,6 +238,9 @@ describe("workflows Vercel's API names", () => {
       expect([run, await mentioning(run)]).toEqual([run, [`@[${callers.run.principal}] what broke?`]])
       expect([run, await mentioning(`${run}/`)]).toEqual([run, [`@[${callers.run.principal}] what broke?`, `@[${callers.run.principal}+ci] try again`]])
     }
+    // The repository's owner is no one: its name alone finds nothing, and with a trailing / the run it leads, and its agent.
+    expect(await mentioning('acme')).toEqual([])
+    expect(await mentioning('acme/')).toEqual([`@[${callers.run.principal}] what broke?`, `@[${callers.run.principal}+ci] try again`])
   })
 
   it("tells a run no grant lets in that it needs one, and makes no board for it", async () => {
