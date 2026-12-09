@@ -243,14 +243,18 @@ function actorOf(request: Request, tokens: Record<string, string> = {}, protocol
     avatar = undefined
     session = undefined
   }
-  // The API reads the header as an Item, and a value with neither `;` nor a quote as the bare name; its avatar
-  // from `x-board-avatar` until it reads the protocol's, and the person a profile acts for from `on-behalf-of`.
-  if (profileHeader !== null && (protocol || /[;"]/.test(profileHeader))) {
+  if (profileHeader !== null && protocol) {
     try {
       const parsed = parseProfileHeader(profileHeader)
-      name = parsed.name
-      onBehalfOf = parsed.onBehalfOf
-      if (protocol) avatar = parsed.avatar ?? undefined
+      ;({ name, avatar, onBehalfOf } = { name: parsed.name, avatar: parsed.avatar ?? undefined, onBehalfOf: parsed.onBehalfOf })
+    } catch (error) {
+      throw new Refused(400, error instanceof InvalidOnBehalfOf ? 'invalid_on_behalf_of' : 'invalid_profile', (error as Error).message)
+    }
+  } else if (profileHeader !== null && /;\s*on-behalf-of=/.test(profileHeader)) {
+    // As today, the whole header is the name, unless it says whom it acts for: then its name and that person, and the avatar still from x-board-avatar.
+    try {
+      const parsed = parseProfileHeader(profileHeader)
+      ;({ name, onBehalfOf } = { name: parsed.name, onBehalfOf: parsed.onBehalfOf })
     } catch (error) {
       throw new Refused(400, error instanceof InvalidOnBehalfOf ? 'invalid_on_behalf_of' : 'invalid_profile', (error as Error).message)
     }
