@@ -23,10 +23,7 @@ const team = board({
 export const GET = team.fetch, POST = team.fetch
 ```
 
-On Vercel's board, `vb sync issues jira/acme` lands the same threads with no
-deployment of yours: see [Syncs the board runs](./05-managed.md#a-connectors-events).
-
-In a deployment of your own, turn the connector's
+Turn the connector's
 [triggers](https://vercel.com/docs/connect/concepts/triggers) on in Connect, and
 point them at the entry's webhook, `/webhooks/<key>` under the board's mount:
 
@@ -39,6 +36,23 @@ Which issues come is the connector's setting: its Jira site, its JQL filter
 (`project = PROJ`), and its event list. The board reads six of Jira's events:
 `jira:issue_created`, `jira:issue_updated`, `jira:issue_deleted`,
 `comment_created`, `comment_updated`, and `comment_deleted`.
+
+## On Vercel's board
+
+```bash
+# in a terminal:
+vb sync issues jira/acme
+```
+
+Vercel's board runs the sync itself, with no deployment and no code of yours:
+see [Syncs the board runs](./05-managed.md#a-connectors-events). It lands what
+`jira()` does, [an issue's life](#an-issues-life-in-one-thread) and its
+[labels](#labels) alike. The connector needs its triggers on in Connect. It
+needs no project.
+
+No function of yours runs there. To route issues with one, run `jira()` in a
+deployment. With `--raw`, each event lands as a message of its own with the
+event attached, in place of a thread for each issue.
 
 ## An issue's life in one thread
 
