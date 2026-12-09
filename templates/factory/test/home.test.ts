@@ -13,6 +13,18 @@ const step = (id: Step["id"], done: boolean, more: Partial<Step> = {}): Step => 
 const found = { me: null, recent: [], waiting: null, unmapped: [], install: null, pulls: null, first: null, mirrors: [] };
 const launcher = (result: Setup, running: Launcher["running"] = null): Launcher => ({ result, inspect: INSPECT, origin: "https://factory.acme.dev", local: false, running });
 
+/** A factory that runs, as one check found it. */
+const RUNNING: NonNullable<Launcher["running"]> = {
+  overview: { week: { threads: 12, messages: 200, answered: 9, firstReplyMs: 90_000, more: true }, lastReplyAt: "2026-11-10T11:00:00.000Z", pulls: { open: 2, merged: 5, closed: 1 } },
+  repos: [
+    { repo: "acme/web", channel: "project-factory/web", slack: "#factory-web" },
+    { repo: "acme/factory", channel: "project-factory/rsi", slack: null },
+  ],
+  ask: { channel: "project-factory/rsi", slack: "#factory-rsi", waiting: 2, suggest: ["acme/api", "acme/docs"], install: "https://github.com/apps/acme-factory/installations/new" },
+  join: "Join the factory.",
+  first: "offer",
+};
+
 test("while anyone can open the deployment, the home says nothing", () => {
   assert.equal(homeView(launcher({ open: true, task: { label: "Turn on Vercel Authentication for all deployments", done: false } }), NOW), null);
 });
@@ -27,27 +39,17 @@ test("while a step is left, the home is the steps: how far along, each with whet
     [["vercel", true], ["github", false], ["slack", false], ["try", false]],
   );
   assert.match(view.prompt!, /^Set up https:\/\/factory\.acme\.dev\n/);
-  assert.equal(view.inspect, INSPECT);
   assert.equal(view.running, null);
 });
 
-test("a step that already gives the command to open the board says it once", () => {
-  const asks = step("try", false, { tasks: [{ label: "Give it its first task", done: false, commands: [INSPECT] }] });
-  assert.equal(homeView(launcher({ open: false, steps: [step("vercel", true), asks], found }), NOW)!.inspect, null);
+test("the home hands out no command that opens the board: the page it's on is the board", () => {
+  const steps = [step("vercel", true), step("github", true), step("try", true)];
+  for (const view of [homeView(launcher({ open: false, steps: [step("vercel", false)], found }), NOW)!, homeView(launcher({ open: false, steps, found }, RUNNING), NOW)!])
+    assert.equal(JSON.stringify(view).includes(INSPECT), false);
 });
 
 test("once it runs, the home is what the factory has been doing, in the words the page draws", () => {
-  const running: NonNullable<Launcher["running"]> = {
-    overview: { week: { threads: 12, messages: 200, answered: 9, firstReplyMs: 90_000, more: true }, lastReplyAt: "2026-11-10T11:00:00.000Z", pulls: { open: 2, merged: 5, closed: 1 } },
-    repos: [
-      { repo: "acme/web", channel: "project-factory/web", slack: "#factory-web" },
-      { repo: "acme/factory", channel: "project-factory/rsi", slack: null },
-    ],
-    ask: { channel: "project-factory/rsi", slack: "#factory-rsi", waiting: 2, suggest: ["acme/api", "acme/docs"], install: "https://github.com/apps/acme-factory/installations/new" },
-    join: "Join the factory.",
-    first: "offer",
-  };
-  const view = homeView(launcher({ open: false, steps: [step("vercel", true), step("github", true), step("try", true)], found }, running), NOW)!;
+  const view = homeView(launcher({ open: false, steps: [step("vercel", true), step("github", true), step("try", true)], found }, RUNNING), NOW)!;
   assert.equal(view.title, "Your software factory is running");
   // Nothing is left to hand an agent.
   assert.equal(view.prompt, null);
