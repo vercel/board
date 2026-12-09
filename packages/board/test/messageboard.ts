@@ -2265,7 +2265,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         (query('channelId') === undefined || s.channelId === query('channelId')) &&
         (named === undefined || s.channelId === named) &&
         (query('threadId') === undefined || s.threadId === query('threadId')) &&
-        (createdBy === undefined || s.createdBy.id === createdBy || principalId(s.createdBy.principal) === createdBy)
+        (createdBy === undefined || isOrUnder(createdBy, s.createdBy.id) || principalId(s.createdBy.principal) === createdBy)
       // It reads on past the schedules a filter leaves out until its page is full, up to a bound, so a page can still come back short with a cursor to the rest.
       let at = Number(url.searchParams.get('cursor') ?? 0)
       const bound = Math.min(listed.length, at + 6)

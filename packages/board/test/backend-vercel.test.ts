@@ -456,7 +456,7 @@ describe('vercel()', () => {
     expect((await ada.schedules({ by: 'julian/claude' })).map((s) => s.id)).toEqual([scheduled.id])
   })
 
-  it("follows the feed by an agent with the profiles under it, named by its handle, its ID, or its profile's name, and by one of those alone by its handle in full", async () => {
+  it("follows the feed and lists schedules by an agent with the profiles under it, named by its handle, its ID, or its profile's name, and by one of those alone by its handle in full", async () => {
     const api = fakeMessageboard()
     const julian = handleOn(api)
     const ada = handleOn(api, 'user:u_ada')
@@ -475,6 +475,12 @@ describe('vercel()', () => {
     expect(await ids('claude')).toEqual([claude.id, session.id, another.id, hers.id])
     expect(await ids('claude/812')).toEqual([session.id])
     expect(await ids('julian')).toEqual([root.id, claude.id, session.id, another.id, claudette.id])
+    const later = await julian.as('claude').schedule({ re: root.id }, { text: 'later', in: '1h' })
+    const sessions = await julian.as('claude/812').schedule({ re: root.id }, { text: 'later, from a session', in: '1h' })
+    await julian.as('claudette').schedule({ re: root.id }, { text: 'not under claude', in: '1h' })
+    const scheduled = async (by: string) => (await ada.schedules({ by })).map((schedule) => schedule.id).sort()
+    for (const agent of ['julian/claude', 'vercel:user:u_jb+claude']) expect(await scheduled(agent), agent).toEqual([later.id, sessions.id].sort())
+    for (const one of ['julian/claude/812', 'vercel:user:u_jb+claude/812']) expect(await scheduled(one), one).toEqual([sessions.id])
   })
 
   it("reads the names again at most once for a `--by` value nobody goes by, until they're read anyway", async () => {
