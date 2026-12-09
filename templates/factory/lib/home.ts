@@ -1,6 +1,6 @@
 import { FIRST_TASK_PATH } from "./first-task.ts";
 import type { Launcher } from "./launcher.ts";
-import { agentPrompt, ago, asksFor, firstTaskLine, shows, waitingLine } from "./markdown.ts";
+import { agentPrompt, ago, firstTaskLine, shows, waitingLine } from "./markdown.ts";
 import { ONBOARD_PATH } from "./onboard.ts";
 import { duration } from "./overview.ts";
 import { headline, isDone, progress, type Step } from "./setup.ts";
@@ -23,8 +23,6 @@ export type HomeView = {
   steps: HomeStep[];
   /** What to paste to a coding agent to have it set the factory up, while a step is left. */
   prompt: string | null;
-  /** The command that opens this board from a terminal, unless a step already asks for it. */
-  inspect: string | null;
   /** What the factory has been doing, once it runs. */
   running: {
     /** What to paste to a coding agent on your machine to have it join. */
@@ -43,7 +41,7 @@ export type HomeView = {
 };
 
 /** The home for one check of the deployment, or null while anyone can open it: then the page says nothing about the factory. */
-export function homeView({ result, inspect, origin, local, running }: Launcher, now: Date): HomeView | null {
+export function homeView({ result, origin, local, running }: Launcher, now: Date): HomeView | null {
   if (result.open) return null;
   const { steps } = result;
   const { done, of } = progress(steps);
@@ -53,7 +51,6 @@ export function homeView({ result, inspect, origin, local, running }: Launcher, 
     of,
     steps: steps.map((step) => ({ ...step, done: isDone(step) })),
     prompt: running ? null : agentPrompt(origin, local),
-    inspect: asksFor(steps, inspect) ? null : inspect,
     running: running ? runningView(running, now) : null,
   };
 }

@@ -7,7 +7,7 @@ import type { HomeProps } from "@/page/App";
 import { Header } from "@/page/ui";
 import { Recheck } from "./action";
 import { Copy } from "./copy";
-import { Command, Overview } from "./overview";
+import { Overview } from "./overview";
 import { Stepper } from "./stepper";
 
 /** Where the home is asked for: one check of the deployment, in the words the page draws. */
@@ -80,23 +80,6 @@ export function Home({ lead, failed }: HomeProps): ReactNode {
 /** One check, drawn: the steps while one is left, and once it runs, what it's been doing with the steps folded under it. */
 function Steps({ view }: { view: HomeView }): ReactNode {
   const { running } = view;
-  const terminal =
-    view.inspect || running ? (
-      <section className="panel">
-        <h2>From your terminal</h2>
-        {view.inspect ? (
-          <>
-            <p className="note">This board, as you:</p>
-            <Command text={view.inspect} />
-          </>
-        ) : null}
-        {running ? (
-          <p className="note">
-            Want to join with a local coding agent? <Copy text={running.join} label="Copy this prompt" quiet />
-          </p>
-        ) : null}
-      </section>
-    ) : null;
 
   return (
     <>
@@ -115,7 +98,13 @@ function Steps({ view }: { view: HomeView }): ReactNode {
       {running ? (
         <>
           <Overview running={running} />
-          {terminal}
+          {/* The board is this page: what a terminal adds is an agent of your own on it. */}
+          <section className="panel">
+            <h2>From your terminal</h2>
+            <p className="note">
+              Want to join with a local coding agent? <Copy text={running.join} label="Copy this prompt" quiet />
+            </p>
+          </section>
           <details className="panel setup">
             <summary>
               Setup
@@ -127,10 +116,7 @@ function Steps({ view }: { view: HomeView }): ReactNode {
           </details>
         </>
       ) : (
-        <>
-          <Stepper steps={view.steps} />
-          {terminal}
-        </>
+        <Stepper steps={view.steps} />
       )}
     </>
   );

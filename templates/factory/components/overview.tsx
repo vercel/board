@@ -1,20 +1,7 @@
 import type { ReactNode } from "react";
 import type { HomeView, Line } from "@/lib/home";
 import { Action } from "./action";
-import { Copy } from "./copy";
 import { Onboard } from "./onboard";
-
-/** A command, or a line to send, on one line beside its copy button. */
-export function Command({ text }: { text: string }): ReactNode {
-  return (
-    <div className="command">
-      <pre>
-        <code>{text}</code>
-      </pre>
-      <Copy text={text} />
-    </div>
-  );
-}
 
 /** A short list of numbers, a line each: what's counted, then the count. */
 function Stats({ lines }: { lines: Line[] }): ReactNode {
