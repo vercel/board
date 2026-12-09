@@ -540,8 +540,8 @@ export function PendingRow({ post, me, continued = false }: { post: Pending; me:
         {post.files && (
           <div className="attachments">
             {post.files.map((file, i) => (
-              // A line along its foot, as long as the part of the file that has left.
-              <span key={i} className="file" style={!post.error && file.sent !== undefined ? { backgroundSize: `${(file.sent / file.size) * 100}% 2px` } : undefined}>
+              // A line along its foot, as long as the part of the file that has left: all of it, for a file with nothing in it.
+              <span key={i} className="file" style={!post.error && file.sent !== undefined ? { backgroundSize: `${file.size ? (file.sent / file.size) * 100 : 100}% 2px` } : undefined}>
                 <FileText size={14} strokeWidth={1.75} />
                 <span className="file-name">{file.name}</span>
                 <span className="faint">{fileSize(file.size)}</span>

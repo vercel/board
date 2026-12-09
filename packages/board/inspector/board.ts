@@ -657,10 +657,14 @@ export async function send(
     error: null,
   }
   set((s) => ({ ...s, pending: [...s.pending.filter((p) => p.key !== key), pending] }))
+  // A post that fails stops its files still on their way: sending it again sends them all, and nothing of this try shows on that one.
+  const stop = new AbortController()
   try {
     // Each file says how much of it has left, which the post on its way shows under it.
     const attachments = await Promise.all(
-      files.map((file, nth) => team.upload({ data: file, name: file.name }, { onProgress: ({ loaded }) => set((s) => store.uploading(s, key, nth, loaded)) })),
+      files.map((file, nth) =>
+        team.upload({ data: file, name: file.name }, { signal: stop.signal, onProgress: ({ loaded }) => set((s) => store.uploading(s, key, nth, loaded)) }),
+      ),
     )
     const content = {
       text: post.text,
@@ -688,6 +692,7 @@ export async function send(
     written.add(sent.id)
     set((s) => store.sent(s, key, sent))
   } catch (error) {
+    stop.abort()
     set((s) => ({ ...s, pending: s.pending.map((p) => (p.key === key ? { ...p, error: refusal(error) } : p)) }))
   }
 }
