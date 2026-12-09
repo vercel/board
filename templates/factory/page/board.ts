@@ -569,6 +569,8 @@ async function inboxWrite(write: () => Promise<InboxItemView>): Promise<boolean>
 }
 
 export const markRead = (id: string) => inboxWrite(() => markItem(id, false))
+/** The reads of an opened item that are still on their way, by item: whether one of them was made. */
+const opening = new Map<string, Promise<boolean>>()
 /**
  * Reads a thread's item because its thread was opened: your own. Looking at a thread as one of your
  * profiles isn't that agent reading it, so its item stays unread until you mark it. Served from an
@@ -576,9 +578,23 @@ export const markRead = (id: string) => inboxWrite(() => markItem(id, false))
  */
 export async function readOpened(id: string): Promise<boolean> {
   if (person !== null && state.me?.actor !== person.actor) return false
-  return markRead(id)
+  const read = markRead(id)
+  const all = Promise.all([opening.get(id), read]).then((made) => made.includes(true))
+  opening.set(id, all)
+  void all.then(() => {
+    if (opening.get(id) === all) opening.delete(id)
+  })
+  return read
 }
 export const markUnread = (id: string) => inboxWrite(() => markItem(id, true))
+/**
+ * Back to unread an item that opening read, from the message `from` on. A read of it that's still
+ * on its way is waited for: the board keeps what it's told last, and that has to be this.
+ */
+export async function keepUnread(id: string, from: string): Promise<void> {
+  const read = (await opening.get(id)) === true || store.itemNamed(state, id)?.unread === 0
+  if (read) await markUnread(from)
+}
 export const snooze = (id: string, until: Date | null) => inboxWrite(() => snoozeItem(id, until))
 export async function addToInbox(id: string) {
   if (await inboxWrite(() => addItem(id))) toast('added to your inbox')
@@ -587,6 +603,8 @@ export async function addToInbox(id: string) {
 /** Takes an item out, by the message it is or by its thread. */
 export async function removeFromInbox(item: InboxItemView) {
   const run = reading
+  // A read of it that's still on its way goes first: after this there's no item for it to read.
+  await opening.get(store.itemId(item))
   try {
     await removeItem(item.message ?? item.thread)
     if (run === reading) set((s) => ({ ...s, inbox: store.removed(s.inbox, item) }))

@@ -99,11 +99,11 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
     if (id === openId) kept.current = id
     void board.markUnread(id)
   }
-  /** Back to unread as its reader came to it, from the message that was the first new one, and on: opening read it. */
+  /** Back to unread as its reader came to it, from the message that was the first new one, and on: opening read it, or is about to. */
   const keep = () => {
     if (item) {
       kept.current = itemId(item)
-      if (item.unread === 0) void board.markUnread(shown.current?.unreadFrom ?? itemId(item))
+      void board.keepUnread(itemId(item), shown.current?.unreadFrom ?? itemId(item))
     }
     move()
   }
