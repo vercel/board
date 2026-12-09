@@ -60,8 +60,11 @@ export const boardEvents = {
       attachments: z.array(Attachment).max(ATTACHMENTS_PER_MESSAGE_MAX).optional(),
       /** Platform messages it links to. Events written before links have none. */
       links: z.array(Link).max(LINKS_PER_MESSAGE_MAX).optional(),
-      /** (server) Posted by a schedule: its ID and which send this is, from 0. Other messages have none. */
-      schedule: z.object({ id: z.number().int().positive(), n: z.number().int().nonnegative() }).optional(),
+      /**
+       * (server) Posted by a schedule: its ID, which send this is, from 0, and the person it runs for,
+       * when it names one. Other messages have none, and sends from before people were named have no `onBehalfOf`.
+       */
+      schedule: z.object({ id: z.number().int().positive(), n: z.number().int().nonnegative(), onBehalfOf: ActorId.optional() }).optional(),
       /**
        * (server) Its author couldn't read the channel it posted in. Where a
        * caller can't read, it edits and deletes only these of its own. Events

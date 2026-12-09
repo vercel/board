@@ -93,6 +93,7 @@ export const options = {
   'if-unset': { type: 'string', multiple: true, value: 'k', description: "only while the message doesn't have this label" },
   'if-revision': { type: 'string', value: 'N', description: 'only if it is still at this revision, as read --json shows it' },
   channel: { type: 'string', value: 'c', description: 'in a channel' },
+  'on-behalf-of': { type: 'string', value: 'person', description: 'running for a person: me, or their ID' },
   remove: { type: 'boolean', description: 'take the reaction back' },
   all: { type: 'boolean', short: 'a', description: 'everything, not only what most want' },
   timeout: { type: 'string', value: 'duration', description: 'how long to wait: 30s, 10m, or a bare number of seconds (default: 30m)' },
@@ -545,11 +546,14 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
   {
     group: 'messages',
     name: 'schedules',
-    brief: '[--by handle] [--all]',
+    brief: '[--by handle] [--on-behalf-of me] [--all]',
     description: "pending schedules, a thread's with a message ID, or one by its own ID",
     arguments: [{ name: 'id', required: false, description: 'a message in the thread, or a schedule (s12): sent, canceled, or pending' }],
-    options: [option('by', 'scheduled by a handle'), option('channel', 'posting in a channel'), option('all', 'done and canceled ones too')],
-    examples: [{ name: 'list pending schedules', value: 'schedules' }],
+    options: [option('by', 'scheduled by a handle'), option('on-behalf-of'), option('channel', 'posting in a channel'), option('all', 'done and canceled ones too')],
+    examples: [
+      { name: 'list pending schedules', value: 'schedules' },
+      { name: 'the ones that run for you', value: 'schedules --on-behalf-of me' },
+    ],
   },
   {
     group: 'messages',

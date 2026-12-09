@@ -5,13 +5,16 @@ import { vercel } from '../src/backend-vercel/index.default.ts'
 import type { SandboxMatcher, SandboxPolicy, SandboxPolicyOptions, SandboxRule } from '../src/server/sandbox.ts'
 import { BOARD_URL, deploymentToken, PROJECT_ID, testBoard } from './harness.ts'
 import { as, fakeMessageboard, VERCELS_SYNC } from './messageboard.ts'
+import { fakeQueue } from './queue.ts'
 
 /**
  * A sandbox's network, as Vercel Sandbox's proxy runs `policy`: a host it doesn't allow is refused,
  * an allowed host's rules run in order and the first that matches handles the request, a transform
  * sets its headers, and a request no rule claims goes on as it is. `reach` is the world past the proxy.
+ * No source says whether a transform replaces a header the sandbox sent or adds to it: `append`
+ * adds to it, as Fetch does, joining the two with `, `.
  */
-function sandboxNetwork(policy: SandboxPolicy, reach: (request: Request) => Promise<Response>) {
+function sandboxNetwork(policy: SandboxPolicy, reach: (request: Request) => Promise<Response>, { append = false } = {}) {
   const blocked: string[] = []
   const test = (matcher: SandboxMatcher | undefined, value: string) => matcher === undefined || ('regex' in matcher ? new RegExp(matcher.regex).test(value) : value === matcher.exact)
   const matches = (rule: SandboxRule, url: URL, request: Request) => {
@@ -35,7 +38,7 @@ function sandboxNetwork(policy: SandboxPolicy, reach: (request: Request) => Prom
     const rule = rules.find((candidate) => matches(candidate, url, request))
     if (rule && 'response' in rule) return new Response(rule.response.body ?? null, { status: rule.response.statusCode, headers: rule.response.contentType ? { 'content-type': rule.response.contentType } : {} })
     const headers = new Headers(request.headers)
-    for (const transform of rule && 'transform' in rule ? rule.transform : []) for (const [name, value] of Object.entries(transform.headers)) headers.set(name, value)
+    for (const transform of rule && 'transform' in rule ? rule.transform : []) for (const [name, value] of Object.entries(transform.headers)) append ? headers.append(name, value) : headers.set(name, value)
     return reach(new Request(request, { headers }))
   }) as typeof globalThis.fetch
   return { fetch, blocked }
@@ -66,6 +69,36 @@ describe("sandboxPolicy() on a board this deployment keeps", () => {
     await expect(agent.post('ops', 'not here')).rejects.toMatchObject({ status: 403 })
     // Its own profile, whatever it asks for: the policy sets the header.
     expect((await agent.as('claude').post('dev', 'as claude?')).by.profile).toBe('fixer')
+  })
+
+  it("states the handle's person, or no one, in the profile it sets, which the sandbox can't state another in", async () => {
+    vi.stubEnv('VERCEL_ENV', 'production')
+    const team = testBoard({ url: BOARD_URL, scheduler: fakeQueue().scheduler })
+    const token = await deploymentToken('board', PROJECT_ID, 'production', { audience: BOARD_URL })
+    const profiles = (policy: SandboxPolicy) => new Set(Object.values(policy.allow).flat().flatMap((rule) => ('transform' in rule ? rule.transform : [])).map((transform) => transform.headers['x-board-profile']))
+    expect(profiles(await team.as('fixer', { onBehalfOf: 'vercel:user:u_ada' }).sandboxPolicy({ token }))).toEqual(new Set(['fixer;on-behalf-of="vercel:user:u_ada"']))
+    // A handle that names no one sets the profile alone, as every policy did before.
+    const plain = await team.as('fixer').sandboxPolicy({ token })
+    expect(profiles(plain)).toEqual(new Set(['fixer']))
+
+    // A sandbox that names someone itself, by a header of its own or in a profile of its own.
+    const root = await team.post('dev', 'the build is red')
+    const body = JSON.stringify({ re: root.id, text: 'check on CI', in: '1h' })
+    const forged: Record<string, string>[] = [{ 'x-board-on-behalf-of': 'vercel:user:u_julian' }, { 'x-board-profile': 'fixer;on-behalf-of="vercel:user:u_julian"' }]
+    // A proxy that replaces what the sandbox sent: the policy's profile is the one the board reads.
+    const replacing = sandboxNetwork(plain, team.fetch)
+    for (const headers of forged) {
+      const answer = await replacing.fetch('http://board.test/api/board/schedules', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body })
+      expect([headers, answer.status, ((await answer.json()) as { schedule: { onBehalfOf: string | null } }).schedule.onBehalfOf]).toEqual([headers, 201, null])
+    }
+    expect((await team.schedules()).map((made) => made.onBehalfOf)).toEqual([null, null])
+    // One that adds to it: two profiles are none the board reads, and nothing is scheduled.
+    const appending = sandboxNetwork(plain, team.fetch, { append: true })
+    const answer = await appending.fetch('http://board.test/api/board/schedules', { method: 'POST', headers: { 'content-type': 'application/json', ...forged[1]! }, body })
+    expect([answer.status, ((await answer.json()) as { error: { code: string } }).error.code]).toEqual([400, 'invalid_profile'])
+    const separate = await appending.fetch('http://board.test/api/board/schedules', { method: 'POST', headers: { 'content-type': 'application/json', ...forged[0]! }, body })
+    expect([separate.status, ((await separate.json()) as { schedule: { onBehalfOf: string | null } }).schedule.onBehalfOf]).toEqual([201, null])
+    expect((await team.schedules()).map((made) => made.onBehalfOf)).toEqual([null, null, null])
   })
 
   it("withholds what outlasts or outreaches the policy, refuses the rest of the board's host, and reaches no other", async () => {

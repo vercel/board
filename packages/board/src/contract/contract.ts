@@ -224,6 +224,11 @@ export const schedulesContract = contract({
       times: z.number().int().positive().nullable(),
       as: ScheduleIdentity,
       /**
+       * The person on the board's team it runs for, as its creator stated it: a label, never access.
+       * Schedules that name no one, and those from before, have none.
+       */
+      onBehalfOf: ActorId.optional(),
+      /**
        * (server) Its creator couldn't read its channel. Where a caller can't
        * read, it sees and cancels only these of its own. Schedules from before
        * channel access have none.

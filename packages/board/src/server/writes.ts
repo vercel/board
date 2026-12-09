@@ -212,8 +212,8 @@ export type PostInput = WriteOrigin & {
   links?: Link[]
   /** The platform users an import's text mentions, for the board to meet: see `metBy`. */
   introduces?: Actor[] | undefined
-  /** The schedule send that posts it. */
-  schedule?: { id: number; n: number }
+  /** The schedule send that posts it, with the person it runs for when it names one. */
+  schedule?: { id: number; n: number; onBehalfOf?: string }
   /** The principal of the sync elsewhere that imports it, whose copy its `origin` is. */
   importedBy?: string | undefined
   /** A reply's precondition: the message in its thread that must still be the newest. */

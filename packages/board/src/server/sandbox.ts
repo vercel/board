@@ -86,8 +86,11 @@ export type SandboxReach = {
   under?: readonly { path: string; routes: readonly SandboxRoute[] }[]
 }
 
-/** What a backend gets to say how a sandbox reaches its board. */
-export type SandboxInput = { profile: { name: string; avatar?: string }; can: string; token: string | undefined }
+/**
+ * What a backend gets to say how a sandbox reaches its board. `onBehalfOf` is the person the handle
+ * acts for, which each request states in `x-board-profile` as its `on-behalf-of`, or null for nobody.
+ */
+export type SandboxInput = { profile: { name: string; avatar?: string }; can: string; token: string | undefined; onBehalfOf: string | null }
 
 /** Outside Node there's no deployment credential to find: a sandbox's policy needs the one it's given. */
 export const withoutToken = (url: string): never => {

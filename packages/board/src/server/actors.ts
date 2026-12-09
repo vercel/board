@@ -5,7 +5,7 @@ import type { Via } from '../contract/profiles.ts'
 import { parseCan } from './access.ts'
 import type { Claims, Principal } from './auth.ts'
 import { badRequest } from './errors.ts'
-import { parseProfileHeader } from '../contract/profile-header.ts'
+import { InvalidOnBehalfOf, parseProfileHeader } from '../contract/profile-header.ts'
 
 /** Agents whose marks the board serves at `/avatars/<name>`, for a caller to pass as an avatar. */
 export const KNOWN_AGENTS = ['fx', 'claude', 'codex', 'grok', 'pi'] as const
@@ -23,7 +23,7 @@ export type ResolvedActor = {
  * credential is.
  */
 export function claimsOf(headers: Headers): Claims {
-  const { profile, avatar } = profileOf(headers.get('x-board-profile'))
+  const { profile, avatar, onBehalfOf } = profileOf(headers.get('x-board-profile'))
   // What clients sent before, which released `vb` still does and which changes no one's identity, is read by
   // nothing: a person's picture (`x-board-avatar`), whom an avatar comes to only through a profile's header
   // now, a coding agent's session (`x-board-session`), which is never kept, and a handle and name
@@ -38,21 +38,28 @@ export function claimsOf(headers: Headers): Claims {
     } catch (error) {
       throw badRequest((error as Error).message, 'invalid_scope')
     }
-  return { profile, avatar, scope }
+  return { profile, avatar, scope, onBehalfOf }
 }
 
-/** `x-board-profile`'s profile and avatar, checked: a 400 for a header that isn't one. */
-function profileOf(header: string | null): { profile: string | null; avatar: string | null } {
-  if (header === null || header.trim() === '') return { profile: null, avatar: null }
+/** Whether `value` is a person's principal ID, as `on-behalf-of` names one: `vercel:user:u_ada`, or `local:user:ada` under `vb serve`'s issuer. */
+export const isPersonId = (value: string) => /^(vercel|local):user:[\x21-\x7e]+$/.test(value) && !value.includes('+')
+
+/**
+ * `x-board-profile`'s profile, its avatar, and the person it acts for (`on-behalf-of`), checked: a
+ * 400 for a header that isn't one. A header sent twice, which Fetch joins with `, `, isn't one.
+ */
+function profileOf(header: string | null): { profile: string | null; avatar: string | null; onBehalfOf: string | null } {
+  if (header === null || header.trim() === '') return { profile: null, avatar: null, onBehalfOf: null }
   let parsed: ReturnType<typeof parseProfileHeader>
   try {
     parsed = parseProfileHeader(header)
   } catch (error) {
-    throw badRequest((error as Error).message, 'invalid_profile')
+    throw badRequest((error as Error).message, error instanceof InvalidOnBehalfOf ? 'invalid_on_behalf_of' : 'invalid_profile')
   }
   if (!PROFILE.test(parsed.name)) throw badRequest('profile names start with a letter and use up to 32 letters, numbers, and hyphens', 'invalid_profile')
   if (parsed.avatar !== null && !isAvatarUrl(parsed.avatar)) throw badRequest('avatars must be https URLs (http only on localhost)', 'invalid_profile')
-  return { profile: parsed.name, avatar: parsed.avatar }
+  if (parsed.onBehalfOf !== null && !isPersonId(parsed.onBehalfOf)) throw badRequest(`x-board-profile's on-behalf-of is a person's ID in quotes, "vercel:user:<id>".`, 'invalid_on_behalf_of')
+  return { profile: parsed.name, avatar: parsed.avatar, onBehalfOf: parsed.onBehalfOf }
 }
 
 /**
@@ -88,7 +95,7 @@ export function resolveActor(principal: Principal, claims: Claims): ResolvedActo
 export function ownedActor(principal: Principal, author: Author, actor: Actor): Actor {
   if (principal.kind === 'external' || principal.id.startsWith('board:')) return actor
   const profile = author.profile === null ? null : actor.name.toLowerCase() === author.profile ? actor.name : author.profile
-  const { actor: named } = resolveActor(principal, { profile, avatar: profile === null ? null : actor.avatar, scope: null })
+  const { actor: named } = resolveActor(principal, { profile, avatar: profile === null ? null : actor.avatar, scope: null, onBehalfOf: null })
   return { ...actor, handle: named.handle, name: named.name, avatar: named.avatar, ...(named.via ? { via: named.via } : {}) }
 }
 

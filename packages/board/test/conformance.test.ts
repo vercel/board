@@ -67,6 +67,9 @@ const HEADERS = [
 ]
 const NO_HEADERS = "this run can't call the board with headers of its own"
 
+/** The check that a person's credential can't say whom it acts for, which a run as anyone else skips. */
+const ON_BEHALF_OF = "refuses on-behalf-of in a person's x-board-profile, and lists by it"
+
 /** The checks of a caller narrowed with x-board-can, which a run that can't send the header skips. */
 const NARROWED = [
   'narrows a caller to what its x-board-can says',
@@ -200,6 +203,7 @@ describe('the conformance kit', () => {
     expect(skipped(report)).toEqual([
       [NARROWED[0], NO_CAN],
       ...HEADERS.map((name) => [name, NO_HEADERS]),
+      [ON_BEHALF_OF, "needs a person's credential"],
       OWN_PROFILES,
       [TASKS_OWNED, NO_HEADERS],
       [NARROWED[1], NO_CAN],
@@ -418,6 +422,38 @@ describe('the conformance kit', () => {
     expect(without.checks.filter((check) => NARROWED.includes(check.name)).map((check) => [check.status, check.detail])).toEqual(NARROWED.map(() => ['skipped', NO_CAN]))
   })
 
+  it("fails a board that takes on-behalf-of from a person, reads a header of that name, or lists by it as if it named no one, and cancels what it took", async () => {
+    const result = async (fetch: Fetch) => {
+      const report = await conformance(await clientOf(fetch), { withHeaders: withHeaders(fetch) })
+      return report.checks.find((check) => check.name === ON_BEHALF_OF)
+    }
+    const board = testBoard({ scheduler: fakeQueue().scheduler })
+    expect(await result(board.fetch)).toMatchObject({ status: 'passed' })
+    /** `board`, with each request's headers as `change` makes them. */
+    const rewriting = (change: (headers: Headers) => void): Fetch => (request) => {
+      const headers = new Headers(request.headers)
+      change(headers)
+      return board.fetch(new Request(request, { headers }))
+    }
+    // One that doesn't read the parameter, as a board from before it doesn't.
+    const ignoring = rewriting((headers) => {
+      const profile = headers.get('x-board-profile')
+      if (profile) headers.set('x-board-profile', profile.replace(/;on-behalf-of="[^"]*"/, ''))
+    })
+    expect(await result(ignoring)).toMatchObject({ status: 'failed', detail: "a schedule by a person's profile that says on-behalf-of: expected 403 on_behalf_of_not_allowed, and it succeeded" })
+    // What it took anyway, the kit canceled.
+    expect((await board.schedules()).filter((schedule) => schedule.text === 'conformance: later')).toEqual([])
+    // One that takes the person from a header of their own, which anyone holding a credential can add.
+    const separate = rewriting((headers) => {
+      const named = headers.get('x-board-on-behalf-of')
+      if (named) headers.set('x-board-profile', `${headers.get('x-board-profile') ?? 'conformance'};on-behalf-of="${named}"`)
+    })
+    expect(await result(separate)).toMatchObject({ status: 'failed' })
+    const unfiltered = broken(board.fetch, { request: (url) => void (url.pathname.endsWith('/schedules') && url.searchParams.delete('onBehalfOf')) })
+    expect(await result(unfiltered)).toMatchObject({ status: 'failed' })
+    expect(await board.schedules()).toEqual([])
+  })
+
   it("leaves a token's registration as it was: one with watchers or a sync is skipped, and an empty one is checked", async () => {
     const board = await grantingV0()
     const v0 = caller(board.fetch, await deploymentToken('v0', 'prj_v0', 'production'))
@@ -530,6 +566,8 @@ describe('the conformance kit', () => {
       [HEADERS[2], `the avatar of a profile whose header names none, whatever x-board-avatar says: expected null, got "https://example.com/conformance.png"`],
       [HEADERS[3], expect.stringMatching(/^a post with x-board-session should carry no session, got \{.*"session":/)],
       ['shows no session on a message, its event, or you', expect.stringMatching(/^a message should carry no session, got \{.*"session":/)],
+      // The name alone drops whom a profile says it acts for too, so a person's goes unrefused.
+      [ON_BEHALF_OF, "a schedule by a person's profile that says on-behalf-of: expected 403 on_behalf_of_not_allowed, and it succeeded"],
     ])
     const { messages } = await board.channel('conformance').messages({ limit: 500 })
     expect(messages.filter((message) => !message.deleted)).toEqual([])
@@ -541,6 +579,7 @@ describe('the conformance kit', () => {
     const report = await conformance(await clientOf(bare.fetch), { withHeaders: withHeaders(bare.fetch) })
     expect(report.ok).toBe(true)
     expect(report.checks.filter((check) => check.status !== 'passed').map((check) => [check.group, check.status, check.detail])).toEqual([
+      ['schedules', 'skipped', "not kept here: this board has no scheduler, so it can't send later"],
       ['schedules', 'skipped', "not kept here: this board has no scheduler, so it can't send later"],
       ['schedules', 'skipped', "not kept here: this board has no scheduler, so it can't send later"],
       ['grants', 'skipped', NO_ROLES[1]],

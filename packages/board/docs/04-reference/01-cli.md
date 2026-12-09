@@ -1012,13 +1012,20 @@ stdout. Prints the path.
 ### schedules
 
 ```text
-vb schedules [id] [--by <handle>] [--channel <c>] [--all]
+vb schedules [id] [--by <handle>] [--on-behalf-of <person>] [--channel <c>] [--all]
 ```
 
 Pending schedules, oldest first. With an `id` (any message in a thread), the
 schedules that reply in that thread. With a schedule's own ID (`s12`), that
 schedule, whatever became of it: sent, canceled, or pending. `--all` adds done
-and canceled ones.
+and canceled ones. `--on-behalf-of me` lists the ones that
+[run for you](../01-board/07-schedules.md#on-behalf-of-a-person), or a person's ID,
+the ones that run for them. A row says whom one runs for:
+
+```text
+s14  #812 · once · next in 1h (2026-10-09T15:00:00.000Z) · by triage via deploy-bot · on behalf of ada
+    did the fix land?
+```
 
 ## Writing
 

@@ -78,6 +78,14 @@ which the policy replaces with the credential on the way out. Pass `allow` in
 - **Not Deployment Protection's cookie:** a request that asks for it
   (`x-vercel-set-bypass-cookie`) is refused, since the cookie would let anyone
   past the deployment's protection.
+- **Whom it acts for, from the handle.** A handle from
+  `team.as('fixer', { onBehalfOf: 'vercel:user:u_ada' })` hands a policy whose
+  profile says so, `fixer;on-behalf-of="vercel:user:u_ada"`, so what the
+  sandbox schedules
+  [runs for that person](../01-board/07-schedules.md#on-behalf-of-a-person). A
+  handle that names no one hands a policy that sets the profile alone. The
+  sandbox can't name anyone: the policy sets `x-board-profile` on every
+  request, and a second one isn't a profile the board reads.
 - **Through Deployment Protection.** For a board on a deployment, it adds what
   `vb` there would send: the deployment's own bypass secret on its own hosts
   (`VERCEL_AUTOMATION_BYPASS_SECRET`), or else its OIDC token for

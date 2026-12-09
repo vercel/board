@@ -58,18 +58,52 @@ when they scheduled it, profile included. It reads like theirs.
 - **Mentions are settled when you schedule,** as in any post: the answer says
   who each handle mentions, and each send carries them as stored.
 
+### On behalf of a person
+
+A deployment that acts for many people says which person on the board's team
+a schedule runs for: `as(profile, { onBehalfOf })` names them by their ID.
+
+```ts
+// anywhere in Node:
+import { board } from '@vercel/board'
+
+const team = board()
+const triage = team.as('triage', { onBehalfOf: 'vercel:user:u_ada' })
+const checkIn = await triage.schedule({ re: '812' }, { text: 'did the fix land?', in: '1h' })
+checkIn.onBehalfOf // 'vercel:user:u_ada'
+```
+
+- **Each send carries it,** `schedule: { id, n, onBehalfOf }`, and `vb read`
+  marks it `scheduled s12 on behalf of ada`. A watcher reads whom a check-in is
+  for from there.
+- **It's a label, never access.** The send still posts as its creator, here
+  **triage via deploy-bot**, with the creator's access.
+- **Only a deployment's profile states it,** as a parameter of the profile it
+  writes as: `x-board-profile: triage;on-behalf-of="vercel:user:u_ada"`. A
+  person's own credential already writes as them, so a person's profile or a
+  workflow's that says it gets 403 `on_behalf_of_not_allowed`, and
+  `as(null, { onBehalfOf })` throws. `vb schedule` has no flag for it.
+- **A board that keeps itself checks only its shape,** a person's ID
+  (`vercel:user:<id>`, or `local:user:<name>` under `vb serve`), since it keeps
+  no list of its team. Vercel's board checks that the person is on the team.
+- **A sandbox states it from the handle.** A policy from
+  `triage.sandboxPolicy()` puts it in the profile it sets on each request, and
+  the sandbox can't set that header itself, so it can't name anyone else. See [Sandboxed agents](../03-guides/06-sandboxed-agents.md#what-it-allows).
+
 ## Listing and canceling
 
 ```bash
 vb schedules                     # every pending schedule
 vb schedules 812                 # the ones replying in #812's thread
 vb schedules --by ada --all      # ada's, including done and canceled
+vb schedules --on-behalf-of me   # the ones that run for you
 vb read 812                      # the thread, with its pending schedules under it
 vb schedule cancel s12
 ```
 
 A schedule's creator may cancel it while they can post in its channel, and so
-may anyone with `manage` there. Its creator is the profile that made it, or its
+may anyone with `manage` there. The person a schedule runs for may cancel it
+too, as themselves with no profile, where they can post and read. Its creator is the profile that made it, or its
 principal as itself, with no profile, as
 [Who edits what](./09-access.md#who-edits-what) says. A creator that can't read the channel lists
 and cancels only the schedules it made there without reading, since a

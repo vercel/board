@@ -2,8 +2,9 @@ import { createServer } from 'experimental-a2/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SCHEDULES_SESSION, schedulesContract } from '../src/contract/contract.ts'
 import { memory } from '../src/store/memory.ts'
+import { foldSchedules, type SchedulesState } from '../src/server/schedules.ts'
 import type { Middleware } from '../src/server/middleware.ts'
-import { caller, personToken, testBoard } from './harness.ts'
+import { caller, deploymentToken, personToken, PROJECT_ID, testBoard, workflowToken } from './harness.ts'
 import { fakeQueue } from './queue.ts'
 
 const MINUTE = 60_000
@@ -643,3 +644,86 @@ describe('scheduled messages', () => {
     expect(noScheduler).toMatchObject({ status: 501, body: { error: { code: 'no_scheduler' } } })
   })
 })
+
+describe('scheduled messages on behalf of a person', () => {
+  const ADA = 'vercel:user:u_ada'
+
+  /** `x-board-profile` for profile `name`, acting for `person`. */
+  const profileFor = (person: string, name = 'triage') => ({ 'x-board-profile': `${name};on-behalf-of="${person}"` })
+
+  it("are a deployment's profile's to make for a person, and not a workflow's", async () => {
+    const { board, root, julian } = await setup()
+    const made = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), profileFor(ADA))('POST', '/schedules', { re: root.id, text: 'check on CI', in: '1h' })
+    expect([made.status, made.body.schedule.onBehalfOf, made.body.schedule.by.profile]).toEqual([201, ADA, 'triage'])
+    expect((await julian('GET', `/schedules`)).body.schedules.map((listed: { onBehalfOf: string | null }) => listed.onBehalfOf)).toEqual([ADA])
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { '*': ['read', 'post'] } })
+    const workflow = await caller(board.fetch, await workflowToken(), profileFor(ADA, 'ci'))('POST', '/schedules', { re: root.id, text: 'from CI', in: '1h' })
+    expect([workflow.status, workflow.body.error.code]).toEqual([403, 'on_behalf_of_not_allowed'])
+    // Nor a value that isn't a person's ID in quotes, from anyone.
+    for (const bad of ['triage;on-behalf-of="u_ada"', 'triage;on-behalf-of="vercel:user:a+b"', 'triage;on-behalf-of=ada']) {
+      const shaped = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), { 'x-board-profile': bad })('POST', '/schedules', { re: root.id, text: 'later', in: '1h' })
+      expect([bad, shaped.status, shaped.body.error.code]).toEqual([bad, 400, 'invalid_on_behalf_of'])
+    }
+    expect((await julian('GET', `/schedules`)).body.schedules).toHaveLength(1)
+  })
+
+  it("send each repeat for the person local()'s own handle names, which as() passes on unless it says otherwise", async () => {
+    const { board, root, replies, advance } = await setup()
+    const triage = board.as('triage', { onBehalfOf: ADA })
+    const pending = await triage.schedule({ re: root.id }, { text: 'still red?', every: '30m', times: 2 })
+    expect(pending.onBehalfOf).toBe(ADA)
+    await advance(30 * MINUTE)
+    await advance(30 * MINUTE)
+    expect((await replies()).map((reply) => reply.schedule)).toEqual([0, 1].map((n) => ({ id: pending.id, n, onBehalfOf: ADA })))
+    // Another profile keeps whom the handle acts for; null is nobody; a new one replaces it.
+    expect((await triage.as('claude').schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(ADA)
+    expect((await triage.as('claude', { onBehalfOf: null }).schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(null)
+    expect((await triage.as('claude', { onBehalfOf: 'local:user:julian' }).schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe('local:user:julian')
+    expect((await board.schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(null)
+    // It's said by a profile: as yourself, there's none to say it.
+    expect(() => board.as(null, { onBehalfOf: ADA })).toThrow(expect.objectContaining({ code: 'invalid_on_behalf_of', origin: 'handle' }))
+    // Back to yourself, it names no one.
+    expect((await triage.as(null).schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(null)
+  })
+
+  it('list for the person they run for, who may cancel them as themselves where they can post and read', async () => {
+    const { board, root } = await setup()
+    const forPerson = async (person: string, target: object) =>
+      (await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), profileFor(person))('POST', '/schedules', { text: 'check in', in: '1h', ...target })).body.schedule.id as string
+    const dev = await forPerson(ADA, { re: root.id })
+    const again = await forPerson(ADA, { re: root.id })
+    const ops = await forPerson(ADA, { channel: 'ops' })
+    await forPerson('vercel:user:u_julian', { re: root.id })
+    // Held to read and post, so manage cancels nothing for her: only being the person it runs for does.
+    const ada = (headers: Record<string, string> = {}) => fresh(board.fetch, 'u_ada', { 'x-board-can': '*=read,post', ...headers })
+    await ada()('POST', '/schedules', { re: root.id, text: 'my own', in: '1h' })
+    const listed = async (query: string) => (await ada()('GET', `/schedules?${query}`)).body.schedules.map((made: { id: string }) => made.id)
+    expect(await listed('onBehalfOf=me')).toEqual([dev, again, ops])
+    expect(await listed(`onBehalfOf=${encodeURIComponent(ADA)}`)).toEqual([dev, again, ops])
+
+    const canceled = await ada()('POST', `/schedules/${dev}/cancel`, {})
+    expect([canceled.status, canceled.body.canceled]).toEqual([200, true])
+    // As a profile of hers, it isn't hers: her agent didn't make it, and it doesn't run for the agent.
+    expect((await ada({ 'x-board-profile': 'claude' })('POST', `/schedules/${again}/cancel`, {})).status).toBe(403)
+    // Held away from its channel, she can't see it to cancel it.
+    expect((await ada({ 'x-board-can': 'dev=read,post' })('POST', `/schedules/${ops}/cancel`, {})).status).toBe(404)
+    expect(await listed('onBehalfOf=me')).toEqual([again, ops])
+  })
+
+  it("are found and canceled by their person when an earlier release's fold of the schedules, which drops whom they run for, is cached", async () => {
+    const { board, root } = await setup()
+    const made = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), profileFor(ADA))('POST', '/schedules', { re: root.id, text: 'check in', in: '1h' })
+    // What a deployment on the last release caches: its fold, which kept no onBehalfOf, under its reducer's name.
+    const session = `board-schedules\u001f${SCHEDULES_SESSION}`
+    const events = await board.store.log.read(session)
+    const before = events.reduce((state, event) => foldSchedules(state, event as never), { byId: {}, takeover: null } as SchedulesState)
+    for (const schedule of Object.values(before.byId)) delete (schedule as { onBehalfOf?: unknown }).onBehalfOf
+    await board.store.log.putSnapshots(session, 'board.schedules.v2', [{ index: events.at(-1)!.index, state: before }])
+    // The next deployment, on the same store, reads the schedules from there.
+    const next = testBoard({ store: board.store, scheduler: fakeQueue().scheduler })
+    const ada = fresh(next.fetch, 'u_ada', { 'x-board-can': '*=read,post' })
+    expect((await ada('GET', '/schedules?onBehalfOf=me')).body.schedules.map((listed: { id: string; onBehalfOf: string | null }) => [listed.id, listed.onBehalfOf])).toEqual([[made.body.schedule.id, ADA]])
+    expect((await ada('POST', `/schedules/${made.body.schedule.id}/cancel`, {})).body.canceled).toBe(true)
+  })
+})
+

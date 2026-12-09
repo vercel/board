@@ -133,9 +133,8 @@ function embed(link: NonNullable<MessageView['links']>[number], pad: string): st
 /** One message as a block: header line, indented text, reactions. */
 export function formatMessage(message: MessageView, options: { reply?: boolean; names?: Map<string, string>; handles?: Map<string, string>; now?: number } = {}) {
   const pad = options.reply ? '    ' : '      '
-  const head = `${options.reply ? '  ↳ ' : ''}#${message.id}  ${authorName(message)} · ${ago(message.createdAt)}${
-    message.editedAt ? ' (edited)' : ''
-  }${message.schedule ? ` · scheduled ${message.schedule.id}` : ''}${labels(message)}`
+  const scheduled = message.schedule ? ` · scheduled ${message.schedule.id}${onBehalfOf(message.schedule.onBehalfOf, options.handles)}` : ''
+  const head = `${options.reply ? '  ↳ ' : ''}#${message.id}  ${authorName(message)} · ${ago(message.createdAt)}${message.editedAt ? ' (edited)' : ''}${scheduled}${labels(message)}`
   const body = message.deleted ? `${pad}(message removed)` : indent(shownText(message, options.handles), pad)
   const task = message.task ? [`${pad}task  ${taskState(message, message.task, options.names ?? new Map(), options.now ?? Date.now())}`] : []
   const files = (message.attachments ?? []).map((a) => `${pad}file ${a.name} · ${a.type} · ${fileSize(a.size)} · ${a.id}`)
@@ -415,8 +414,17 @@ export function formatManagedSync(sync: ManagedSyncView): string {
   return [sync.id, sync.channel, what, ...held].join('  ')
 }
 
-/** One schedule: what it sends, when, where, and how it stops. */
-export function formatSchedule(schedule: ScheduleView, options: { pad?: string; now?: number } = {}): string {
+/** ` on behalf of ada`: the person something runs for, by their handle where `handles` has it, and by their ID where it doesn't. */
+const onBehalfOf = (person: string | null | undefined, handles: Map<string, string> = new Map()) =>
+  person ? ` on behalf of ${handles.get(person) ?? person}` : ''
+
+/** The people `views` run for, for a lookup of their handles: none when nothing shown names one. */
+export const runFor = (views: readonly { onBehalfOf?: string | null | undefined; schedule?: { onBehalfOf?: string } | undefined }[]): string[] => [
+  ...new Set(views.flatMap((view) => [view.onBehalfOf, view.schedule?.onBehalfOf].filter((person): person is string => typeof person === 'string'))),
+]
+
+/** One schedule: what it sends, when, where, how it stops, and whom it runs for, by `handles` where it has them. */
+export function formatSchedule(schedule: ScheduleView, options: { pad?: string; now?: number; handles?: Map<string, string> } = {}): string {
   const now = options.now ?? Date.now()
   const pad = options.pad ?? ''
   const where = schedule.re === null ? `new thread in ${schedule.channel}` : `#${schedule.re}`
@@ -445,7 +453,7 @@ export function formatSchedule(schedule: ScheduleView, options: { pad?: string; 
   const files = schedule.attachments.length ? ` · ${schedule.attachments.length} ${schedule.attachments.length === 1 ? 'file' : 'files'}` : ''
   const text = displayText(schedule.text, byVercelBot(schedule, null))
   return [
-    `${pad}${schedule.id}  ${where} · ${repeat}${stop} · ${when}${sent}${files} · by ${authorName(schedule)}`,
+    `${pad}${schedule.id}  ${where} · ${repeat}${stop} · ${when}${sent}${files} · by ${authorName(schedule)}${schedule.onBehalfOf ? ` ·${onBehalfOf(schedule.onBehalfOf, options.handles)}` : ''}`,
     indent(text || '(no text)', `${pad}    `),
   ].join('\n')
 }

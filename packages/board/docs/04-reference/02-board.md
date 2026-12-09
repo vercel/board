@@ -58,7 +58,7 @@ query after it, and the route adds the token and passes it on. See
 ### as
 
 ```ts
-as(profile: string | { name: string; avatar?: string } | null, options?: { can?: Can | string }): Board
+as(profile: string | { name: string; avatar?: string } | null, options?: { can?: Can | string; onBehalfOf?: string | null }): Board
 ```
 
 The handle, acting with `profile`. Over HTTP it writes as
@@ -92,6 +92,19 @@ await vb(fixer, ['sources', 'slack', 'events']) // exits 1, forbidden: sync's re
 A narrowed handle's own `as()` and `sandboxPolicy()` stay inside its `can`: what
 they're given narrows it further, and never widens it. A `can` the board can't
 read throws `invalid_scope`.
+
+With `onBehalfOf`, a person's ID (`'vercel:user:u_ada'`), the schedules the
+handle makes [run for that person](../01-board/07-schedules.md#on-behalf-of-a-person),
+and so does a sandbox from its `sandboxPolicy()`. Left out, it's the handle's
+own; `null` is nobody. It's a parameter of the profile, so `as(null)` takes
+none. One that isn't a person's ID, or one on `as(null)`, throws
+`invalid_on_behalf_of` before any request.
+
+```ts
+const triage = team.as('triage', { onBehalfOf: 'vercel:user:u_ada' })
+await triage.schedule({ re: '812' }, { text: 'did the fix land?', in: '1h' }) // onBehalfOf: 'vercel:user:u_ada'
+await team.schedules({ onBehalfOf: 'me' }) // the ones that run for you
+```
 
 A watcher's `run({ event, board })` gets the handle acting as the watcher, and
 [middleware](../01-board/08-middleware.md) gets one acting as

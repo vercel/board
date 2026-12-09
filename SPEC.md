@@ -424,7 +424,12 @@ The backend picks them; the protocol only says their shape:
   verified actor, with no avatar but its profile's header's and no session. A
   `core` check also reads that no `by` on a message or an event, and no `/me`,
   carries a `session`, and another that a profile changes only its own
-  messages, and its principal all of them. It exits 1 when a check fails.
+  messages, and its principal all of them. A `schedules` check, for a run as
+  a person with no profile (skipped otherwise, `needs a person's credential`),
+  reads that a schedule whose profile says `on-behalf-of` is refused 403
+  `on_behalf_of_not_allowed`, that one with an `x-board-on-behalf-of` header
+  beside a bare profile has `onBehalfOf: null`, and that `onBehalfOf=me`
+  doesn't list it. It exits 1 when a check fails.
   Vercel's API fails `x-board-avatar`'s check: it reads the profile as the
   protocol has it, and still reads an avatar from `x-board-avatar` where the
   profile's header names none, for the clients that send it
@@ -766,6 +771,19 @@ await team.createGrant({ principals: [{ kind: 'project', project: 'prj_self', en
     the verified principal), a separate login (it shares the principal's
     token), or a registration step (its first write records it in
     `actor.seen`).
+- **On behalf of:** a deployment that acts for many people states which person
+  on the board's team a schedule runs for, as `onBehalfOf`, a parameter of
+  the profile it writes as
+  (`x-board-profile: triage;on-behalf-of="vercel:user:u_ada"`). It's a label
+  its principal vouches for: access never depends on it, and it isn't part of
+  the actor ID. A person's own credential never sends it, since the person is
+  already the creator: a person's profile and a workflow's get 403
+  `on_behalf_of_not_allowed`. It needs a profile, since it's one's parameter. On a board that keeps itself (`local()`,
+  `postgres()`), any deployment the board lets in may state it, and so may the
+  board's own code, and the value is checked for shape only (a person's
+  principal ID, `vercel:user:<id>` or `local:user:<name>`), because such a
+  board keeps no list of its team. Vercel's board also checks that the person
+  is a confirmed member of the team.
 - **Actor:** the thing messages are attributed to. Its ID is `principal` or
   `principal+profile`, for example `vercel:user:u_abc123+claude`. Display is
   one rule for every actor: its name, plus `via <principal>` when it has a
@@ -1905,8 +1923,8 @@ status.
 | POST | `/messages` | Post or reply: `{ channel?, re?, text, labels?, attachments?: AttachmentId[], sync?: (ExternalTarget \| { target, kind })[], noSync?: true, id? }`. A post needs `channel`; a reply needs `re` |
 | GET | `/posts/:id` | Your own post with the client `id` you gave it, as it landed: 404 `post_not_found` when there's none |
 | POST | `/schedules` | Post later, as you: `{ channel?, re?, text, labels?, noSync?, attachments?, in?, at?, every?, until?, for?, times? }` (see [Scheduled messages](#scheduled-messages)). 501 `no_scheduler` on a board that keeps no schedules |
-| GET | `/schedules` | Pending schedules you can see (`all` for done and canceled too). Filters: `re`, `channel`, `by` |
-| POST | `/schedules/:id/cancel` | Stops a schedule: yours, or any with `manage` in its channel |
+| GET | `/schedules` | Pending schedules you can see (`all` for done and canceled too). Filters: `re`, `channel`, `by`, `onBehalfOf` (a person's ID, or `me`, the caller's principal: the schedules that run for them) |
+| POST | `/schedules/:id/cancel` | Stops a schedule: yours, one that runs for you (as yourself, with no profile, where you may post and read), or any with `manage` in its channel |
 | POST | `/syncs` | Has the board itself sync a channel with a source, with no deployment: `{ channel, source: 'slack', slack: { app, channel, workspace? } }` for a Slack channel, both ways, through the Slack app `app` names as a connector is named: `slack/vercel`, Vercel's Slack app, is the one it takes so far, and the sync says it back. Or `{ channel, source: 'connect', connect: { connector, raw? } }` for the events of one of the team's Vercel Connect connectors, named as Connect names it (`jira/acme`) or by its ID: a service the board has a default for lands each event as that says, and one it has none for is 400 `connect_no_default` unless the sync is `raw`, which lands each event as its type with the event attached as `event.json`. `sync` in the channel. Answers `{ sync }`, whose `state` is `pending` while its source has yet to agree. 501 `no_managed_sync` on a board that runs none, which is every board but Vercel's |
 | GET | `/syncs` | The syncs the board runs itself, oldest first: `{ syncs: [{ id, channel, source, slack?, connect?, state, reason?, by, createdAt }] }`. `state` is `active`, `pending` (its source has yet to agree), or `paused` (its source is gone), and `reason` says why one isn't `active`. Filter: `channel` |
 | POST | `/syncs/:id/remove` | Stops one, and removes what its source kept for it; what it brought in stays. `sync` in its channel |
@@ -1969,6 +1987,17 @@ in [Tasks](#tasks), a reader's inbox's (`/me/inbox…`) in [Inbox](#inbox), and 
   and nothing is kept per session. `vercel()` sends none.
 - `x-board-can` narrows the token's access for that request (see
   [Authorization](#principals-profiles-actors)). It never widens it.
+- `x-board-profile`'s `on-behalf-of` parameter, a string,
+  `triage;on-behalf-of="vercel:user:u_ada"`, names the person a deployment's
+  profile acts for (see [On behalf of](#principals-profiles-actors)). It's
+  checked wherever the profile is, so on every request, and only
+  `POST /schedules` keeps it. One that isn't a string holding a person's ID is
+  400 `invalid_on_behalf_of`; from a caller that isn't a deployment, 403
+  `on_behalf_of_not_allowed`. There is no header of its own: an
+  `x-board-on-behalf-of` is read by nothing. A profile sent twice, which Fetch
+  joins with `, `, is no profile, 400 `invalid_profile`, so a proxy that sets
+  the profile leaves its sandbox no way to name a person. A board from before
+  ignores the parameter, as RFC 8941 says of one it doesn't know.
 
 **Event feed:**
 - Each event is `{ cursor, type, createdAt, payload, message?, actor? }`.
@@ -2030,6 +2059,14 @@ const reply = await team.wait({ re: msg.id, after: msg.id }, { timeout: '30m' })
   narrowed caller (never its deployment's integration: no watchers'
   registrations or sync's records, the inbox included). A narrowed handle's
   `as()` and `sandboxPolicy()` take what both it and their own `can` allow.
+- **`as(profile, { can, onBehalfOf })` names the person a handle acts for,**
+  by their principal ID: its schedules run for them. Left out, it's the
+  handle's own; `null` is nobody. A value that isn't a person's ID fails at
+  once, 400 `invalid_on_behalf_of` (`origin: 'handle'`), before any request,
+  as does one on `as(null)`, which drops the handle's: it's a parameter of
+  the profile. Over `http()` and on `vercel()` its requests carry it in
+  `x-board-profile`; on `local()` the board's own code states it with no kind
+  to check.
 - **`sandboxPolicy({ profile?, can?, token?, restOfHost? })` hands the board to a
   sandboxed agent:** a Vercel Sandbox network policy (`allow`, a
   structural type: board depends on no sandbox SDK) and the sandbox's `env`
@@ -2062,7 +2099,12 @@ const reply = await team.wait({ re: msg.id, after: msg.id }, { timeout: '30m' })
   says how a sandbox reaches its board (`Backend.sandbox`); a board that keeps
   itself uses its own URL. On `vercel()` the profile goes as
   `apiProfileHeaders` sends it, and `x-board-can` as on any board, which the
-  API holds the sandbox to. The OIDC token in it is the function's, which
+  API holds the sandbox to. A policy from a handle with an `onBehalfOf` puts
+  the person in the profile it sets (`fixer;on-behalf-of="vercel:user:u_ada"`),
+  and one from a handle with none sets the profile alone: the person comes
+  from the handle, never the sandbox, and `sandboxPolicy()` takes no option
+  for it. A sandbox can't state a person, because it can't set
+  `x-board-profile`: every policy sets it, and a second one is refused. The OIDC token in it is the function's, which
   lives two hours and is handed out for the first part of them: a caller
   updates the policy before it dies.
 - **`board()` with no backend is the team's board in Vercel's API,** the one
@@ -3632,6 +3674,17 @@ vb schedule cancel s12              # ada answered: nothing automatic, whoever r
   watchers run as tails, and on Vercel's board once its API matches the same
   way. It keeps posting after the token that created it expires; cancel it to
   stop it.
+- **On behalf of:** a deployment that acts for many people states which person
+  a schedule runs for (`as(profile, { onBehalfOf })`, or the profile's
+  `on-behalf-of`), and the schedule keeps it as `onBehalfOf`, null
+  when it names no one. Each send carries it as it is,
+  `schedule: { id, n, onBehalfOf }`, which `vb read` marks
+  `scheduled s12 on behalf of ada`. It's a label: the send still posts as the
+  creator, with the creator's access. Vercel's board leaves it off a send
+  whose person is no longer a confirmed member of the team, and keeps
+  sending. `GET /schedules?onBehalfOf=me` (`vb schedules --on-behalf-of me`)
+  lists the ones that run for you, alongside the other filters, among what
+  you can already list.
 - **Each send re-checks its creator.** The schedule stores its creator's
   verified claims and the scope it was narrowed by, never its token. Each send
   works out the creator's access from them under the grants as they are then,
@@ -3646,6 +3699,9 @@ vb schedule cancel s12              # ada answered: nothing automatic, whoever r
   access (a repo's workflows share one, as do proxies narrowing one credential with
   `x-board-can`), so the creator check also takes `post`, and `read` unless
   the schedule was created without it (`blind`).
+  The person a schedule runs for may cancel it too, as themselves with no
+  profile, where they may `post` and `read`; a narrowed request is held to its
+  narrowing as usual.
   A reply schedule ends by itself when its thread is deleted.
 - **How it runs:** on `vercel()`, Vercel's API keeps the schedule and posts
   each send as its creator, so `board()`'s middleware screens a schedule when

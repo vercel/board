@@ -141,7 +141,7 @@ export function view(message: Message, actors: ActorsState, reader: Reader): Mes
     version: version ?? message.id,
     // A message folded before revisions has its post's: its next edit or delete moves it.
     revision: revision ?? message.id,
-    ...(schedule ? { schedule: { id: scheduleRef(schedule.id), n: schedule.n } } : {}),
+    ...(schedule ? { schedule: { ...schedule, id: scheduleRef(schedule.id) } } : {}),
     links: readableLinks(message.links, reader),
     labels: { ...message.labels },
     reactions: Object.fromEntries(
@@ -359,8 +359,8 @@ function payloadView(payload: Record<string, unknown>, links: LinkView[] | undef
   for (const key of ['id', 're', 'replyTo'] as const) if (typeof shown[key] === 'number') shown[key] = ref(shown[key])
   if (Array.isArray(shown.needs)) shown.needs = (shown.needs as number[]).map(ref)
   if (typeof shown.by === 'object' && shown.by !== null) shown.by = authorView(shown.by as Author)
-  const schedule = shown.schedule as { id: number; n: number } | undefined
-  if (schedule) shown.schedule = { id: scheduleRef(schedule.id), n: schedule.n }
+  const schedule = shown.schedule as { id: number; n: number; onBehalfOf?: string } | undefined
+  if (schedule) shown.schedule = { ...schedule, id: scheduleRef(schedule.id) }
   if (links) shown.links = links
   return shown
 }

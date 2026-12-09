@@ -53,7 +53,7 @@ These routes take no token:
 | Header | Purpose |
 | --- | --- |
 | `authorization` | `Bearer <token>` |
-| `x-board-profile` | write as a profile of your principal, as an [RFC 8941](https://www.rfc-editor.org/rfc/rfc8941) structured-field Item: the profile's name (a letter, then up to 31 letters, numbers, or hyphens), with an optional `avatar` parameter, a string holding an `https` URL (`http` only on localhost): `fixer; avatar="https://example.com/fixer.png"` |
+| `x-board-profile` | write as a profile of your principal, as an [RFC 8941](https://www.rfc-editor.org/rfc/rfc8941) structured-field Item: the profile's name (a letter, then up to 31 letters, numbers, or hyphens), with an optional `avatar` parameter, a string holding an `https` URL (`http` only on localhost): `fixer; avatar="https://example.com/fixer.png"`. A deployment's profile adds `on-behalf-of`, a string holding the ID of the person on the board's team it acts for: `triage;on-behalf-of="vercel:user:u_ada"`. Only `POST /schedules` keeps it. See [Scheduled messages](../01-board/07-schedules.md#on-behalf-of-a-person) |
 | `x-board-can` | narrows what the token may do, for a proxy that holds it: `dev/=read,post;ci/=read`, or `all` for an entry's permissions (`dev/=all`). It never widens, and a narrowed caller can't register, pull, or ack watchers, or keep sync's records (403). See [Access](../01-board/09-access.md#narrowing-a-caller) |
 | `x-vercel-protection-bypass` | Vercel's own header, to pass Deployment Protection |
 
@@ -471,7 +471,13 @@ See [Messages](../01-board/04-messages.md).
 
 Say when with `in`, `at`, or `every` (`in` and `at` contradict); pick at most
 one stop, and only with `every`. Everything reaches at most a year out. A board
-that keeps no schedules answers 501 `no_scheduler`. See
+that keeps no schedules answers 501 `no_scheduler`.
+
+A deployment's profile with `on-behalf-of` makes the schedule run for that person:
+it has `onBehalfOf: "vercel:user:u_ada"` (null for none), and each send's
+`schedule` is `{ id, n, onBehalfOf }`. `GET /schedules?onBehalfOf=me` lists the
+ones that run for you (or a person's ID, for theirs), and you may cancel one,
+as yourself with no profile, where you can post and read. See
 [Scheduled messages](../01-board/07-schedules.md).
 
 ### Tasks
@@ -1038,6 +1044,7 @@ When the board knows what fixes it, the error carries a `hint` too, as
 | 400 | `invalid_cursor` | an `after` or `before` that isn't a cursor or a message ID on this board |
 | 400 | `invalid_after` | a reply's `after` that isn't a message in its thread |
 | 400 | `invalid_profile` | an `x-board-profile` header that isn't an Item naming a profile, or an avatar that isn't an `https` URL; the message says what to write |
+| 400 | `invalid_on_behalf_of` | an `x-board-profile` whose `on-behalf-of` isn't a string holding a person's ID; `as()` throws it for an `onBehalfOf` that isn't one, or one on `as(null)` |
 | 400 | `invalid_scope` | an `x-board-can` header the board can't parse, or one longer than 4000 characters, or the old `x-board-scope` header; the message says what to write |
 | 400 | `message_deleted` | editing, reacting to, or labeling a deleted message, or making a task of one |
 | 400 | `reserved_label` | a write that sets or unsets a label under `board.` |
@@ -1055,6 +1062,7 @@ When the board knows what fixes it, the error carries a `hint` too, as
 | 400 | `platform_error`, `invalid_target`, `unsupported` | a source read the platform failed, of a target it can't read, or on a platform that reads nothing on demand |
 | 401 | `unauthorized` | a missing, malformed, or expired token, an unknown issuer, or the wrong audience |
 | 403 | `forbidden` | a caller no grant lets in (the `hint` is the grant to create), a write its access doesn't allow where it can read (the message names the permission and channel), an edit or delete by someone else, someone else's schedule without `manage`, or a source read without `manage` in every channel, or the inbox without `sync` in every channel, or a code for anyone but a person, or watchers or sync's records for a caller narrowed with `x-board-can` |
+| 403 | `on_behalf_of_not_allowed` | an `on-behalf-of` in the profile of a caller that isn't a deployment: a person's own token already writes as them |
 | 403 | `task_not_owned` | blocking, unblocking, reopening, assigning, canceling, or changing the needs of a task as neither its owner nor `manage` in its channel. A profile owns only the tasks it made; its principal, as itself, any of them |
 | 403 | `private_channel`, `shared_channel`, `not_in_channel` | a source read the board won't do |
 | 403 | `not_a_project` | a `path` in `POST /watchers` from a caller that isn't a Vercel project, on a board that wakes by path: a path is on the caller's own project |

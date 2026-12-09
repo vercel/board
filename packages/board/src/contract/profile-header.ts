@@ -1,12 +1,16 @@
-// `x-board-profile`, an RFC 8941 structured-field Item: the profile's name, with its avatar as a
-// parameter. `fixer` writes as profile fixer; `fixer;avatar="https://example.com/fixer.png"` with
-// that picture.
+// `x-board-profile`, an RFC 8941 structured-field Item: the profile's name, with its avatar and the
+// person it acts for as parameters. `fixer` writes as profile fixer;
+// `fixer;avatar="https://example.com/fixer.png"` with that picture; and
+// `triage;on-behalf-of="vercel:user:u_ada"` for ada.
 
-/** A profile as the header carries it. */
-export type ProfileHeader = { name: string; avatar: string | null }
+/** A profile as the header carries it: `onBehalfOf` is the person a deployment's profile acts for, unchecked. */
+export type ProfileHeader = { name: string; avatar: string | null; onBehalfOf: string | null }
 
 /** Why a header isn't one: the board's 400 says it. */
 export class InvalidProfileHeader extends Error {}
+
+/** An `on-behalf-of` that isn't a string: a 400 `invalid_on_behalf_of`, not `invalid_profile`. */
+export class InvalidOnBehalfOf extends InvalidProfileHeader {}
 
 const TOKEN_START = /[A-Za-z*]/
 const TCHAR = /[!#$%&'*+\-.^_`|~0-9A-Za-z:/]/
@@ -22,19 +26,20 @@ function sfString(value: string): string {
 }
 
 /**
- * The header's value for a profile: `fixer`, or `fixer;avatar="https://example.com/fixer.png"`,
- * serialized as RFC 8941 says. An avatar outside printable ASCII goes as its URL percent-encodes it.
+ * The header's value for a profile: `fixer`, `fixer;avatar="https://example.com/fixer.png"`, and
+ * `;on-behalf-of="vercel:user:u_ada"` after either for the person it acts for, serialized as RFC 8941
+ * says. An avatar outside printable ASCII goes as its URL percent-encodes it.
  */
-export function formatProfileHeader(profile: { name: string; avatar?: string | null | undefined }): string {
-  if (!profile.avatar) return profile.name
-  const avatar = /^[\x20-\x7e]*$/.test(profile.avatar) ? profile.avatar : (URL.parse(profile.avatar)?.href ?? profile.avatar)
-  return `${profile.name};avatar=${sfString(avatar)}`
+export function formatProfileHeader(profile: { name: string; avatar?: string | null | undefined; onBehalfOf?: string | null | undefined }): string {
+  const avatar = !profile.avatar ? null : /^[\x20-\x7e]*$/.test(profile.avatar) ? profile.avatar : (URL.parse(profile.avatar)?.href ?? profile.avatar)
+  return `${profile.name}${avatar === null ? '' : `;avatar=${sfString(avatar)}`}${profile.onBehalfOf ? `;on-behalf-of=${sfString(profile.onBehalfOf)}` : ''}`
 }
 
 /**
  * Reads the header as RFC 8941 parses an Item. Its bare item is the profile's name, a token or a
- * string; `avatar` is a string. A parameter it doesn't know is ignored, as structured fields' are,
- * and the last of a repeated one wins. Anything else throws `InvalidProfileHeader`.
+ * string; `avatar` is a string, and so is `on-behalf-of` (an `InvalidOnBehalfOf` when it isn't). A
+ * parameter it doesn't know is ignored, as structured fields' are, and the last of a repeated one
+ * wins. Anything else throws `InvalidProfileHeader`.
  */
 export function parseProfileHeader(value: string): ProfileHeader {
   let at = 0
@@ -80,6 +85,7 @@ export function parseProfileHeader(value: string): ProfileHeader {
   const name = bare()
   if (name.kind === 'other') fail(name.value === '' ? 'it names no profile' : `${name.value} isn't a profile's name`)
   let avatar: string | null = null
+  let onBehalfOf: string | null = null
   while (value[at] === ';') {
     at++
     spaces()
@@ -92,11 +98,16 @@ export function parseProfileHeader(value: string): ProfileHeader {
       at++
       param = bare()
     }
+    if (key === 'on-behalf-of') {
+      if (param.kind !== 'string') throw new InvalidOnBehalfOf(`x-board-profile's on-behalf-of is a person's ID in quotes, "vercel:user:<id>".`)
+      onBehalfOf = param.value
+      continue
+    }
     if (key !== 'avatar') continue
     if (param.kind !== 'string') fail('avatar is a string, in quotes')
     avatar = param.value
   }
   spaces()
   if (at < value.length) fail(`${JSON.stringify(value.slice(at, at + 20))} follows the profile`)
-  return { name: name.value, avatar }
+  return { name: name.value, avatar, onBehalfOf }
 }

@@ -10,6 +10,7 @@ import type { Watcher } from './watcher.ts'
 import { HttpError } from './errors.ts'
 import { canText, compileAccess, InvalidCan, parseCan, type Can } from './access.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
+import { isPersonId } from './actors.ts'
 import { boardPolicy, canHeader, PROTOCOL_ROUTES, withoutToken, type SandboxInput, type SandboxPolicy, type SandboxPolicyOptions, type SandboxReach } from './sandbox.ts'
 
 /**
@@ -93,6 +94,13 @@ export type AsOptions = {
    * registrations, or what `manage` does unless it says so. Without one, the handle's own.
    */
   can?: Can | string
+  /**
+   * The person on the board's team this deployment acts for, by their principal ID
+   * (`vercel:user:u_ada`): the schedules it makes run for them, and say so, as do the messages they
+   * send. A label this deployment vouches for, never access; a sandbox from `sandboxPolicy()` states
+   * it on every request, and can't state its own. Null for nobody; without one, the handle's own.
+   */
+  onBehalfOf?: string | null
 }
 
 /** A team's board by its name, or its default board. */
@@ -356,11 +364,11 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
   const serve = async (request: Request): Promise<Response> => (await server()).dispatch(request, null)
 
   /** How a sandbox reaches this board, where it keeps the board itself: at its own URL, with this deployment's credential. */
-  async function ownReach({ profile, can, token }: SandboxInput): Promise<SandboxReach> {
+  async function ownReach({ profile, can, token, onBehalfOf }: SandboxInput): Promise<SandboxReach> {
     const url = ownUrl()
     if (url === null) throw new HttpError(400, 'no_url', "A sandbox reaches this board at its URL, and it doesn't know it yet.", { hint: 'Pass board({ url }).', origin: 'handle' })
     const credential = runtime.sandbox ? await runtime.sandbox(url, token) : token === undefined ? withoutToken(url) : { authorization: `Bearer ${token}` }
-    return { url, headers: { ...credential, 'x-board-profile': formatProfileHeader(profile), 'x-board-can': can }, routes: PROTOCOL_ROUTES }
+    return { url, headers: { ...credential, 'x-board-profile': formatProfileHeader({ ...profile, onBehalfOf }), 'x-board-can': can }, routes: PROTOCOL_ROUTES }
   }
 
   /** `can`'s header text, read as the board reads one: a 400 `invalid_scope` for one it doesn't. */
@@ -391,7 +399,8 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     if (named.avatar !== undefined && !avatarUrl(named.avatar)) throw new BoardError('invalid_profile', `${named.avatar} isn't an avatar: one is an https URL, or http on localhost.`, 400)
     // A narrowed handle hands a sandbox no more than it holds itself.
     const can = within(heldBy(caller), canOf(options.can))
-    const input: SandboxInput = { profile: named, can, token: options.token }
+    // Whom it acts for is the handle's, from `as()`: the sandbox states no one else.
+    const input: SandboxInput = { profile: named, can, token: options.token, onBehalfOf: 'self' in caller ? (caller.onBehalfOf ?? null) : null }
     try {
       return boardPolicy(backend.sandbox ? await backend.sandbox(input) : await ownReach(input), { restOfHost: options.restOfHost })
     } catch (error) {
@@ -449,9 +458,9 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     )
   }
 
-  const profileCaller = (profile: ProfileOption, can: string | undefined): SelfCaller => {
+  const profileCaller = (profile: ProfileOption, can: string | undefined, onBehalfOf: string | null): SelfCaller => {
     const name = profile === null ? null : typeof profile === 'string' ? profile : profile.name
-    return { self: name, profile, ...(can !== undefined ? { can } : {}), origin: { via: { kind: 'client', name } } }
+    return { self: name, profile, ...(can !== undefined ? { can } : {}), ...(onBehalfOf !== null ? { onBehalfOf } : {}), origin: { via: { kind: 'client', name } } }
   }
 
   /**
@@ -463,7 +472,13 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     (profile: ProfileOption, options: AsOptions = {}): Board => {
       const held = heldBy(caller)
       const can = options.can === undefined ? held : within(held, canOf(options.can))
-      return handleOf(profileCaller(profile, can), null, stop)
+      // Left out, the handle's own, unless it's yourself again; null, nobody.
+      const onBehalfOf = options.onBehalfOf === undefined ? ('self' in caller && profile !== null ? (caller.onBehalfOf ?? null) : null) : options.onBehalfOf
+      if (onBehalfOf !== null && !isPersonId(onBehalfOf)) throw new BoardError('invalid_on_behalf_of', `${onBehalfOf} isn't a person's ID: onBehalfOf is one, vercel:user:<id>.`, 400)
+      // It's a parameter of the profile, which a handle as yourself has none of.
+      if (onBehalfOf !== null && profile === null)
+        throw new BoardError('invalid_on_behalf_of', "onBehalfOf is said by a profile, and as(null) names none: pass the profile that acts for them, as('triage', { onBehalfOf }).", 400, { origin: 'handle' })
+      return handleOf(profileCaller(profile, can, onBehalfOf), null, stop)
     }
 
   const context: BoardContext = { options, backend, runtime, policy, state, ownUrl, clientAs, handleOf }
