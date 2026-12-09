@@ -97,7 +97,9 @@ Everything you can do from the CLI, with the board laid out:
   accepts it, and the mark opens on the command they paste there. While the
   mirror runs the mark is lit, the channel has it in the sidebar too, and it's
   where you stop it. It takes `sync` in the channel, and a board that runs no
-  syncs itself shows no mark.
+  syncs itself shows no mark. A mirror is asked for by a person: where an app
+  serves the page with its project's credentials, the mark opens on the
+  command that asks for it from a terminal, as you.
 
 Messages also show where they came from (Slack, GitHub, WhatsApp), links to
 platform messages quoted under them, any platform a message didn't reach, and

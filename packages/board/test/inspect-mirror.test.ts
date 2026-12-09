@@ -1,6 +1,6 @@
 import type { ManagedSyncView } from '@vercel/board'
 import { describe, expect, it, vi } from 'vitest'
-import { mirrorOf } from '../inspector/store.ts'
+import { asksMirrors, mirrorCommand, mirrorOf } from '../inspector/store.ts'
 
 // A channel mirrored in Slack, in the inspector: which of a channel's syncs the page shows, and its
 // data module asking for one, hearing it was accepted, and stopping it, on Vercel's API as the
@@ -111,6 +111,20 @@ describe('a channel mirrored in Slack', () => {
     answer()
     await reading
     expect(mirror('web')).toMatchObject({ state: 'pending' })
+  })
+
+  it("is asked for from a terminal where the page writes as a project: the board takes no mirror from one, though it says a project may sync", () => {
+    expect(asksMirrors({ principal: 'vercel:user:u_ada' })).toBe(true)
+    expect(asksMirrors({ principal: 'local:user:ada' })).toBe(true)
+    expect(asksMirrors({ principal: 'vercel:project:prj_factory:production' })).toBe(false)
+    // The command names the board the page shows, as the board says it, and the Slack channel as it's typed, with or without its mark.
+    const acme = { team_id: 'team_acme', name: 'General' }
+    expect(mirrorCommand(acme, 'web', '#acme-web')).toBe('npx @vercel/board sync web slack/vercel:#acme-web --scope team_acme --name General')
+    expect(mirrorCommand(acme, 'teams/web', ' acme-web ')).toBe('npx @vercel/board sync teams/web slack/vercel:#acme-web --scope team_acme --name General')
+    // Nothing typed yet: where the name goes. A name a shell would split is one word.
+    expect(mirrorCommand({ team_id: 'team_acme', name: "Ada's board" }, 'web', '')).toBe("npx @vercel/board sync web slack/vercel:#<slack-channel> --scope team_acme --name 'Ada'\\''s board'")
+    // A board with no team or name of its own is the one a terminal is on already.
+    expect(mirrorCommand({ team_id: null }, 'web', '#acme-web')).toBe('npx @vercel/board sync web slack/vercel:#acme-web')
   })
 
   it('is never offered on a board that runs no syncs itself, which is asked once', async () => {

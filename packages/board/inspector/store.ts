@@ -470,6 +470,27 @@ export function mirrorOf(state: Pick<State, 'syncs'>, channel: string): ManagedS
 }
 
 /**
+ * Whether a mirror is this handle's to ask for, or to stop. Vercel's board takes that from a person
+ * and refuses a project's own credential, whatever its grants say. That's what a page an app serves
+ * writes with, so a mirror is asked for there from a terminal.
+ */
+export const asksMirrors = (me: Pick<Me, 'principal'>): boolean => !me.principal.startsWith('vercel:project:')
+
+/** A word of a command as a shell takes it: quoted when it holds more than a name does. */
+const word = (text: string) => (/^[\w./:#@-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`)
+
+/**
+ * The command that asks for a channel's mirror from a terminal, as whoever runs it, on the board the
+ * page shows: its team and its name, as the board says them. With no Slack channel named yet, where
+ * its name goes.
+ */
+export function mirrorCommand(discovery: Pick<Discovery, 'team_id' | 'name'> | null, channel: string, slack: string): string {
+  const named = slack.trim().replace(/^#?/, '#')
+  const on = `${discovery?.team_id ? ` --scope ${word(discovery.team_id)}` : ''}${discovery?.name ? ` --name ${word(discovery.name)}` : ''}`
+  return `npx @vercel/board sync ${word(channel)} ${named === '#' ? 'slack/vercel:#<slack-channel>' : word(`slack/vercel:${named}`)}${on}`
+}
+
+/**
  * Each channel's threads among what the page holds, the one last written in first, `limit` of them
  * at most: what a list of channels shows under each, with nothing read for it. A thread whose
  * first message the page doesn't hold, or that was removed, isn't listed.
