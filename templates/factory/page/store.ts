@@ -1028,6 +1028,22 @@ export function itemNamed(state: State, id: string): InboxItemView | undefined {
 }
 
 /**
+ * The message to mark a thread's item unread from, for it to be unread from `from` on: `from`
+ * itself, unless that reply is in the inbox by itself too. An ID names a reply's own item before
+ * its thread's, so the thread's is then marked from the nearest message before `from` that names
+ * it: one with no item of its own, the root at the furthest. What others wrote between the two is
+ * unread again with it.
+ */
+export function unreadAnchor(state: State, item: Pick<InboxItemView, 'reader' | 'thread' | 'message'>, from: string): string {
+  if (item.message !== null) return from
+  const own = new Set(Object.values(state.inbox.items).flatMap((other) => (other.reader === item.reader && other.thread === item.thread && other.message !== null ? [other.message] : [])))
+  if (!own.has(from)) return from
+  const before = (thread(state, item.thread)?.replies ?? []).map((reply) => reply.id)
+  const earlier = before.slice(0, Math.max(before.indexOf(from), 0)).findLast((id) => !own.has(id))
+  return earlier ?? item.thread
+}
+
+/**
  * Where going through an inbox one by one goes next: the unread item after `from` in the unread
  * list, or the list's first when there's no `from`. `from` is an item as it stood when it was
  * shown, so what arrives in it meanwhile moves nothing. Null at the list's end: what's still unread
