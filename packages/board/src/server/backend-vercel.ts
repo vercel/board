@@ -4387,24 +4387,26 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
           return { actors: show(found), cursor, next: from ?? null }
         }
         // Under several who share a handle, or beside someone whose own handle starts as theirs do: one page in
-        // handle order, from a page of each. `next` holds the last actor shown and where each of them is, so a page
-        // costs what it shows, however many profiles are under them.
+        // handle order, from one of the API's pages under each, and the next as one runs out. `next` holds the last
+        // actor shown and where each of them is, so a page reads no more for the profiles there are under them.
         const place = after === undefined ? null : mergedActorsPlace(after)
         // The last actor of a page of this list has a handle that starts as the prefix does.
         if (after !== undefined && !place?.last.handle.startsWith(prefix!.toLowerCase())) throw lost()
         const past = (actor: { id: string; handle: string }) => place === null || inHandleOrder(actor, place.last) > 0
         type Shown = ReturnType<typeof show>[number]
         // Each of them: the profiles of the API's page it is on that are yet to show, the cursor that page was read
-        // with, and the one for the page after it, null when it has none.
+        // with, the one for the page after it, null when it has none, and whether a page before showed some of the
+        // page it reads first.
         const sources = [...new Map(reached.map((source) => [source.under, source])).values()].map(({ under, part }) => {
           const at = place?.at[under]
-          return { under, part, heads: [] as Shown[], read: undefined as string | undefined, next: at === 0 ? null : (at as string | undefined) }
+          return { under, part, heads: [] as Shown[], read: undefined as string | undefined, next: at === 0 ? null : (at as string | undefined), shownPart: place !== null }
         })
         const fill = async (source: (typeof sources)[number]) => {
           while (source.heads.length === 0 && source.next !== null) {
             const from = source.next
+            // Always a whole page of the API's: the page a `next` reads again is then the one it was answered from.
             const read = await api<{ actors: ApiActorView[]; cursor: string | null }>(who, 'GET', path, {
-              query: { under: source.under, prefix: source.part || undefined, limit: String(Math.min(UNDER_AT_ONCE, limit)), cursor: from },
+              query: { under: source.under, prefix: source.part || undefined, limit: String(UNDER_AT_ONCE), cursor: from },
               ...(signal ? { signal } : {}),
             }).catch((error: unknown) => {
               if (from !== undefined && lostCursor(error)) throw lost()
@@ -4412,7 +4414,10 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
             })
             source.read = from
             source.next = read.cursor ?? null
-            source.heads = show(read.actors).filter(past)
+            // Only the page it was on holds actors a page before showed. The ones after it are taken whole, so a
+            // `next` nobody answered, naming a last actor past them all, reads no further than a real one.
+            source.heads = source.shownPart ? show(read.actors).filter(past) : show(read.actors)
+            source.shownPart = false
           }
         }
         // Whoever's own handle starts with the prefix is in the API's list, which is here whole.
