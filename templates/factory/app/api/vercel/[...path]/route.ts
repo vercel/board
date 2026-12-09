@@ -4,8 +4,8 @@ import { answered, asked, profileOf, sameOrigin, sent, target } from "@/lib/forw
 import { asDeployment, credential, isClosed, isOwn } from "@/lib/reach";
 
 // The page's handle talks to Vercel's API through here: the browser holds no credential, and this
-// adds the deployment's own. It's lent for this factory's board alone, and only while Deployment
-// Protection turns strangers away. A write is under the name the person gave ("ada via factory"):
+// adds the deployment's own. It's lent for this factory's board alone, and to say who it is, and
+// only while Deployment Protection turns strangers away. A write is under the name the person gave ("ada via factory"):
 // never none, which is the agent, and never one the agent, its watcher, or the launcher writes under.
 // On your machine with no token of the project's, the credential is your own login, and so is a write.
 

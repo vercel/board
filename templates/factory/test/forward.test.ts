@@ -66,6 +66,10 @@ test("a request is for a board, for the list a handle finds its board in, or for
   // Read, or with more after it, `ensure` is a board's name like any other.
   assert.deepEqual(asked(to("/v1/messageboard/boards/ensure"), "GET"), { for: "board", named: "ensure" });
   assert.deepEqual(asked(to("/v1/messageboard/boards/ensure/messages"), "POST"), { for: "board", named: "ensure" });
+  // Who the credential is: a handle asks the team, to name the sync a message came through. A read, and only that.
+  assert.deepEqual(asked(to("/v1/messageboard/me?teamId=team_1"), "GET"), { for: "self" });
+  assert.equal(asked(to("/v1/messageboard/me"), "POST"), null);
+  assert.equal(asked(to("/v1/messageboard/me/inbox"), "GET"), null);
   // Nothing is made on the list itself, and what isn't under a board is no board's.
   assert.equal(asked(to("/v1/messageboard/boards"), "POST"), null);
   assert.equal(asked(to("/v1/messageboard/channels?teamId=team_1"), "GET"), null);

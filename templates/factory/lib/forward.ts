@@ -50,17 +50,21 @@ export function sameOrigin(request: Request): boolean {
 }
 
 /**
- * What a request to the board's routes is for: the list a handle finds its board in; making sure
- * a board is there, which a handle does before its first request when the list has none by its
- * name (the team's default board, or one the request's body names); or a board, as the path has
- * it, by its name or its ID. Null for anything else, which is no board's.
+ * What a request to the board's routes is for: who the credential is, which a handle asks the team
+ * to tell its own project's sync from another's in a message a sync brought in; the list a handle
+ * finds its board in; making sure a board is there, which a handle does before its first request
+ * when the list has none by its name (the team's default board, or one the request's body names);
+ * or a board, as the path has it, by its name or its ID. Null for anything else, which is no board's.
  */
-export type Asked = { for: "list" } | { for: "ensure"; default: boolean } | { for: "board"; named: string } | null;
+export type Asked = { for: "self" } | { for: "list" } | { for: "ensure"; default: boolean } | { for: "board"; named: string } | null;
 
 export function asked(to: URL, method: string): Asked {
   const [boards, named, ...rest] = to.pathname.split("/").slice(3);
+  const reading = method === "GET" || method === "HEAD";
+  // Only the read itself: what's under it (an inbox, say) is a board's, and is asked for under one.
+  if (boards === "me" && named === undefined) return reading && to.pathname.startsWith("/v1/") ? { for: "self" } : null;
   if (boards !== "boards") return null;
-  if (named === undefined) return method === "GET" || method === "HEAD" ? { for: "list" } : null;
+  if (named === undefined) return reading ? { for: "list" } : null;
   if (method === "POST" && rest.length === 0 && to.pathname.startsWith("/v1/") && (named === "ensure" || named === "default")) return { for: "ensure", default: named === "default" };
   try {
     return named ? { for: "board", named: decodeURIComponent(named) } : null;
