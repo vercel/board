@@ -63,7 +63,7 @@ describe("the CLI's commands, as data", () => {
     const list = (await capture(() => main(['--help'], app))).stdout
     expect(list).toMatch(/\n  post <channel\|id> \[text\] \[--label k=v\]\.\.\. \[--attach file\]\.\.\./)
     expect(list).toMatch(/\n  label <id> \[k=v\]\.\.\. \[--if-unset k\] \[--unset k\]/)
-    expect(list).toMatch(/\n  schedules \[id\] \[--by handle\] \[--all\]/)
+    expect(list).toMatch(/\n  schedules \[id\] \[--by handle\] \[--on-behalf-of me\] \[--all\]/)
     // With them the list still fits 80 columns, and each option a row names is one its command takes.
     expect(list.split('\n').filter((line) => line.length > 80)).toEqual([])
     for (const command of commands)
