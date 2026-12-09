@@ -648,36 +648,39 @@ describe('scheduled messages', () => {
 describe('scheduled messages on behalf of a person', () => {
   const ADA = 'vercel:user:u_ada'
 
-  it("are refused a person's own token, which already writes as them, and a header sent twice", async () => {
+  /** `x-board-profile` for profile `name`, acting for `person`. */
+  const profileFor = (person: string, name = 'triage') => ({ 'x-board-profile': `${name};on-behalf-of="${person}"` })
+
+  it("are refused a person's own profile, since their token already writes as them, and a profile sent twice", async () => {
     const { board, root } = await setup()
     const as = (headers: Record<string, string>) => fresh(board.fetch, 'u_ada', headers)
     for (const path of ['/schedules', '/me']) {
-      const refused = path === '/me' ? await as({ 'x-board-on-behalf-of': ADA })('GET', path) : await as({ 'x-board-on-behalf-of': ADA })('POST', path, { re: root.id, text: 'later', in: '1h' })
+      const refused = path === '/me' ? await as(profileFor(ADA, 'claude'))('GET', path) : await as(profileFor(ADA, 'claude'))('POST', path, { re: root.id, text: 'later', in: '1h' })
       expect([path, refused.status, refused.body.error.code]).toEqual([path, 403, 'on_behalf_of_not_allowed'])
     }
-    // Empty is none.
-    const empty = await as({ 'x-board-on-behalf-of': ' ' })('POST', '/schedules', { re: root.id, text: 'later', in: '1h' })
-    expect([empty.status, empty.body.schedule.onBehalfOf]).toEqual([201, null])
-    // Fetch joins a header sent twice into one value.
+    // A header of that name beside the profile is read by nothing.
+    const beside = await as({ 'x-board-profile': 'claude', 'x-board-on-behalf-of': ADA })('POST', '/schedules', { re: root.id, text: 'later', in: '1h' })
+    expect([beside.status, beside.body.schedule.onBehalfOf]).toEqual([201, null])
+    // Fetch joins a header sent twice into one value, which isn't a profile.
     const headers = new Headers({ authorization: `Bearer ${await deploymentToken('board', PROJECT_ID, 'production')}`, 'content-type': 'application/json' })
-    headers.append('x-board-on-behalf-of', ADA)
-    headers.append('x-board-on-behalf-of', 'vercel:user:u_julian')
+    headers.append('x-board-profile', 'triage')
+    headers.append('x-board-profile', `triage;on-behalf-of="${ADA}"`)
     const twice = await board.fetch(new Request(`${BOARD_URL}/schedules`, { method: 'POST', headers, body: JSON.stringify({ re: root.id, text: 'later', in: '1h' }) }))
-    expect([twice.status, ((await twice.json()) as { error: { code: string } }).error.code]).toEqual([400, 'invalid_on_behalf_of'])
+    expect([twice.status, ((await twice.json()) as { error: { code: string } }).error.code]).toEqual([400, 'invalid_profile'])
     expect((await as({})('GET', '/schedules')).body.schedules.map((made: { onBehalfOf: string | null }) => made.onBehalfOf)).toEqual([null])
   })
 
-  it("are a deployment's to make for a person, and not a workflow's", async () => {
+  it("are a deployment's profile's to make for a person, and not a workflow's", async () => {
     const { board, root, julian } = await setup()
-    const made = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), { 'x-board-on-behalf-of': ADA })('POST', '/schedules', { re: root.id, text: 'check on CI', in: '1h' })
-    expect([made.status, made.body.schedule.onBehalfOf]).toEqual([201, ADA])
+    const made = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), profileFor(ADA))('POST', '/schedules', { re: root.id, text: 'check on CI', in: '1h' })
+    expect([made.status, made.body.schedule.onBehalfOf, made.body.schedule.by.profile]).toEqual([201, ADA, 'triage'])
     expect((await julian('GET', `/schedules`)).body.schedules.map((listed: { onBehalfOf: string | null }) => listed.onBehalfOf)).toEqual([ADA])
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { '*': ['read', 'post'] } })
-    const workflow = await caller(board.fetch, await workflowToken(), { 'x-board-on-behalf-of': ADA })('POST', '/schedules', { re: root.id, text: 'from CI', in: '1h' })
+    const workflow = await caller(board.fetch, await workflowToken(), profileFor(ADA, 'ci'))('POST', '/schedules', { re: root.id, text: 'from CI', in: '1h' })
     expect([workflow.status, workflow.body.error.code]).toEqual([403, 'on_behalf_of_not_allowed'])
-    // Nor a value that isn't a person's ID, from anyone.
-    for (const bad of ['u_ada', 'vercel:project:prj_web:production', 'vercel:user:a+b']) {
-      const shaped = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), { 'x-board-on-behalf-of': bad })('POST', '/schedules', { re: root.id, text: 'later', in: '1h' })
+    // Nor a value that isn't a person's ID in quotes, from anyone.
+    for (const bad of ['triage;on-behalf-of="u_ada"', 'triage;on-behalf-of="vercel:project:prj_web:production"', 'triage;on-behalf-of="vercel:user:a+b"', 'triage;on-behalf-of=""', 'triage;on-behalf-of=ada', 'triage;on-behalf-of']) {
+      const shaped = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), { 'x-board-profile': bad })('POST', '/schedules', { re: root.id, text: 'later', in: '1h' })
       expect([bad, shaped.status, shaped.body.error.code]).toEqual([bad, 400, 'invalid_on_behalf_of'])
     }
     expect((await julian('GET', `/schedules`)).body.schedules).toHaveLength(1)
@@ -696,12 +699,16 @@ describe('scheduled messages on behalf of a person', () => {
     expect((await triage.as('claude', { onBehalfOf: null }).schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(null)
     expect((await triage.as('claude', { onBehalfOf: 'local:user:julian' }).schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe('local:user:julian')
     expect((await board.schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(null)
+    // It's said by a profile: as yourself, there's none to say it.
+    expect(() => board.as(null, { onBehalfOf: ADA })).toThrow(expect.objectContaining({ code: 'invalid_on_behalf_of', origin: 'handle' }))
+    expect(() => triage.as(null)).toThrow(expect.objectContaining({ code: 'invalid_on_behalf_of', origin: 'handle' }))
+    expect(triage.as(null, { onBehalfOf: null })).toBeDefined()
   })
 
   it('list for the person they run for, who may cancel them as themselves where they can post and read', async () => {
     const { board, root } = await setup()
     const forPerson = async (person: string, target: object) =>
-      (await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), { 'x-board-on-behalf-of': person })('POST', '/schedules', { text: 'check in', in: '1h', ...target })).body.schedule.id as string
+      (await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), profileFor(person))('POST', '/schedules', { text: 'check in', in: '1h', ...target })).body.schedule.id as string
     const dev = await forPerson(ADA, { re: root.id })
     const again = await forPerson(ADA, { re: root.id })
     const ops = await forPerson(ADA, { channel: 'ops' })
@@ -725,7 +732,7 @@ describe('scheduled messages on behalf of a person', () => {
 
   it("are found and canceled by their person when an earlier release's fold of the schedules, which drops whom they run for, is cached", async () => {
     const { board, root } = await setup()
-    const made = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), { 'x-board-on-behalf-of': ADA })('POST', '/schedules', { re: root.id, text: 'check in', in: '1h' })
+    const made = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), profileFor(ADA))('POST', '/schedules', { re: root.id, text: 'check in', in: '1h' })
     // What a deployment on the last release caches: its fold, which kept no onBehalfOf, under its reducer's name.
     const session = `board-schedules\u001f${SCHEDULES_SESSION}`
     const events = await board.store.log.read(session)

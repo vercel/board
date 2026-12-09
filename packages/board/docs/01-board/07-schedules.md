@@ -78,15 +78,17 @@ checkIn.onBehalfOf // 'vercel:user:u_ada'
   for from there.
 - **It's a label, never access.** The send still posts as its creator, here
   **triage via deploy-bot**, with the creator's access.
-- **Only a deployment states it.** A person's own credential already writes as
-  them, so a person, a workflow, or a platform user that sends it gets 403
-  `on_behalf_of_not_allowed`. `vb schedule` has no flag for it.
+- **Only a deployment's profile states it,** as a parameter of the profile it
+  writes as: `x-board-profile: triage;on-behalf-of="vercel:user:u_ada"`. A
+  person's own credential already writes as them, so a person's profile or a
+  workflow's that says it gets 403 `on_behalf_of_not_allowed`, and
+  `as(null, { onBehalfOf })` throws. `vb schedule` has no flag for it.
 - **A board that keeps itself checks only its shape,** a person's ID
   (`vercel:user:<id>`, or `local:user:<name>` under `vb serve`), since it keeps
   no list of its team. Vercel's board checks that the person is on the team.
 - **A sandbox states it from the handle.** A policy from
-  `triage.sandboxPolicy()` sets it on each request, and refuses one the sandbox
-  sends itself. See [Sandboxed agents](../03-guides/06-sandboxed-agents.md#what-it-allows).
+  `triage.sandboxPolicy()` puts it in the profile it sets on each request, and
+  the sandbox can't set that header itself, so it can't name anyone else. See [Sandboxed agents](../03-guides/06-sandboxed-agents.md#what-it-allows).
 
 ## Listing and canceling
 

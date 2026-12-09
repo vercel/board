@@ -5,6 +5,7 @@ import { sha256 } from '../client/ids.ts'
 import { IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, RemoteWatcherId, TASK_LABEL, type Attachment, type Author, type Labels, type TaskState } from '../contract/schemas.ts'
 import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { blocksIn } from '../contract/blocks.ts'
+import { formatProfileHeader } from '../contract/profile-header.ts'
 import { mentionsIn, mentionTerm, meTerms, replaceMentions, type MentionMatch } from '../contract/mentions.ts'
 import { actorParts, importedHandle, platformProfile, underPrincipal, type Via } from '../contract/profiles.ts'
 import { VERSION } from '../version.ts'
@@ -359,9 +360,10 @@ const SANDBOX_TASK_ROUTES: readonly SandboxRoute[] = [
  * for the API gets its profile from here, so this is the one place that changes once the API reads
  * the profile header as the protocol has it.
  */
-export function apiProfileHeaders(profile: { name: string; avatar?: string | undefined } | null): Record<string, string> {
+export function apiProfileHeaders(profile: { name: string; avatar?: string | undefined } | null, onBehalfOf: string | null = null): Record<string, string> {
   if (!profile) return {}
-  return { 'x-board-profile': profile.name, ...(profile.avatar?.startsWith('https://') ? { 'x-board-avatar': profile.avatar } : {}) }
+  // The person it acts for goes as the protocol has it, a parameter: an API that doesn't read it ignores it.
+  return { 'x-board-profile': formatProfileHeader({ name: profile.name, onBehalfOf }), ...(profile.avatar?.startsWith('https://') ? { 'x-board-avatar': profile.avatar } : {}) }
 }
 const CLIENT_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 const MESSAGE_ID = /^msg_([0-9a-f-]{36})_([1-9]\d*)$/
@@ -909,9 +911,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     }
     const headers: Record<string, string> = {
       'content-type': 'application/json',
-      ...apiProfileHeaders(who.profile),
+      ...apiProfileHeaders(who.profile, who.onBehalfOf ?? null),
       ...(who.can !== undefined ? { 'x-board-can': who.can } : {}),
-      ...(who.onBehalfOf !== undefined ? { 'x-board-on-behalf-of': who.onBehalfOf } : {}),
     }
     // The API tags what this caller gets, after its channel access filtered it: the credential is this backend's, so the rest of who asks is in its headers.
     const tag = method === 'GET' && TAGGED.test(path) ? JSON.stringify([url.href, headers]) : null
@@ -5185,7 +5186,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const credential = credentials ? await credentials.sandbox(url, token) : token === undefined ? withoutToken(url) : { authorization: `Bearer ${token}` }
       return {
         url,
-        headers: { ...credential, ...apiProfileHeaders(profile), 'x-board-can': can, ...(onBehalfOf !== null ? { 'x-board-on-behalf-of': onBehalfOf } : {}) },
+        headers: { ...credential, ...apiProfileHeaders(profile, onBehalfOf), 'x-board-can': can },
         routes: SANDBOX_ROUTES,
         reads: [`${base}/v1/messageboard/me`],
         under: [

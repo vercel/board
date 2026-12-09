@@ -245,7 +245,7 @@ describe('a board on http()', () => {
     const sent: (string | null)[] = []
     const route = (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init)
-      if (new URL(request.url).pathname.endsWith('/schedules')) sent.push(request.headers.get('x-board-on-behalf-of'))
+      if (new URL(request.url).pathname.endsWith('/schedules')) sent.push(request.headers.get('x-board-profile'))
       return remote.fetch(request)
     }
     const project = board({ backend: http(BOARD_URL, { fetch: bearer(route, () => deploymentToken('v0', 'prj_v0', 'production')) }), url: V0_URL })
@@ -253,7 +253,7 @@ describe('a board on http()', () => {
     const made = await project.as('triage', { onBehalfOf: 'vercel:user:u_ada' }).schedule({ re: root.id }, { text: 'check on CI', in: '1h' })
     expect(made.onBehalfOf).toBe('vercel:user:u_ada')
     await project.as('triage').schedule({ re: root.id }, { text: 'for nobody', in: '1h' })
-    expect(sent).toEqual(['vercel:user:u_ada', null])
+    expect(sent).toEqual(['triage;on-behalf-of="vercel:user:u_ada"', 'triage'])
     expect((await remote.schedules()).map((kept) => kept.onBehalfOf)).toEqual(['vercel:user:u_ada', null])
     // A filter goes on as it is.
     expect((await project.schedules({ onBehalfOf: 'vercel:user:u_ada' })).map((listed) => listed.id)).toEqual([made.id])

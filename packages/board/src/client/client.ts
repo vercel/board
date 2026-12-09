@@ -114,6 +114,11 @@ export type ClientOptions = {
   /** An OIDC token whose audience is the board's URL, or a function returning one. Without one, `fetch` brings the credentials. */
   token?: Resolvable<string>
   profile?: Resolvable<ProfileOption>
+  /**
+   * The person the profile acts for, a deployment's to say (`vercel:user:u_ada`): `x-board-profile`'s
+   * `on-behalf-of`, on every request that names a profile.
+   */
+  onBehalfOf?: string
   /** Extra headers on every request. */
   headers?: Resolvable<Record<string, string>>
   fetch?: typeof fetch
@@ -439,7 +444,7 @@ export function createBoardClient(options: ClientOptions) {
     if (!auth) return out
     if (options.token !== undefined) out.authorization = `Bearer ${await resolve(options.token)}`
     const profile = as !== undefined ? as : options.profile === undefined ? null : await resolve(options.profile)
-    if (profile !== null) out['x-board-profile'] = formatProfileHeader(typeof profile === 'string' ? { name: profile } : profile)
+    if (profile !== null) out['x-board-profile'] = formatProfileHeader({ ...(typeof profile === 'string' ? { name: profile } : profile), onBehalfOf: options.onBehalfOf })
     return out
   }
 

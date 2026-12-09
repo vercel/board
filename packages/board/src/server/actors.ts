@@ -5,7 +5,7 @@ import type { Via } from '../contract/profiles.ts'
 import { parseCan } from './access.ts'
 import type { Claims, Principal } from './auth.ts'
 import { badRequest, HttpError } from './errors.ts'
-import { parseProfileHeader } from '../contract/profile-header.ts'
+import { InvalidOnBehalfOf, parseProfileHeader } from '../contract/profile-header.ts'
 
 /** Agents whose marks the board serves at `/avatars/<name>`, for a caller to pass as an avatar. */
 export const KNOWN_AGENTS = ['fx', 'claude', 'codex', 'grok', 'pi'] as const
@@ -23,7 +23,7 @@ export type ResolvedActor = {
  * credential is.
  */
 export function claimsOf(headers: Headers): Claims {
-  const { profile, avatar } = profileOf(headers.get('x-board-profile'))
+  const { profile, avatar, onBehalfOf } = profileOf(headers.get('x-board-profile'))
   // What clients sent before, which released `vb` still does and which changes no one's identity, is read by
   // nothing: a person's picture (`x-board-avatar`), whom an avatar comes to only through a profile's header
   // now, a coding agent's session (`x-board-session`), which is never kept, and a handle and name
@@ -38,49 +38,38 @@ export function claimsOf(headers: Headers): Claims {
     } catch (error) {
       throw badRequest((error as Error).message, 'invalid_scope')
     }
-  return { profile, avatar, scope, onBehalfOf: onBehalfOf(headers.get('x-board-on-behalf-of')) }
-}
-
-/** The header a deployment that acts for many people names the person it acts for with. */
-export const ON_BEHALF_OF = 'x-board-on-behalf-of'
-
-/**
- * `x-board-on-behalf-of`'s person, checked for shape: null for none, or one that's empty. Fetch
- * joins a header sent twice with `, `, which no person's ID has.
- */
-export function onBehalfOf(header: string | null): string | null {
-  const value = header?.trim() ?? ''
-  if (value === '') return null
-  if (value.includes(',')) throw badRequest(`Send ${ON_BEHALF_OF} once.`, 'invalid_on_behalf_of')
-  return personId(value)
+  return { profile, avatar, scope, onBehalfOf }
 }
 
 /** `value`, when it's a person's principal ID: a 400 `invalid_on_behalf_of` for anything else. */
 export function personId(value: string, origin?: 'handle'): string {
   if (!PersonId.safeParse(value).success)
-    throw new HttpError(400, 'invalid_on_behalf_of', `${ON_BEHALF_OF} is a person's ID, vercel:user:<id>.`, origin ? { origin } : {})
+    throw new HttpError(400, 'invalid_on_behalf_of', `x-board-profile's on-behalf-of is a person's ID in quotes, "vercel:user:<id>".`, origin ? { origin } : {})
   return value
 }
 
 /** Refuses a person it names from a caller that isn't a deployment: a person's own credential already writes as them. */
 export function onBehalfOfFrom(principal: Pick<Principal, 'kind'>, named: string | null): string | null {
   if (named !== null && principal.kind !== 'deployment')
-    throw new HttpError(403, 'on_behalf_of_not_allowed', `Only a deployment states ${ON_BEHALF_OF}: a person's own token already writes as them.`)
+    throw new HttpError(403, 'on_behalf_of_not_allowed', "Only a deployment states on-behalf-of: a person's own token already writes as them.")
   return named
 }
 
-/** `x-board-profile`'s profile and avatar, checked: a 400 for a header that isn't one. */
-function profileOf(header: string | null): { profile: string | null; avatar: string | null } {
-  if (header === null || header.trim() === '') return { profile: null, avatar: null }
+/**
+ * `x-board-profile`'s profile, its avatar, and the person it acts for (`on-behalf-of`), checked: a
+ * 400 for a header that isn't one. A header sent twice, which Fetch joins with `, `, isn't one.
+ */
+function profileOf(header: string | null): { profile: string | null; avatar: string | null; onBehalfOf: string | null } {
+  if (header === null || header.trim() === '') return { profile: null, avatar: null, onBehalfOf: null }
   let parsed: ReturnType<typeof parseProfileHeader>
   try {
     parsed = parseProfileHeader(header)
   } catch (error) {
-    throw badRequest((error as Error).message, 'invalid_profile')
+    throw badRequest((error as Error).message, error instanceof InvalidOnBehalfOf ? 'invalid_on_behalf_of' : 'invalid_profile')
   }
   if (!PROFILE.test(parsed.name)) throw badRequest('profile names start with a letter and use up to 32 letters, numbers, and hyphens', 'invalid_profile')
   if (parsed.avatar !== null && !isAvatarUrl(parsed.avatar)) throw badRequest('avatars must be https URLs (http only on localhost)', 'invalid_profile')
-  return { profile: parsed.name, avatar: parsed.avatar }
+  return { profile: parsed.name, avatar: parsed.avatar, onBehalfOf: parsed.onBehalfOf === null ? null : personId(parsed.onBehalfOf) }
 }
 
 /**

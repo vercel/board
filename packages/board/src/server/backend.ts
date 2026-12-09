@@ -16,7 +16,7 @@ import type { WriteOrigin } from './origin.ts'
  * Who a verified caller is: its principal, with what board()'s `access` lets it do now (its scope
  * included, which only narrows), the author record its writes carry, and the actor it writes as.
  * `onBehalfOf` is the person a deployment that acts for many people says it acts for, as
- * `x-board-on-behalf-of` states it: a label, never access. Absent or null: none.
+ * `x-board-profile`'s `on-behalf-of` states it: a label, never access. Absent or null: none.
  */
 export type Identity = { principal: Granted; author: Author; actor: Actor; onBehalfOf?: string | null }
 
@@ -50,7 +50,7 @@ export type SelfCaller = {
   can?: string
   /**
    * The person on the board's team `as(profile, { onBehalfOf })` acts for (`vercel:user:u_ada`), checked
-   * for shape: a backend elsewhere sends it as `x-board-on-behalf-of`. Absent or null: none.
+   * for shape: a backend elsewhere sends it as the profile's `on-behalf-of`. Absent or null: none.
    */
   onBehalfOf?: string | null
   origin: WriteOrigin

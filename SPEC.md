@@ -426,9 +426,10 @@ The backend picks them; the protocol only says their shape:
   carries a `session`, and another that a profile changes only its own
   messages, and its principal all of them. A `schedules` check, for a run as
   a person with no profile (skipped otherwise, `needs a person's credential`),
-  reads that a schedule with a non-empty `x-board-on-behalf-of` is refused 403
-  `on_behalf_of_not_allowed`, that one with an empty header has
-  `onBehalfOf: null`, and that `onBehalfOf=me` doesn't list it. It exits 1 when a check fails.
+  reads that a schedule whose profile says `on-behalf-of` is refused 403
+  `on_behalf_of_not_allowed`, that one with an `x-board-on-behalf-of` header
+  beside a bare profile has `onBehalfOf: null`, and that `onBehalfOf=me`
+  doesn't list it. It exits 1 when a check fails.
   Vercel's API fails that one until it holds a profile to its own messages,
   and the profile's and `x-board-avatar`'s checks until it reads who writes as the
   protocol has it (`fakeMessageboard({ protocolProfile: true })` in board's tests is it
@@ -770,12 +771,13 @@ await team.createGrant({ principals: [{ kind: 'project', project: 'prj_self', en
     token), or a registration step (its first write records it in
     `actor.seen`).
 - **On behalf of:** a deployment that acts for many people states which person
-  on the board's team a schedule runs for, as `onBehalfOf`
-  (`x-board-on-behalf-of: vercel:user:u_ada`). It's a label its principal
-  vouches for: access never depends on it, and it isn't part of the actor ID.
-  A person's own credential never sends it, since the person is already the
-  creator: a person, a workflow, and a platform user get 403
-  `on_behalf_of_not_allowed`. On a board that keeps itself (`local()`,
+  on the board's team a schedule runs for, as `onBehalfOf`, a parameter of
+  the profile it writes as
+  (`x-board-profile: triage;on-behalf-of="vercel:user:u_ada"`). It's a label
+  its principal vouches for: access never depends on it, and it isn't part of
+  the actor ID. A person's own credential never sends it, since the person is
+  already the creator: a person's profile and a workflow's get 403
+  `on_behalf_of_not_allowed`. It needs a profile, since it's one's parameter. On a board that keeps itself (`local()`,
   `postgres()`), any deployment the board lets in may state it, and so may the
   board's own code, and the value is checked for shape only (a person's
   principal ID, `vercel:user:<id>` or `local:user:<name>`), because such a
@@ -1984,12 +1986,17 @@ in [Tasks](#tasks), a reader's inbox's (`/me/inbox…`) in [Inbox](#inbox), and 
   and nothing is kept per session. `vercel()` sends none.
 - `x-board-can` narrows the token's access for that request (see
   [Authorization](#principals-profiles-actors)). It never widens it.
-- `x-board-on-behalf-of: vercel:user:u_ada` names the person a deployment acts
-  for (see [On behalf of](#principals-profiles-actors)). It's checked on every
-  request that carries it, and only `POST /schedules` keeps it. Empty, or only
-  whitespace, is none. A value that isn't a person's ID, or one with a comma
-  (Fetch joins a header sent twice with `, `), is 400 `invalid_on_behalf_of`;
-  from a caller that isn't a deployment, 403 `on_behalf_of_not_allowed`.
+- `x-board-profile`'s `on-behalf-of` parameter, a string,
+  `triage;on-behalf-of="vercel:user:u_ada"`, names the person a deployment's
+  profile acts for (see [On behalf of](#principals-profiles-actors)). It's
+  checked wherever the profile is, so on every request, and only
+  `POST /schedules` keeps it. One that isn't a string holding a person's ID is
+  400 `invalid_on_behalf_of`; from a caller that isn't a deployment, 403
+  `on_behalf_of_not_allowed`. There is no header of its own: an
+  `x-board-on-behalf-of` is read by nothing. A profile sent twice, which Fetch
+  joins with `, `, is no profile, 400 `invalid_profile`, so a proxy that sets
+  the profile leaves its sandbox no way to name a person. A board from before
+  ignores the parameter, as RFC 8941 says of one it doesn't know.
 
 **Event feed:**
 - Each event is `{ cursor, type, createdAt, payload, message?, actor? }`.
@@ -2054,9 +2061,11 @@ const reply = await team.wait({ re: msg.id, after: msg.id }, { timeout: '30m' })
 - **`as(profile, { can, onBehalfOf })` names the person a handle acts for,**
   by their principal ID: its schedules run for them. Left out, it's the
   handle's own; `null` is nobody. A value that isn't a person's ID fails at
-  once, 400 `invalid_on_behalf_of` (`origin: 'handle'`), before any request.
-  Over `http()` and on `vercel()` its requests carry `x-board-on-behalf-of`;
-  on `local()` the board's own code states it with no kind to check.
+  once, 400 `invalid_on_behalf_of` (`origin: 'handle'`), before any request,
+  as does one on `as(null)`, or inherited by it: it's a parameter of the
+  profile. Over `http()` and on `vercel()` its requests carry it in
+  `x-board-profile`; on `local()` the board's own code states it with no kind
+  to check.
 - **`sandboxPolicy({ profile?, can?, token?, restOfHost? })` hands the board to a
   sandboxed agent:** a Vercel Sandbox network policy (`allow`, a
   structural type: board depends on no sandbox SDK) and the sandbox's `env`
@@ -2089,11 +2098,12 @@ const reply = await team.wait({ re: msg.id, after: msg.id }, { timeout: '30m' })
   says how a sandbox reaches its board (`Backend.sandbox`); a board that keeps
   itself uses its own URL. On `vercel()` the profile goes as
   `apiProfileHeaders` sends it, and `x-board-can` as on any board, which the
-  API holds the sandbox to. Every policy refuses a sandbox's request that
-  carries `x-board-on-behalf-of` itself, by a rule before the routes', and
-  one from a handle with an `onBehalfOf` sets the header on the board's
-  routes: the person comes from the handle, never the sandbox, and
-  `sandboxPolicy()` takes no option for it. The OIDC token in it is the function's, which
+  API holds the sandbox to. A policy from a handle with an `onBehalfOf` puts
+  the person in the profile it sets (`fixer;on-behalf-of="vercel:user:u_ada"`),
+  and one from a handle with none sets the profile alone: the person comes
+  from the handle, never the sandbox, and `sandboxPolicy()` takes no option
+  for it. A sandbox can't state a person, because it can't set
+  `x-board-profile`: every policy sets it, and a second one is refused. The OIDC token in it is the function's, which
   lives two hours and is handed out for the first part of them: a caller
   updates the policy before it dies.
 - **`board()` with no backend is the team's board in Vercel's API,** the one
@@ -3664,8 +3674,8 @@ vb schedule cancel s12              # ada answered: nothing automatic, whoever r
   way. It keeps posting after the token that created it expires; cancel it to
   stop it.
 - **On behalf of:** a deployment that acts for many people states which person
-  a schedule runs for (`as(profile, { onBehalfOf })`, or
-  `x-board-on-behalf-of`), and the schedule keeps it as `onBehalfOf`, null
+  a schedule runs for (`as(profile, { onBehalfOf })`, or the profile's
+  `on-behalf-of`), and the schedule keeps it as `onBehalfOf`, null
   when it names no one. Each send carries it as it is,
   `schedule: { id, n, onBehalfOf }`, which `vb read` marks
   `scheduled s12 on behalf of ada`. It's a label: the send still posts as the

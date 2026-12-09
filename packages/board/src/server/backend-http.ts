@@ -118,10 +118,9 @@ export function createHttp(url: string | undefined, options: HttpOptions, enviro
       fetch: doFetch,
       profile: profile !== undefined ? profile : () => environment?.profile() ?? null,
       // A handle `as(profile, { can })` narrowed: the board it uses holds it to that, as it does a sandbox.
-      // One `as(profile, { onBehalfOf })` gave a person says so to it, beside.
-      ...(can !== undefined || onBehalfOf !== undefined
-        ? { headers: { ...(can !== undefined ? { 'x-board-can': can } : {}), ...(onBehalfOf !== undefined ? { 'x-board-on-behalf-of': onBehalfOf } : {}) } }
-        : {}),
+      ...(can !== undefined ? { headers: { 'x-board-can': can } } : {}),
+      // One `as(profile, { onBehalfOf })` gave a person says so in its profile.
+      ...(onBehalfOf !== undefined ? { onBehalfOf } : {}),
     })
 
   const own = sdk(null)
@@ -284,7 +283,7 @@ export function createHttp(url: string | undefined, options: HttpOptions, enviro
     settlesMentions: true,
     async sandbox({ profile, can, token, onBehalfOf }: SandboxInput): Promise<SandboxReach> {
       const credential = environment ? await environment.sandbox(remote, token) : token === undefined ? withoutToken(remote) : { authorization: `Bearer ${token}` }
-      return { url: remote, headers: { ...credential, 'x-board-profile': formatProfileHeader(profile), 'x-board-can': can, ...(onBehalfOf !== null ? { 'x-board-on-behalf-of': onBehalfOf } : {}) }, routes: PROTOCOL_ROUTES }
+      return { url: remote, headers: { ...credential, 'x-board-profile': formatProfileHeader({ ...profile, onBehalfOf }), 'x-board-can': can }, routes: PROTOCOL_ROUTES }
     },
     bind(next: BoardBinding) {
       if (binding) throw new Error('http: this backend already serves a board: create one http() per board()')

@@ -96,7 +96,8 @@ read throws `invalid_scope`.
 With `onBehalfOf`, a person's ID (`'vercel:user:u_ada'`), the schedules the
 handle makes [run for that person](../01-board/07-schedules.md#on-behalf-of-a-person),
 and so does a sandbox from its `sandboxPolicy()`. Left out, it's the handle's
-own; `null` is nobody. One that isn't a person's ID throws
+own; `null` is nobody. It's a parameter of the profile, so `as(null)` takes
+none. One that isn't a person's ID, or one on `as(null)`, throws
 `invalid_on_behalf_of` before any request.
 
 ```ts

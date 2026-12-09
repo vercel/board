@@ -17,8 +17,8 @@ export type Claims = {
   /** `x-board-can`: what it narrows itself to, `dev/=read,post`. It only narrows. */
   scope: string | null
   /**
-   * `x-board-on-behalf-of`: the person on the board's team a deployment that acts for many people
-   * says it acts for (`vercel:user:u_ada`), checked for shape only. A label it vouches for, never access.
+   * `x-board-profile`'s `on-behalf-of`: the person on the board's team a deployment's profile acts
+   * for (`vercel:user:u_ada`), checked for shape only. A label it vouches for, never access.
    */
   onBehalfOf: string | null
 }

@@ -980,7 +980,7 @@ export type ScheduleView = {
   author: ActorView
   /**
    * The person on the board's team it runs for (`vercel:user:u_ada`), which a deployment that acts
-   * for many people states as `x-board-on-behalf-of`: a label its creator vouches for, never access.
+   * for many people states in its profile, `x-board-profile`'s `on-behalf-of`: a label its creator vouches for, never access.
    * Null when it states none.
    */
   onBehalfOf: string | null

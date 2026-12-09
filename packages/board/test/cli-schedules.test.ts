@@ -70,7 +70,7 @@ describe('cli schedules', () => {
       // A deployment that acts for many people, as its agent triage, for ada.
       const deployBot = await deploymentToken('deploy-bot', 'prj_deploy', 'production', { audience: board })
       const schedule = async (text: string, when: object, person?: string) => {
-        const headers = { authorization: `Bearer ${deployBot}`, 'content-type': 'application/json', 'x-board-profile': 'triage', ...(person ? { 'x-board-on-behalf-of': person } : {}) }
+        const headers = { authorization: `Bearer ${deployBot}`, 'content-type': 'application/json', 'x-board-profile': person ? `triage;on-behalf-of="${person}"` : 'triage' }
         const response = await fetch(`${board}/schedules`, { method: 'POST', headers, body: JSON.stringify({ re: root, text, ...when }) })
         expect(response.status).toBe(201)
         return ((await response.json()) as { schedule: { id: string } }).schedule.id

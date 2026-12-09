@@ -10,7 +10,7 @@ import type { Watcher } from './watcher.ts'
 import { HttpError } from './errors.ts'
 import { canText, compileAccess, InvalidCan, parseCan, type Can } from './access.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
-import { ON_BEHALF_OF, personId } from './actors.ts'
+import { personId } from './actors.ts'
 import { boardPolicy, canHeader, PROTOCOL_ROUTES, withoutToken, type SandboxInput, type SandboxPolicy, type SandboxPolicyOptions, type SandboxReach } from './sandbox.ts'
 
 /**
@@ -368,7 +368,7 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     const url = ownUrl()
     if (url === null) throw new HttpError(400, 'no_url', "A sandbox reaches this board at its URL, and it doesn't know it yet.", { hint: 'Pass board({ url }).', origin: 'handle' })
     const credential = runtime.sandbox ? await runtime.sandbox(url, token) : token === undefined ? withoutToken(url) : { authorization: `Bearer ${token}` }
-    return { url, headers: { ...credential, 'x-board-profile': formatProfileHeader(profile), 'x-board-can': can, ...(onBehalfOf !== null ? { [ON_BEHALF_OF]: onBehalfOf } : {}) }, routes: PROTOCOL_ROUTES }
+    return { url, headers: { ...credential, 'x-board-profile': formatProfileHeader({ ...profile, onBehalfOf }), 'x-board-can': can }, routes: PROTOCOL_ROUTES }
   }
 
   /** `can`'s header text, read as the board reads one: a 400 `invalid_scope` for one it doesn't. */
@@ -484,6 +484,9 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
       const can = options.can === undefined ? held : within(held, canOf(options.can))
       // Left out, the handle's own; null, nobody.
       const onBehalfOf = options.onBehalfOf === undefined ? ('self' in caller ? (caller.onBehalfOf ?? null) : null) : options.onBehalfOf === null ? null : personOf(options.onBehalfOf)
+      // It's a parameter of the profile, which a handle as yourself has none of.
+      if (onBehalfOf !== null && profile === null)
+        throw new BoardError('invalid_on_behalf_of', "onBehalfOf is said by a profile, and as(null) names none: pass the profile that acts for them, as('triage', { onBehalfOf }).", 400, { origin: 'handle' })
       return handleOf(profileCaller(profile, can, onBehalfOf), null, stop)
     }
 

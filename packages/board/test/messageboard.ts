@@ -5,7 +5,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { fakeGrants, GrantRefused, type Role, type Who } from './messageboard-grants.ts'
 import { importedHandle, userIdOf } from '../src/contract/profiles.ts'
-import { parseProfileHeader } from '../src/contract/profile-header.ts'
+import { InvalidOnBehalfOf, parseProfileHeader } from '../src/contract/profile-header.ts'
 import { compileAccess, parseCan } from '../src/server/access.ts'
 import { findBlocks } from '../src/contract/blocks.ts'
 import { mentionedActors } from '../src/contract/mentions.ts'
@@ -35,7 +35,7 @@ type Actor = {
   can?: Record<string, 'all' | string[]>
   /** It sent an `x-board-can` the API holds it to: never its principal's integration, so no watchers or sync's records. */
   narrowed?: true
-  /** The person on the team a project says it acts for, `x-board-on-behalf-of`: what a schedule it makes runs for. */
+  /** The person on the team a project's profile says it acts for, `x-board-profile`'s `on-behalf-of`: what a schedule it makes runs for. */
   onBehalfOf?: string
 }
 type Message = {
@@ -236,18 +236,23 @@ function actorOf(request: Request, tokens: Record<string, string> = {}, protocol
     avatar: request.headers.get('x-board-avatar') ?? undefined,
     session: request.headers.get('x-board-session') ?? undefined,
   }
+  let onBehalfOf: string | null = null
+  const profileHeader = request.headers.get('x-board-profile')
   if (protocol) {
     // What released clients still send, read by nothing: an avatar comes with a profile's header, and no session is kept.
     avatar = undefined
     session = undefined
-    const header = request.headers.get('x-board-profile')
-    if (header !== null) {
-      try {
-        const parsed = parseProfileHeader(header)
-        ;({ name, avatar } = { name: parsed.name, avatar: parsed.avatar ?? undefined })
-      } catch (error) {
-        throw new Refused(400, 'invalid_profile', (error as Error).message)
-      }
+  }
+  // The API reads the header as an Item, and a value with neither `;` nor a quote as the bare name; its avatar
+  // from `x-board-avatar` until it reads the protocol's, and the person a profile acts for from `on-behalf-of`.
+  if (profileHeader !== null && (protocol || /[;"]/.test(profileHeader))) {
+    try {
+      const parsed = parseProfileHeader(profileHeader)
+      name = parsed.name
+      onBehalfOf = parsed.onBehalfOf
+      if (protocol) avatar = parsed.avatar ?? undefined
+    } catch (error) {
+      throw new Refused(400, error instanceof InvalidOnBehalfOf ? 'invalid_on_behalf_of' : 'invalid_profile', (error as Error).message)
     }
   }
   // A proxy that holds the credential narrows it.
@@ -260,12 +265,11 @@ function actorOf(request: Request, tokens: Record<string, string> = {}, protocol
       throw new Refused(400, 'invalid_scope', (error as Error).message)
     }
   }
-  // The API reads it as Node gives it, each value apart: a header sent twice is two, which Fetch joins with `, `.
-  const onBehalfOf = request.headers.get('x-board-on-behalf-of')?.trim() ?? ''
-  if (onBehalfOf.includes(',')) throw new Refused(400, 'invalid_on_behalf_of', 'Send x-board-on-behalf-of once.')
-  if (onBehalfOf !== '' && !/^(vercel|local):user:[^\s,+\]]+$/.test(onBehalfOf)) throw new Refused(400, 'invalid_on_behalf_of', "x-board-on-behalf-of is a person's ID, vercel:user:<id>.")
-  if (onBehalfOf !== '' && principal.type !== 'project')
-    throw new Refused(403, 'on_behalf_of_not_allowed', "Only a deployment states x-board-on-behalf-of: a person's own token already writes as them.")
+  // A separate x-board-on-behalf-of header is read by nothing.
+  if (onBehalfOf !== null && !/^(vercel|local):user:[^\s,+\]"\\]+$/.test(onBehalfOf))
+    throw new Refused(400, 'invalid_on_behalf_of', `x-board-profile's on-behalf-of is a person's ID in quotes, "vercel:user:<id>".`)
+  if (onBehalfOf !== null && principal.type !== 'project')
+    throw new Refused(403, 'on_behalf_of_not_allowed', "Only a deployment states on-behalf-of: a person's own token already writes as them.")
   const base = principalId(principal)
   return {
     id: name ? `${base}+${name.toLowerCase()}` : base,
@@ -273,7 +277,7 @@ function actorOf(request: Request, tokens: Record<string, string> = {}, protocol
     ...(name ? { profile: { name, ...(avatar ? { avatar } : {}) } } : {}),
     ...(session ? { session } : {}),
     ...(can ? { can, narrowed: true as const } : {}),
-    ...(onBehalfOf !== '' ? { onBehalfOf } : {}),
+    ...(onBehalfOf !== null ? { onBehalfOf } : {}),
   }
 }
 
@@ -2129,7 +2133,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     // Whom it runs for is a person on the team, whom the API checks it knows.
     const person = actor.onBehalfOf?.startsWith('vercel:user:') ? actor.onBehalfOf.slice('vercel:user:'.length) : undefined
     if (actor.onBehalfOf !== undefined && (person === undefined || !Object.hasOwn(shared.directory.members, person)))
-      throw new Refused(400, 'invalid_on_behalf_of', `x-board-on-behalf-of names a person on the team: ${actor.onBehalfOf} isn't one.`)
+      throw new Refused(400, 'invalid_on_behalf_of', `on-behalf-of names a person on the team: ${actor.onBehalfOf} isn't one.`)
     const made: Schedule = {
       id: `sch_${randomUUID()}`,
       channelId,

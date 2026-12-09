@@ -88,7 +88,7 @@ export type SandboxReach = {
 
 /**
  * What a backend gets to say how a sandbox reaches its board. `onBehalfOf` is the person the handle
- * acts for, which each request states as `x-board-on-behalf-of`, or null for nobody.
+ * acts for, which each request states in `x-board-profile` as its `on-behalf-of`, or null for nobody.
  */
 export type SandboxInput = { profile: { name: string; avatar?: string }; can: string; token: string | undefined; onBehalfOf: string | null }
 
@@ -192,8 +192,6 @@ export function boardPolicy(reach: SandboxReach, { restOfHost }: Pick<SandboxPol
         // Deployment Protection's own: a cookie that lets anyone past it, which the sandbox could carry off.
         { match: { queryString: [{ key: { regex: `^${caseless('x-vercel-set-bypass-cookie')}$` } }] }, ...refused('not a board route') },
         { match: { headers: [{ key: { exact: 'x-vercel-set-bypass-cookie' } }] }, ...refused('not a board route') },
-        // Whom the sandbox acts for is the policy's to state, and only the policy's: one it sends itself never reaches the board.
-        { match: { headers: [{ key: { exact: 'x-board-on-behalf-of' } }] }, ...refused('not a board route') },
         ...routeRules(prefix, reach.routes, scoped, transform),
         ...(reach.under ?? []).flatMap(({ path, routes }) => routeRules(pathPattern(path), routes, scoped, transform)),
         ...(reach.reads ?? []).map((path) => ({ match: scoped({ path: { exact: path }, method: ['GET'] }), transform })),
