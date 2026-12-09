@@ -1252,6 +1252,42 @@ const CHECKS: Check[] = [
   },
   {
     group: 'core',
+    // The same two paths every run, there and back: a board keeps every channel, and a run leaves one behind.
+    name: 'renames a channel with what is in it, and back',
+    run: async (ctx) => {
+      needRoot(ctx)
+      const from = `${ctx.channel}/rename`
+      const to = `${ctx.channel}/renamed`
+      const paths = async () => (await everyChannel(ctx.board, from)).map((channel) => channel.path)
+      // A run that stopped between its two renames left the channel at `to`: back first.
+      const left = await paths()
+      if (left.includes(to)) {
+        if (left.includes(from)) throw new Skip(`${from} and ${to} are both channels here, so this has no free path to rename to`)
+        await ctx.board.renameChannel(to, from)
+      }
+      const root = await ctx.board.post(from, { text: 'conformance: a thread that moves with its channel', labels: ctx.labels, noSync: true })
+      ctx.posted.push(root.id)
+      const mine = async (channel: string) => show((await ctx.board.threads({ channel, label: ctx.labels })).threads.map((thread) => [thread.message.id, thread.message.channel]))
+      try {
+        const renamed = await ctx.board.renameChannel(from, to)
+        same(renamed.channel.path, to, "the renamed channel's path")
+        same(await mine(to), show([[root.id, to]]), `this run's threads in ${to}`)
+        same(await mine(from), show([]), `this run's threads in ${from}, which names no channel now`)
+        same((await ctx.board.thread(root.id)).message.channel, to, "the thread's channel, read by its ID")
+        const now = await paths()
+        check(now.includes(to) && !now.includes(from), `the channels should have ${to} and not ${from}, got ${show(now)}`)
+        await rejects(ctx.board.renameChannel(from, `${from}/again`), 404, 'channel_not_found', "renaming a channel that isn't there")
+        await rejects(ctx.board.renameChannel(to, ctx.channel), 409, 'channel_exists', "renaming to another channel's path")
+        await rejects(ctx.board.renameChannel(to, 'Not A Channel'), 400, 'invalid_request', 'renaming to a malformed path')
+      } finally {
+        // Back, whatever failed: the next run starts from `from`.
+        await ctx.board.renameChannel(to, from).catch(() => {})
+      }
+      same(await mine(from), show([[root.id, from]]), `this run's threads, back in ${from}`)
+    },
+  },
+  {
+    group: 'core',
     name: 'answers 404 for an ID that names nothing',
     run: async (ctx) => {
       await rejects(ctx.board.thread(`no-such-message-${ctx.labels.conformance}`), 404, 'message_not_found', 'reading a message that was never posted')

@@ -747,6 +747,7 @@ teamId, visibility }` as Vercel's API lists it.
 ```text
 vb channels [prefix] [--limit N] [--after <next>]
 vb channels create <channel> [--private]
+vb channels rename <channel> <name>
 ```
 
 A page of the board's channels, grouped by path prefix, each with its thread
@@ -799,6 +800,39 @@ created g8  --everyone  security/=none
 
 With `--json`, it prints `{ channel, outcome }`, where `outcome` is `created`
 or `unchanged`, and with `--private`, the `grants` it made.
+
+`rename` gives a channel another path, with every thread and message in it.
+They read under the new path, each with the ID and the version it had, and the
+old path names no channel: a post there makes a new one. It needs `manage` at
+both paths.
+
+```text
+$ vb channels rename ada/notes channels/notes
+renamed ada/notes to channels/notes
+$ vb channels
+channels/
+  channels/notes  1 thread · 1 message · last #2
+  channels/pinned  0 threads · 0 messages
+```
+
+Grants, follows, watchers, sync, and schedules that start threads name a path
+and stay where they are: see [Channels](../01-board/04-messages.md#channels).
+A channel that isn't there and a path that's taken say so:
+
+```text
+$ vb channels rename ada/notes channels/elsewhere
+error: Couldn't find channel ada/notes.
+
+  See the channels:
+    vb channels
+$ vb channels rename channels/notes channels/pinned
+error: Can't rename channels/notes. channels/pinned is a channel already.
+
+  See the channels:
+    vb channels
+```
+
+With `--json`, it prints `{ channel, outcome }`, where `outcome` is `renamed`.
 
 ### actors
 

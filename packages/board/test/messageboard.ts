@@ -2818,6 +2818,17 @@ function fakeBoard(shared: Shared, boardId: string) {
       tokenMayIn(actor, 'read', typeof body.name === 'string' ? body.name : '')
       return { channel: makeChannel(body.name) }
     }
+    if (method === 'PATCH' && (found = /^\/channels\/([^/]+)$/.exec(rest))) {
+      // A channel's new name, to a caller who manages it under the one it has and under the one it gets: what's in it is kept by its ID.
+      const channel = channelAt(decodeURIComponent(found[1]!))
+      if (!mayRead(actor, channel.id)) throw new Refused(404, 'channel_not_found')
+      const { name } = body
+      if (typeof name !== 'string' || name.length > 80 || !CHANNEL.test(name)) throw new Refused(400, 'invalid_channel_name')
+      for (const at of [channel.name, name]) if (!mayIn(actor, 'manage', at)) throw new Refused(403, 'forbidden', `You may not manage ${at}.`)
+      if (channels.some((c) => c.name === name)) throw new Refused(409, 'channel_name_taken')
+      channel.name = name
+      return { channel }
+    }
     if (version === 1 && (rest === '/me/inbox' || rest.startsWith('/me/inbox/'))) return inboxRoute(method, rest, url, body, actor, signal)
     const granted = access.route(method, rest, whoOf(actor), actor.id, body, url)
     if (granted !== undefined) return granted

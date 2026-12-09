@@ -294,7 +294,7 @@ added up, and shows each request only what the request may read.
 | `react` | add and remove reactions | `read` |
 | `label` | set and unset labels, including labels on a post; make a thread a task; claim a task, and renew, release, complete, or fail what you hold | `read` |
 | `sync` | have the board [sync the channel](../02-sync/05-managed.md) with a source; speak for platform users there, and say where its threads sync, through [sync's routes](../04-reference/03-http.md#syncs-routes); in every channel, the board's own inbox | `read` |
-| `manage` | cancel anyone's schedule there; assign, hold, reopen, and cancel anyone's task there; in every channel, source reads | everything |
+| `manage` | cancel anyone's schedule there; assign, hold, reopen, and cancel anyone's task there; rename the channel, with `manage` at its new path too; in every channel, source reads | everything |
 
 - **Tasks need no permission of their own.** `['read', 'post', 'label']`
   makes, claims, and works tasks, and changes the ones it made, with its

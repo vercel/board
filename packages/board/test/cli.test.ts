@@ -605,6 +605,35 @@ describe('cli', () => {
     expect((await vb(['channels'])).stdout).not.toContain('Made Early')
   })
 
+  it('renames a channel with what is in it, and says what stopped it when it can’t', async () => {
+    const root = (await vb(['post', 'renamed/before', 'the plan'])).stdout.trim()
+    await vb(['channels', 'create', 'renamed/taken'])
+    expect(await vb(['channels', 'rename', 'renamed/before', 'renamed/after'])).toEqual({ code: 0, stdout: 'renamed renamed/before to renamed/after\n', stderr: '' })
+    // Its thread reads under the new path, and nothing is left at the old one.
+    expect((await vb(['read', 'renamed/after'])).stdout).toContain(`#${root}`)
+    expect(JSON.parse((await vb(['channels', 'renamed/', '--json'])).stdout).channels.map((c: { path: string }) => c.path)).toEqual(['renamed/after', 'renamed/taken'])
+    const again = await vb(['channels', 'rename', 'renamed/after', 'renamed/again', '--json'])
+    expect([again.code, JSON.parse(again.stdout)]).toEqual([0, { channel: { path: 'renamed/again', lastIndex: Number(root), messages: 1, threads: 1 }, outcome: 'renamed' }])
+
+    // No channel there, a path that's taken, and a path that isn't one: each says which, and what to run.
+    expect(await vb(['channels', 'rename', 'renamed/before', 'renamed/elsewhere'])).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: "error: Couldn't find channel renamed/before.\n\n  See the channels:\n    vb channels\n",
+    })
+    expect(await vb(['channels', 'rename', 'renamed/again', 'renamed/taken'])).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: "error: Can't rename renamed/again. renamed/taken is a channel already.\n\n  See the channels:\n    vb channels\n",
+    })
+    expect(await vb(['channels', 'rename', 'renamed/again', 'Not A Path'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: Can't rename renamed\/again\.\n/) })
+    const refused = await vb(['channels', 'rename', 'renamed/before', 'renamed/elsewhere', '--json'])
+    expect([refused.code, JSON.parse(refused.stderr || refused.stdout)]).toMatchObject([1, { status: 'error', reason: 'channel_not_found', message: "Couldn't find channel renamed/before.", next: [{ command: 'vb channels' }] }])
+    expect(await vb(['channels', 'rename', 'renamed/again'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: Missing renamed\/again's new path/) })
+    expect(await vb(['channels', 'rename'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: Missing the channel to rename/) })
+    expect(await vb(['channels', 'rename', 'a', 'b', 'c'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: channels rename takes a channel and its new path: c is one too many\./) })
+  })
+
   // Some forty CLI runs: past the harness's 20s whenever the runner is busy.
   it('reads a channel as thread summaries, counting threads, and says so when the channel does not exist', async () => {
     const first = (await vb(['post', 'open-work', 'flaky test in ci\nsecond line', '--label', 'state=open'])).stdout.trim()

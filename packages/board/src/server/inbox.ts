@@ -4,7 +4,7 @@ import type { Protocol } from '../api/protocol.ts'
 import { INBOX_LIMIT_DEFAULT, INBOX_LOOK_MAX, type FollowView, type InboxChange, type InboxEventView, type InboxItemView, type InboxReason } from '../api/routes.ts'
 import { followingSession, readersContract, readerSession, type ReaderEvent } from '../contract/contract.ts'
 import type { BoardEvent } from '../contract/events.ts'
-import type { Message } from '../contract/folds.ts'
+import { channelOfPost, pathNow, type Message } from '../contract/folds.ts'
 import { mentionedActors, mentionTerm } from '../contract/mentions.ts'
 import { own, setOwn } from '../contract/own.ts'
 import { actorsReducer, channelsReducer } from '../contract/reducers.ts'
@@ -112,9 +112,14 @@ const withReasons = (reasons: readonly InboxReason[], more: readonly InboxReason
 
 const readerReducer = reducer({
   contract: readersContract,
-  name: 'board.reader.v5',
+  // v6 folds `channel.renamed`: a snapshot an older deployment made may have passed one by.
+  name: 'board.reader.v6',
   initialState: { items: {} } as ReaderState,
 }).fold((state, event) => {
+  if (event.type === 'channel.renamed') {
+    for (const item of Object.values(state.items)) if (item.channel === event.payload.from) item.channel = event.payload.to
+    return state
+  }
   if (!event.type.startsWith('item.')) return state
   const { payload } = event as Extract<ReaderEvent, { type: `item.${string}` }>
   const { items } = state
@@ -266,8 +271,11 @@ export function createInbox(options: { store?: A2Store | undefined }) {
     }
   }
 
-  /** Where the board's log is now. */
-  const head = async () => (await board().session.state(channelsReducer)).index
+  /** Where the board's log is now, with its channels and every rename of one up to there. */
+  const head = async () => {
+    const { index, state } = await board().session.state(channelsReducer)
+    return { end: index, channels: state }
+  }
 
   /**
    * What an inbox is filled by: what any token of its actor may read as the board has it now,
@@ -332,7 +340,7 @@ export function createInbox(options: { store?: A2Store | undefined }) {
     let access: Access | null | undefined
     for (;;) {
       signal?.throwIfAborted()
-      const end = await head()
+      const { end, channels } = await head()
       const { state, index: said } = await mine.state(followingReducer)
       const from = said === 0 ? await begins(me) : state.taken
       // A follow holds from where the log was gone through to, so a first request that settles says where it starts.
@@ -350,6 +358,8 @@ export function createInbox(options: { store?: A2Store | undefined }) {
       const followed = new Map<number, boolean>()
       const follows = (root: number) => followed.get(root) ?? own(state.threads, String(root)) !== undefined
       const brought = new Set<number>()
+      /** The channels this stretch brought something in, each by the path it had then. */
+      const broughtIn = new Set<string>()
       const arrive = async (post: Arrival) => {
         arriving.push({
           type: 'item.arrived',
@@ -357,9 +367,25 @@ export function createInbox(options: { store?: A2Store | undefined }) {
           payload: { reader: me, thread: post.thread, message: null, channel: post.channel, arrived: post.arrived, reasons: post.reasons, at: post.at },
         })
         brought.add(post.thread)
+        broughtIn.add(post.channel)
+        holds?.add(post.channel)
       }
       /** Their own post read their item for its thread up to itself, where there is one. */
       let items: ReaderState['items'] | undefined
+      /** The paths the reader has an item in, as this goes: read once a rename is come to. */
+      let holds: Set<string> | undefined
+      /**
+       * A rename moves the reader's items with their channel, in the order the log has it. Only one
+       * of a channel they have an item in is written to their inbox: its index is their cursor, and
+       * says nothing of a channel that was never theirs.
+       */
+      const renamed = async (at: number, from: string, to: string) => {
+        items ??= (await inbox.state(readerReducer)).state.items
+        holds ??= new Set([...Object.values(items).map((item) => item.channel), ...broughtIn])
+        if (!holds.delete(from)) return
+        holds.add(to)
+        arriving.push({ type: 'channel.renamed', id: await idempotentId('board-renamed', me, String(at)), payload: { reader: me, from, to } })
+      }
       const readThrough = async (root: number, at: number) => {
         items ??= (await inbox.state(readerReducer)).state.items
         const item = own(items, keyOf({ thread: root, message: null }))
@@ -378,9 +404,13 @@ export function createInbox(options: { store?: A2Store | undefined }) {
       }
 
       for (const event of events) {
+        if (event.type === 'channel.renamed') await renamed(event.index, event.payload.from, event.payload.to)
         if (event.type !== 'message.posted') continue
         const { payload, index: at } = event as BoardEvent<'message.posted'>
         const root = payload.re ?? at
+        // Where it was written, by the path that channel had then, and by the one it has now: a rename since is in the log after it.
+        const channel = channelOfPost(channels, payload.channel, payload.re, at)
+        const now = pathNow(channels, channel, at)
         const when = new Date(event.createdAt).getTime()
         if (payload.by.actor === me) {
           followed.set(root, true)
@@ -393,7 +423,8 @@ export function createInbox(options: { store?: A2Store | undefined }) {
           [
             ...(mentionedActors(payload.text).includes(me) ? (['mention'] as const) : []),
             ...(follows(root) ? (['thread'] as const) : []),
-            ...(Object.keys(state.channels).some((channel) => covers(channel, payload.channel)) ? (['channel'] as const) : []),
+            // A follow names a path: it covers what was written in the channel that had it then.
+            ...(Object.keys(state.channels).some((followed) => covers(followed, channel)) ? (['channel'] as const) : []),
           ],
         )
         if (reasons.length === 0) continue
@@ -401,11 +432,11 @@ export function createInbox(options: { store?: A2Store | undefined }) {
         if (access === undefined) access = await accessOf(identity)
         // No token of its actor may do anything here any more: nothing is taken in for this request, and nothing passed over.
         if (access === null) return
-        if (!access.readable(payload.channel)) {
+        if (!access.readable(now)) {
           passed = true
           continue
         }
-        await arrive({ thread: root, arrived: at, channel: payload.channel, reasons, at: when })
+        await arrive({ thread: root, arrived: at, channel, reasons, at: when })
         if (reasons.includes('mention')) await mentioned(root, at, when)
       }
 
@@ -453,7 +484,8 @@ export function createInbox(options: { store?: A2Store | undefined }) {
     await reads.ensure(item.unread.at(-1) ?? item.message ?? item.thread)
     const [{ threads }, alone] = await Promise.all([reads.tables.threads({ re: item.thread }, { limit: 1 }), item.message === null ? null : reads.message(item.message)])
     const summary = threads[0]
-    if (!summary) return null
+    // By where its thread is now: a channel renamed since its reader last asked is read by its new path.
+    if (!summary || !identity.principal.access.readable(summary.root.channel)) return null
     const last = item.message === null ? (summary.last ?? summary.root) : alone
     if (!last) return null
     if (!known.actors || [summary.root, last].some((message) => !own(known.actors!.byId, message.by.actor))) known.actors = await actorsNow()
@@ -611,7 +643,7 @@ export function createInbox(options: { store?: A2Store | undefined }) {
       if (first.events.length > 0 || first.full || Date.now() >= deadline) return { events: first.events, cursor: ref(cursor) }
       // Held for the first change: an event in the session, a post on the board that may be the caller's, or a snooze of theirs running out.
       const changed = session.stream({ startAfter: cursor })[Symbol.asyncIterator]()
-      const posted = board().session.stream({ startAfter: await head() })[Symbol.asyncIterator]()
+      const posted = board().session.stream({ startAfter: (await head()).end })[Symbol.asyncIterator]()
       let next: Promise<unknown> | null = null
       let posting: Promise<unknown> | null = null
       try {
@@ -680,7 +712,7 @@ export function createInbox(options: { store?: A2Store | undefined }) {
     async mark(identity: Identity, { id, unread }: Protocol['markInboxItem']['input'], signal: AbortSignal): Promise<Protocol['markInboxItem']['output']> {
       const { reads } = board()
       // Where the board is before this takes it in: what's read is what was there by then, and nothing written since.
-      const end = await head()
+      const { end } = await head()
       await takeIn(identity, signal)
       const found = await readable(identity, id, signal)
       const item = await itemOf(identity, found)

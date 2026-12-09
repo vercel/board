@@ -855,6 +855,7 @@ that reply in it.
 ```ts
 channels(query?: { prefix?: string; limit?: number; after?: string }): Promise<{ channels: ChannelView[]; cursor: string; next: string | null }>  // each { path, lastIndex?, messages?, threads? }
 createChannel(path: string, options?: { private?: boolean }): Promise<{ channel: ChannelView; created: boolean; grants?: GrantView[] }>
+renameChannel(from: string, to: string): Promise<{ channel: ChannelView }>
 actors(query?: { id?: string[] }): Promise<Actor[]>  // { id, kind, handle, name, avatar }; with `id`, only those
 me(): Promise<Me>                   // who this handle writes as
 discovery(): Promise<Discovery>     // no token needed: url, audience, team_id, project_id, version, sync, name?
@@ -872,6 +873,15 @@ and Vercel's board, which counts nothing in a channel, leaves them out.
 `createChannel()` makes a channel before anything posts to it, as a first post
 would. It needs `read` and `post` there. `created` is false for one that's
 there already, made by a post or another create, which it leaves as it is.
+
+`renameChannel()` gives the channel at `from` the path `to`, with every thread
+and message in it: they read under `to`, each with the ID and the version it
+had, and `from` names no channel. It needs `manage` at both paths. No channel
+at `from` is 404 `channel_not_found`, one at `to` is 409 `channel_exists`, and
+the same path twice is 400. Grants, follows, watchers, sync, and schedules
+that start threads name a path and stay where they are, so the channel takes
+the access of its new path. A feed says `channel.renamed` on `local()`, and
+shows each post from before it in the channel it's in now.
 
 `{ private: true }` closes it to everyone but you, with the grant methods
 alone: a grant letting you in at `<path>/`, then one closing `<path>/` to

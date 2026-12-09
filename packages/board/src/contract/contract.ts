@@ -406,6 +406,8 @@ export const readersContract = contract({
      * request starts there.
      */
     'log.taken': z.object({ reader: Reader, through: At }),
+    /** (server) The board renamed a channel `reader` has an item in: each of their items in `from` is in `to` from here on. */
+    'channel.renamed': z.object({ reader: Reader, from: ChannelPath, to: ChannelPath }),
     /**
      * (server) Message `arrived` reached `reader`, in the thread rooted at `thread`, for `reasons`:
      * the item is there, unread, and no longer snoozed. `at` is when it was written.

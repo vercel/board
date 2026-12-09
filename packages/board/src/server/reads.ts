@@ -103,6 +103,11 @@ export function createReads(tables: MessageTables, session: BoardSession, projec
       await ensure(index, signal)
       return tables.messagesAt(ids, index)
     },
+    /** The channel each of `ids` is in once the tables have applied `index`: a rename moves a message without changing it. */
+    async channelsOf(ids: readonly number[], index: number, signal?: AbortSignal): Promise<Map<number, string>> {
+      await ensure(index, signal)
+      return tables.channelsOf(ids)
+    },
     /** By event ID, as of the whole log: an ID doesn't say how far to wait. */
     async byEventId(eventId: string, signal?: AbortSignal): Promise<Message | null> {
       await ensure(undefined, signal)

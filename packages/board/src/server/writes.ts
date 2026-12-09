@@ -882,13 +882,42 @@ export async function writeChannel(ctx: WriteContext, input: { identity: Identit
   ]
   const made = await whileHeadMoves<{ found: Channel } | { rows: Awaited<ReturnType<typeof appendIfLast>> }>(async () => {
     const { state, index } = await ctx.session.state(channelsReducer, { through: 'latest' })
-    const found = own(state, input.path)
+    const found = own(state.byPath, input.path)
     // Only while nothing has landed since it looked: a post or a create in between makes it look again.
     return found ? { found } : { rows: await appendIfLast(ctx.session, index, events) }
   })
   if ('found' in made) return { channel: made.found, created: false }
   await untilApplied(ctx, made.rows)
   return { channel: { path: input.path, lastIndex: 0, messages: 0, threads: 0 }, created: true }
+}
+
+/**
+ * A channel under another path, with everything in it. It needs `manage` where the channel is and
+ * where it goes, refused alike whether either is there: who manages both may know. Only a channel
+ * that's there is renamed (404 `channel_not_found`), and only to a path no channel has (409
+ * `channel_exists`). Grants name paths, and stay where they are: the channel takes the access of
+ * its new path.
+ */
+export async function writeRename(ctx: WriteContext, input: { identity: Identity; from: string; to: string }): Promise<{ channel: Channel }> {
+  const { access } = input.identity.principal
+  authorize(access, 'manage', input.from)
+  authorize(access, 'manage', input.to)
+  if (input.from === input.to) throw badRequest(`${input.from} is already its path`)
+  const seen = seenFor(input.identity, (await ctx.session.state(actorsReducer)).state)
+  const events: Events = [
+    ...(seen ? [seen] : []),
+    { type: 'channel.renamed', payload: { from: input.from, to: input.to, by: input.identity.author } },
+  ]
+  const { channel, rows } = await whileHeadMoves(async () => {
+    const { state, index } = await ctx.session.state(channelsReducer, { through: 'latest' })
+    const found = own(state.byPath, input.from)
+    if (!found) throw new HttpError(404, 'channel_not_found', `no channel ${input.from}`)
+    if (own(state.byPath, input.to)) throw new HttpError(409, 'channel_exists', `${input.to} is a channel already`)
+    // Only while nothing has landed since it looked: a post in the channel, or a channel made at its new path.
+    return { channel: { ...found, path: input.to }, rows: await appendIfLast(ctx.session, index, events) }
+  })
+  await untilApplied(ctx, rows)
+  return { channel }
 }
 
 /** The batch, only while `index` is still the session's last: A2's conditional append. */

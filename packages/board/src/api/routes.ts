@@ -853,6 +853,8 @@ export const ReactBody = z.object({ emoji: Emoji, remove: z.boolean().optional()
  * is told, never handed an open one.
  */
 export const CreateChannelBody = z.strictObject({ path: ChannelPath })
+/** A channel and the path it goes to. Both are in the body: a path holds slashes, so it's never part of a route's. */
+export const RenameChannelBody = z.strictObject({ from: ChannelPath, to: ChannelPath })
 /** At most this many labels in a label write's `if`. */
 export const LABEL_CONDITIONS_MAX = 16
 
@@ -1429,6 +1431,11 @@ export const routes = {
   channels: { method: 'GET', path: '/channels', query: ChannelsQuery },
   /** Makes a channel before anything posts to it: needs `read` and `post` there. One that's there already is left as it is. */
   createChannel: { method: 'POST', path: '/channels', body: CreateChannelBody },
+  /**
+   * Gives a channel another path, with everything in it: needs `manage` where it is and where it goes. Grants
+   * name paths and stay where they are, so the channel takes the access of its new path.
+   */
+  renameChannel: { method: 'POST', path: '/channels/rename', body: RenameChannelBody },
   actors: { method: 'GET', path: '/actors', query: ActorsQuery },
   /** One channel's messages across its threads: the newest, or those after one of its cursors. */
   channelMessages: { method: 'GET', path: '/messages', query: ChannelMessagesQuery },

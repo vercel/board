@@ -32,7 +32,7 @@ import { compileWatcher, createWatchers, ID, registrantSession } from './watch.t
 import { ack, pull, pullInbox, type QueueSession } from './registered.ts'
 import { createRegistry, storedPrincipal, type SyncEntrySpec } from './registry.ts'
 import { METHODS } from './routing.ts'
-import { authorizeMessage, authorizeOwn, authorizePost, blindText, trusted, writeAttach, writeChannel, writeDelete, writeEdit, writeLabels, writeLinks, writePost, writeReaction, writeRoots, landedBatch, deploymentIdentity, landedFor, type Identity, type WriteContext } from './writes.ts'
+import { authorizeMessage, authorizeOwn, authorizePost, blindText, trusted, writeAttach, writeChannel, writeDelete, writeEdit, writeLabels, writeLinks, writePost, writeReaction, writeRename, writeRoots, landedBatch, deploymentIdentity, landedFor, type Identity, type WriteContext } from './writes.ts'
 import { SYNC_ACTOR, type WriteOrigin } from './origin.ts'
 import { derivedId, isKeyIdOf } from '../client/ids.ts'
 import { DroppedError, MIDDLEWARE_ACTOR } from './middleware.ts'
@@ -360,7 +360,7 @@ function build(options: A2Options, binding: BoardBinding) {
   async function readable(filter: MessageFilter, access: Access): Promise<{ filter: MessageFilter; through: number }> {
     if (access.readsAll) return { filter, through: Number.POSITIVE_INFINITY }
     const { state, index } = await session.state(channelsReducer)
-    return { filter: readableFilter(filter, Object.keys(state), access), through: index }
+    return { filter: readableFilter(filter, Object.keys(state.byPath), access), through: index }
   }
 
   /** Who wrote, was mentioned by actor ID (`@[actor-id]`), or reacted in the channels `access` reads, a page at a time. */
@@ -513,7 +513,7 @@ function build(options: A2Options, binding: BoardBinding) {
       const { principal } = (await identityOf(caller))
       const { state, index } = await session.state(channelsReducer)
       // By path, and a page after the last path of the one before it.
-      const listed = Object.values(state)
+      const listed = Object.values(state.byPath)
         .filter((channel) => principal.access.readable(channel.path) && (prefix === undefined || channel.path.startsWith(prefix)) && (after === undefined || channel.path > after))
         .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
       const channels = listed.slice(0, limit)
@@ -521,6 +521,9 @@ function build(options: A2Options, binding: BoardBinding) {
     },
     async createChannel(caller, { path }) {
       return writeChannel(writes, { identity: await identityOf(caller), path })
+    },
+    async renameChannel(caller, { from, to }) {
+      return writeRename(writes, { identity: await identityOf(caller), from, to })
     },
     async actors(caller, { id: only }) {
       const { principal, actor } = (await identityOf(caller))
