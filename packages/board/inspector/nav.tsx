@@ -237,3 +237,17 @@ export function route(path: string, pages: readonly Page[] = []): Route {
     return { view: 'settings', section: (section ?? 'access') as Section, open: rest.join('/') || null }
   return { view: 'missing' }
 }
+
+/**
+ * Where a link from before goes now: `/t/12` is the thread pane over the activity view, a sync
+ * entry's inbox is in settings, and settings opens on a section. Null for a path that isn't one of
+ * those, and for a page of your own: its path is its own, whatever was there before.
+ */
+export function oldLink(path: string, pages: readonly Page[] = []): string | null {
+  if (route(path, pages).view === 'page') return null
+  const thread = /^\/t\/(\d+)$/.exec(path)
+  if (thread) return `/activity?thread=${thread[1]}`
+  const inbox = /^\/inbox\/(.+)$/.exec(path)
+  if (inbox) return `/settings/sync/${inbox[1]}`
+  return path === '/settings' ? '/settings/access' : null
+}

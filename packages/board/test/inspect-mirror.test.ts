@@ -75,6 +75,44 @@ describe('a channel mirrored in Slack', () => {
     expect((await team.syncs()).filter((left) => left.state !== 'paused')).toEqual([])
   })
 
+  it('stays stopped, and stays asked for, when a read of the syncs from before answers after', async () => {
+    const { page, team, mirror } = await load('vercel')
+    await page.mirror('web', '#acme-web')
+    await page.loadSyncs()
+    const asked = mirror('web')!
+    /** The board's next answer to a read of the syncs, held until `answer` is called: what it says is from when it was asked. */
+    const real = team.syncs.bind(team)
+    const hold = () => {
+      let answer!: () => void
+      const held = new Promise<void>((resolve) => (answer = resolve))
+      read.mockImplementationOnce(async () => {
+        const then = await real()
+        await held
+        return then
+      })
+      return answer
+    }
+    const read = vi.spyOn(team, 'syncs')
+
+    // Read while the mirror waits, answered once it was taken back: the page doesn't bring it back.
+    let answer = hold()
+    let reading = page.loadSyncs()
+    await page.unmirror(asked.id)
+    expect(mirror('web')).toBeUndefined()
+    answer()
+    await reading
+    expect(mirror('web')).toBeUndefined()
+
+    // Read while there's none, answered once one was asked for: the page doesn't lose it.
+    answer = hold()
+    reading = page.loadSyncs()
+    await page.mirror('web', '#acme-web')
+    expect(mirror('web')).toMatchObject({ state: 'pending' })
+    answer()
+    await reading
+    expect(mirror('web')).toMatchObject({ state: 'pending' })
+  })
+
   it('is never offered on a board that runs no syncs itself, which is asked once', async () => {
     const { page, team, mirror } = await load('local')
     const read = vi.spyOn(team, 'syncs')
