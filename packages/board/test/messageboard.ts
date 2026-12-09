@@ -2002,7 +2002,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         (states === null || states.includes(live(t.task!))) &&
         labels.every(([key, value]) => Object.hasOwn(wears(t), key) && (value === undefined || wears(t)[key] === value)) &&
         (query('owner') === null || t.task!.owner === query('owner')) &&
-        (query('for') === null || t.task!.for === query('for')) &&
+        (query('for') === null || (t.task!.for !== null && isOrUnder(query('for')!, t.task!.for))) &&
         (needs === null || t.task!.needs.includes(needs)),
     )
     return {

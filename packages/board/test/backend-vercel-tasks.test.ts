@@ -1089,6 +1089,20 @@ describe("vercel()'s tasks", () => {
     expect((await julian.tasks.list({ channel: 'nowhere' })).tasks).toEqual([])
   })
 
+  it("lists what's for an agent with what's for the profiles under it, by its ID or its handle, and what's for one of those alone by its handle in full", async () => {
+    const api = fakeMessageboard()
+    const julian = handleOn(api)
+    // A profile is someone once it writes, and so is the one above it.
+    await julian.as('fixer/1').post('queue', 'on it')
+    const { task: agents } = await julian.tasks.create('queue', { text: 'for the fixer', for: `${JULIAN}+fixer` })
+    const { task: sessions } = await julian.tasks.create('queue', { text: 'for a session of it', for: `${JULIAN}+fixer/1` })
+    await julian.tasks.create('queue', { text: 'for an agent whose name only starts like it', for: `${JULIAN}+fixers` })
+    await julian.tasks.create('queue', { text: 'for anyone' })
+    const ids = async (who: string) => (await julian.tasks.list({ channel: 'queue', for: who })).tasks.map((task) => task.message.id)
+    for (const agent of [`${JULIAN}+fixer`, 'julian/fixer']) expect(await ids(agent), agent).toEqual([agents.id, sessions.id])
+    for (const session of [`${JULIAN}+fixer/1`, 'julian/fixer/1']) expect(await ids(session), session).toEqual([sessions.id])
+  })
+
   it("claims the next ready task there: another owner's only when from names them by ID, under a prefix, as far as the API looks", async () => {
     const api = fakeMessageboard()
     const julian = handleOn(api)
