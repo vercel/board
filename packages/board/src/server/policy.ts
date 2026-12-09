@@ -1,6 +1,6 @@
 import { compileAccess, parseCan, PERMISSIONS, type Access, type Level, type Permission } from './access.ts'
 import { explainGrants } from './grants.ts'
-import { resolveActor } from './actors.ts'
+import { onBehalfOfFrom, resolveActor } from './actors.ts'
 import {
   createAuthority,
   fromTokens,
@@ -197,8 +197,9 @@ export function createPolicy(options: PolicyOptions, keeps: boolean, serving: ((
       const found = await principalOf(request)
       const { claims } = request
       const principal = claims.scope === null ? found : { ...found, scope: claims.scope }
+      const onBehalfOf = onBehalfOfFrom(principal, claims.onBehalfOf)
       const { author, actor } = resolveActor(principal, claims)
-      return { principal: { ...principal, access: await authority.grant(principal) }, author, actor }
+      return { principal: { ...principal, access: await authority.grant(principal) }, author, actor, onBehalfOf }
     },
     explain,
     /** What a stored principal (a schedule's creator, a watcher's registrant) may do now: null once nothing, or once it was made with a board token. */

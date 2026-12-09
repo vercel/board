@@ -4170,6 +4170,34 @@ describe('vercel()', () => {
     expect((await pong.schedules({ all: true })).find((s) => s.id === done.id)).toMatchObject({ state: 'done', next: null, sent: 1 })
   })
 
+  it('schedules for the person a handle acts for, which each send carries, and lists them for that person by `me`', async () => {
+    const api = fakeMessageboard()
+    const pong = handleOn(api, 'project:prj_pong:production')
+    const root = await pong.post('pings', { text: 'root' })
+    const made = await pong.as('triage', { onBehalfOf: 'vercel:user:u_ada' }).schedule({ re: root.id }, { text: 'check in', in: '1h' })
+    const plain = await pong.as('triage').schedule({ re: root.id }, { text: 'for nobody', in: '1h' })
+    // The API kept whom it runs for, which only the header told it.
+    expect([api.schedules.get(made.id)!.onBehalfOf, api.schedules.get(plain.id)!.onBehalfOf]).toEqual(['vercel:user:u_ada', undefined])
+    expect([made.onBehalfOf, plain.onBehalfOf]).toEqual(['vercel:user:u_ada', null])
+    const sent = api.send(made.id)
+    api.send(plain.id)
+    expect((await pong.thread(root.id)).replies.map((reply) => [reply.id === sent, reply.schedule])).toEqual([
+      [true, { id: made.id, n: 0, onBehalfOf: 'vercel:user:u_ada' }],
+      [false, { id: plain.id, n: 0 }],
+    ])
+    // `me` goes to the API as it is, which knows who it is.
+    const asked: (string | null)[] = []
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/schedules')) asked.push(url.searchParams.get('onBehalfOf'))
+      return as(api, 'user:u_ada')(input, init)
+    }
+    const ada = board({ backend: vercel({ team: 'team_test', api: API, fetch, files: api.files }) })
+    expect((await ada.schedules({ onBehalfOf: 'me', all: true })).map((s) => s.id)).toEqual([made.id])
+    expect(asked).toEqual(['me'])
+    expect((await ada.cancelSchedule(made.id)).schedule.onBehalfOf).toBe('vercel:user:u_ada')
+  })
+
   it("lists the caller's own schedules without paging through everyone else's", async () => {
     const api = fakeMessageboard()
     const pong = handleOn(api, 'project:prj_pong:production')

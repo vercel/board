@@ -15,7 +15,7 @@ export type Via = WriteSource | { kind: 'middleware' } | { kind: 'engine' }
 export type WriteOrigin = {
   via?: Via
   respond?: (text: string) => Promise<void>
-  schedule?: { id: number; n: number }
+  schedule?: { id: number; n: number; onBehalfOf?: string }
 }
 
 /**

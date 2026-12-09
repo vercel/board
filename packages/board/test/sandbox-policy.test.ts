@@ -5,6 +5,7 @@ import { vercel } from '../src/backend-vercel/index.default.ts'
 import type { SandboxMatcher, SandboxPolicy, SandboxPolicyOptions, SandboxRule } from '../src/server/sandbox.ts'
 import { BOARD_URL, deploymentToken, PROJECT_ID, testBoard } from './harness.ts'
 import { as, fakeMessageboard, VERCELS_SYNC } from './messageboard.ts'
+import { fakeQueue } from './queue.ts'
 
 /**
  * A sandbox's network, as Vercel Sandbox's proxy runs `policy`: a host it doesn't allow is refused,
@@ -66,6 +67,50 @@ describe("sandboxPolicy() on a board this deployment keeps", () => {
     await expect(agent.post('ops', 'not here')).rejects.toMatchObject({ status: 403 })
     // Its own profile, whatever it asks for: the policy sets the header.
     expect((await agent.as('claude').post('dev', 'as claude?')).by.profile).toBe('fixer')
+  })
+
+  it('schedules for the person its handle acts for, and every send says so', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production')
+    const queue = fakeQueue()
+    const team = testBoard({ url: BOARD_URL, scheduler: queue.scheduler })
+    const token = await deploymentToken('board', PROJECT_ID, 'production', { audience: BOARD_URL })
+    const policy = await team.as('fixer', { onBehalfOf: 'vercel:user:u_ada' }).sandboxPolicy({ token })
+    const agent = board({ backend: http(policy.env.BOARD_URL, { fetch: sandboxNetwork(policy, team.fetch).fetch }) }).as(null)
+    const root = await agent.post('dev', 'the build is red')
+    const schedule = await agent.schedule({ re: root.id }, { text: 'check on CI', at: new Date().toISOString() })
+    expect(schedule.onBehalfOf).toBe('vercel:user:u_ada')
+    expect((await team.schedules()).map((listed) => listed.onBehalfOf)).toEqual(['vercel:user:u_ada'])
+    const replies = async () => (await team.thread(root.id)).replies
+    for (const giveUp = performance.now() + 3_000; (await replies()).length < 1 && performance.now() < giveUp; ) {
+      await queue.fire()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    expect((await replies()).map((reply) => [reply.text, reply.schedule])).toEqual([['check on CI', { id: schedule.id, n: 0, onBehalfOf: 'vercel:user:u_ada' }]])
+  })
+
+  it('refuses whom a sandbox says it acts for itself, whatever the handle says, and states no one for a handle that names none', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production')
+    const queue = fakeQueue()
+    const team = testBoard({ url: BOARD_URL, scheduler: queue.scheduler })
+    const token = await deploymentToken('board', PROJECT_ID, 'production', { audience: BOARD_URL })
+    const root = await team.post('dev', 'the build is red')
+    const body = JSON.stringify({ re: root.id, text: 'check on CI', in: '1h' })
+    for (const handle of [team.as('fixer', { onBehalfOf: 'vercel:user:u_ada' }), team.as('fixer')]) {
+      const network = sandboxNetwork(await handle.sandboxPolicy({ token }), team.fetch)
+      const schedule = (headers: Record<string, string> = {}) =>
+        network.fetch('http://board.test/api/board/schedules', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body })
+      // The proxy answers it, so the board never hears it: any case of the key, any value, empty too.
+      for (const [key, value] of [['x-board-on-behalf-of', 'vercel:user:u_julian'], ['X-Board-On-Behalf-Of', 'vercel:user:u_ada'], ['x-BOARD-on-behalf-of', '']] as const) {
+        const answer = await schedule({ [key]: value })
+        expect([key, value, answer.status, await answer.json()]).toEqual([key, value, 403, { error: { code: 'forbidden', message: 'not a board route' } }])
+      }
+      expect(await team.schedules()).toEqual([])
+      // Without it, whom the policy states.
+      const made = await schedule()
+      expect(made.status).toBe(201)
+      await team.cancelSchedule((await made.json()).schedule.id)
+    }
+    expect((await team.schedules({ all: true })).map((made) => made.onBehalfOf)).toEqual(['vercel:user:u_ada', null])
   })
 
   it("withholds what outlasts or outreaches the policy, refuses the rest of the board's host, and reaches no other", async () => {

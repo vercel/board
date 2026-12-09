@@ -35,6 +35,8 @@ type Actor = {
   can?: Record<string, 'all' | string[]>
   /** It sent an `x-board-can` the API holds it to: never its principal's integration, so no watchers or sync's records. */
   narrowed?: true
+  /** The person on the team a project says it acts for, `x-board-on-behalf-of`: what a schedule it makes runs for. */
+  onBehalfOf?: string
 }
 type Message = {
   id: string
@@ -53,7 +55,7 @@ type Message = {
   /** Its post's place in its channel's feed, which a channel cursor counts. */
   feedSequence: number
   attachments?: { id: string; name: string; type: string; size: number }[]
-  schedule?: { id: string; n: number }
+  schedule?: { id: string; n: number; onBehalfOf?: string }
   /** An import's sync key, and where it is on its platform. */
   from?: string
   origin?: Record<string, unknown>
@@ -91,6 +93,8 @@ type Schedule = {
   canceled?: { by?: Actor; at: number; reason: 'canceled' | 'revoked' | 'disabled' }
   createdAt: number
   createdBy: Actor
+  /** The person on the team it runs for, as its creator stated it. */
+  onBehalfOf?: string
   revision: number
 }
 type Attachment = { id: string; boardId: string; name: string; type: string; size: number; sha256: string; state: 'pending' | 'ready'; messageId?: string; createdAt: number; createdBy: Actor }
@@ -256,6 +260,12 @@ function actorOf(request: Request, tokens: Record<string, string> = {}, protocol
       throw new Refused(400, 'invalid_scope', (error as Error).message)
     }
   }
+  // The API reads it as Node gives it, each value apart: a header sent twice is two, which Fetch joins with `, `.
+  const onBehalfOf = request.headers.get('x-board-on-behalf-of')?.trim() ?? ''
+  if (onBehalfOf.includes(',')) throw new Refused(400, 'invalid_on_behalf_of', 'Send x-board-on-behalf-of once.')
+  if (onBehalfOf !== '' && !/^(vercel|local):user:[^\s,+\]]+$/.test(onBehalfOf)) throw new Refused(400, 'invalid_on_behalf_of', "x-board-on-behalf-of is a person's ID, vercel:user:<id>.")
+  if (onBehalfOf !== '' && principal.type !== 'project')
+    throw new Refused(403, 'on_behalf_of_not_allowed', "Only a deployment states x-board-on-behalf-of: a person's own token already writes as them.")
   const base = principalId(principal)
   return {
     id: name ? `${base}+${name.toLowerCase()}` : base,
@@ -263,6 +273,7 @@ function actorOf(request: Request, tokens: Record<string, string> = {}, protocol
     ...(name ? { profile: { name, ...(avatar ? { avatar } : {}) } } : {}),
     ...(session ? { session } : {}),
     ...(can ? { can, narrowed: true as const } : {}),
+    ...(onBehalfOf !== '' ? { onBehalfOf } : {}),
   }
 }
 
@@ -728,7 +739,7 @@ function fakeBoard(shared: Shared, boardId: string) {
   }
 
   /** `uploader` is who must have uploaded its files: the caller, which for an import is the sync's project, not the platform user it posts as. */
-  function post(actor: Actor, thread: Thread, body: { text: string; replyTo?: number; clientId?: string; labels?: Record<string, string>; attachments?: string[]; schedule?: { id: string; n: number }; after?: number; noSync?: boolean }, uploader: Actor = actor) {
+  function post(actor: Actor, thread: Thread, body: { text: string; replyTo?: number; clientId?: string; labels?: Record<string, string>; attachments?: string[]; schedule?: { id: string; n: number; onBehalfOf?: string }; after?: number; noSync?: boolean }, uploader: Actor = actor) {
     tokenMay(actor, 'post', thread.channelId)
     // A reply's precondition, checked with the post: the thread's newest is still the one it names.
     if (body.after !== undefined && (!Number.isInteger(body.after) || body.after < 1 || body.after > thread.messageCount)) throw new Refused(400, 'invalid_after')
@@ -2115,6 +2126,10 @@ function fakeBoard(shared: Shared, boardId: string) {
     const stops = [body.until, body.times].filter((stop) => stop !== undefined).length
     if (stops > 1 || (stops > 0 && body.every === undefined)) throw invalid()
     const channelId = body.threadId !== undefined ? threadAt(body.threadId).channelId : channelAt(body.channelId).id
+    // Whom it runs for is a person on the team, whom the API checks it knows.
+    const person = actor.onBehalfOf?.startsWith('vercel:user:') ? actor.onBehalfOf.slice('vercel:user:'.length) : undefined
+    if (actor.onBehalfOf !== undefined && (person === undefined || !Object.hasOwn(shared.directory.members, person)))
+      throw new Refused(400, 'invalid_on_behalf_of', `x-board-on-behalf-of names a person on the team: ${actor.onBehalfOf} isn't one.`)
     const made: Schedule = {
       id: `sch_${randomUUID()}`,
       channelId,
@@ -2131,6 +2146,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       state: 'pending',
       createdAt: now(),
       createdBy: actor,
+      ...(actor.onBehalfOf !== undefined ? { onBehalfOf: actor.onBehalfOf } : {}),
       revision: 1,
     }
     schedules.set(made.id, made)
@@ -2143,7 +2159,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     const due = schedules.get(id)
     if (!due || due.state !== 'pending') throw new Error(`schedule ${id} has nothing due`)
     const n = due.sent
-    const body = { text: due.text, schedule: { id, n }, ...(due.noSync ? { noSync: true } : {}) }
+    const body = { text: due.text, schedule: { id, n, ...(due.onBehalfOf !== undefined ? { onBehalfOf: due.onBehalfOf } : {}) }, ...(due.noSync ? { noSync: true } : {}) }
     let message: Message
     if (due.threadId !== undefined) message = post(due.createdBy, threadAt(due.threadId), body)
     else {
@@ -2239,13 +2255,17 @@ function fakeBoard(shared: Shared, boardId: string) {
       const named = query('channel') === undefined ? undefined : channelRead(url, actor)!.id
       const state = query('state')
       const createdBy = query('createdBy')
+      // `me` is the caller, a person: without one, it names no one.
+      const forWhom = query('onBehalfOf')
+      const onBehalfOf = forWhom === 'me' ? (actor.principal.type === 'user' ? `vercel:user:${actor.principal.userId}` : null) : forWhom
       const listed = [...schedules.values()].sort((a, b) => a.createdAt - b.createdAt)
       const matches = (s: Schedule) =>
         (state === undefined || s.state === state) &&
         (query('channelId') === undefined || s.channelId === query('channelId')) &&
         (named === undefined || s.channelId === named) &&
         (query('threadId') === undefined || s.threadId === query('threadId')) &&
-        (createdBy === undefined || s.createdBy.id === createdBy || principalId(s.createdBy.principal) === createdBy)
+        (createdBy === undefined || s.createdBy.id === createdBy || principalId(s.createdBy.principal) === createdBy) &&
+        (onBehalfOf === undefined || s.onBehalfOf === onBehalfOf)
       // It reads on past the schedules a filter leaves out until its page is full, up to a bound, so a page can still come back short with a cursor to the rest.
       let at = Number(url.searchParams.get('cursor') ?? 0)
       const bound = Math.min(listed.length, at + 6)
@@ -2256,7 +2276,10 @@ function fakeBoard(shared: Shared, boardId: string) {
     if ((found = /^\/schedules\/([^/]+)\/cancel$/.exec(rest)) && method === 'POST') {
       const target = schedules.get(decodeURIComponent(found[1]!))
       if (!target) throw new Refused(404, 'schedule_not_found')
-      if (!owns(actor, target.createdBy)) throw new Refused(403, 'schedule_not_owned')
+      // The person it runs for, as themselves, where they may post and read, may cancel it too.
+      const runsFor =
+        actor.principal.type === 'user' && !actor.profile && target.onBehalfOf === `vercel:user:${actor.principal.userId}` && may(actor, 'post', target.channelId) && may(actor, 'read', target.channelId)
+      if (!owns(actor, target.createdBy) && !runsFor) throw new Refused(403, 'schedule_not_owned', 'Only its creator, or the person it runs for, may cancel this schedule.')
       if (target.state !== 'pending') return { schedule: showSchedule(target), canceled: false }
       Object.assign(target, { state: 'canceled', nextAt: null, canceled: { by: actor, at: now(), reason: 'canceled' }, revision: target.revision + 1 })
       return { schedule: showSchedule(target), canceled: true }

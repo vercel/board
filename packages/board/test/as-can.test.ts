@@ -87,6 +87,17 @@ describe('as(profile, { can }) on a board this deployment keeps', () => {
     const team = testBoard()
     expect(() => team.as('fixer', { can: 'dev/=fly' })).toThrow(expect.objectContaining({ code: 'invalid_scope' }))
   })
+
+  it("refuses an onBehalfOf that isn't a person's ID before it sends anything", () => {
+    let sent = 0
+    const team = board({ backend: vercel({ team: 'team_test', api: API, fetch: (async () => (sent++, new Response('{}'))) as typeof fetch }) })
+    for (const bad of ['ada', 'vercel:project:prj_web:production', 'vercel:user:u_ada+claude', 'vercel:user:u_ada, vercel:user:u_jb', 'vercel:user:'])
+      expect(() => team.as('fixer', { onBehalfOf: bad }), bad).toThrow(expect.objectContaining({ code: 'invalid_on_behalf_of', status: 400, origin: 'handle' }))
+    expect(sent).toBe(0)
+    // A person's ID on Vercel's board, and one under vb serve's issuer.
+    team.as('fixer', { onBehalfOf: 'vercel:user:u_ada' })
+    team.as('fixer', { onBehalfOf: 'local:user:ada' })
+  })
 })
 
 describe('as(profile, { can }) on a board over HTTP', () => {

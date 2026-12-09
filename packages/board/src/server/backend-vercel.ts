@@ -119,8 +119,8 @@ type ApiMessage = {
   noSync?: boolean
   links?: { url: string; message?: string | null; snapshot?: Link['snapshot']; unavailable?: string | null }[]
   attachments?: Attachment[]
-  /** Set when a schedule posted it: which schedule, and which of its sends, from 0. */
-  schedule?: { id: string; n: number }
+  /** Set when a schedule posted it: which schedule, which of its sends, from 0, and whom it runs for, when it says. */
+  schedule?: { id: string; n: number; onBehalfOf?: string }
   /** On a root whose thread is a task. */
   task?: ApiTask
 }
@@ -148,6 +148,8 @@ type ApiSchedule = {
   canceled?: { by?: ApiActor; at: number; reason: 'canceled' | 'revoked' | 'disabled' }
   createdAt: number
   createdBy: ApiActor
+  /** The person on the team its creator acts for, as it stated it. */
+  onBehalfOf?: string
 }
 /** A file on the board: `messageId` once a post carries it. */
 type ApiAttachment = Attachment & { boardId: string; sha256: string; state: 'pending' | 'ready'; messageId?: string }
@@ -282,7 +284,7 @@ export type VercelEnvironment = {
 }
 
 /** Who a call to the API is: the profile it writes as, and the `can` a handle's `as()` narrowed it to, sent as `x-board-can`. */
-type Who = { profile: { name: string; avatar?: string } | null; can?: string }
+type Who = { profile: { name: string; avatar?: string } | null; can?: string; onBehalfOf?: string }
 
 const PROFILE = /^[A-Za-z][A-Za-z0-9-]{0,31}$/
 /** A GitHub repository as `owner/name`. */
@@ -905,7 +907,12 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       if (typeof value === 'string') url.searchParams.set(name, value)
       else for (const one of value) url.searchParams.append(name, one)
     }
-    const headers: Record<string, string> = { 'content-type': 'application/json', ...apiProfileHeaders(who.profile), ...(who.can !== undefined ? { 'x-board-can': who.can } : {}) }
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      ...apiProfileHeaders(who.profile),
+      ...(who.can !== undefined ? { 'x-board-can': who.can } : {}),
+      ...(who.onBehalfOf !== undefined ? { 'x-board-on-behalf-of': who.onBehalfOf } : {}),
+    }
     // The API tags what this caller gets, after its channel access filtered it: the credential is this backend's, so the rest of who asks is in its headers.
     const tag = method === 'GET' && TAGGED.test(path) ? JSON.stringify([url.href, headers]) : null
     const kept = tag === null ? undefined : tagged.get(tag)
@@ -1811,7 +1818,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       version: message.version,
       revision: message.revision,
       author: await author,
-      ...(message.schedule ? { schedule: { id: message.schedule.id, n: message.schedule.n } } : {}),
+      ...(message.schedule
+        ? { schedule: { id: message.schedule.id, n: message.schedule.n, ...(message.schedule.onBehalfOf !== undefined ? { onBehalfOf: message.schedule.onBehalfOf } : {}) } }
+        : {}),
       ...(root && message.task ? { task: taskView(message.task) } : {}),
       // The API keeps text alone: its blocks are read out of it here, for what was written on the board.
       blocks: (message.from ?? null) === null && message.deletedAt === undefined ? blocksIn(message.text) : [],
@@ -1872,6 +1881,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       canceled: canceled ? { by: canceled.by ? authorOf(canceled.by) : SCHEDULER, reason: canceled.reason === 'disabled' ? 'revoked' : canceled.reason } : null,
       by: authorOf(schedule.createdBy),
       author: await nameOf(who, schedule.createdBy),
+      onBehalfOf: schedule.onBehalfOf ?? null,
       createdAt: iso(schedule.createdAt),
     }
   }
@@ -2908,7 +2918,11 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     }
     if (caller.origin.via?.kind === 'client') {
       const asked = 'profile' in caller ? caller.profile : (caller.self ?? undefined)
-      return { profile: named(asked === undefined ? (environment?.profile() ?? null) : asked), ...(caller.can !== undefined ? { can: caller.can } : {}) }
+      return {
+        profile: named(asked === undefined ? (environment?.profile() ?? null) : asked),
+        ...(caller.can !== undefined ? { can: caller.can } : {}),
+        ...(caller.onBehalfOf != null ? { onBehalfOf: caller.onBehalfOf } : {}),
+      }
     }
     return { profile: named(caller.self ?? 'client') }
   }
@@ -4622,6 +4636,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       if (query.by?.startsWith('vercel:')) filter.createdBy = query.by
       // Naming the caller narrows the list on the API's side, as an actor ID does.
       if (query.by === 'me') filter.createdBy = await actorOf(who)
+      // Whom they run for, `me` included, is the API's to match: it knows who `me` is.
+      if (query.onBehalfOf !== undefined) filter.onBehalfOf = query.onBehalfOf
       const by = await byOf(who, query.by)
       const created = (actor: ApiActor) => by === undefined || by(actor)
       const path = await onBoard(who, '/schedules')
@@ -5154,7 +5170,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
      * handle on it asks, held to `can` by `x-board-can` as a board of its own would be. The API reads the
      * profile as `apiProfileHeaders` sends it.
      */
-    async sandbox({ profile, can, token }: SandboxInput): Promise<SandboxReach> {
+    async sandbox({ profile, can, token, onBehalfOf }: SandboxInput): Promise<SandboxReach> {
       // The API reads the avatar from its own header, which a sandbox could send when the policy sets none.
       if (profile.avatar !== undefined && !profile.avatar.startsWith('https://'))
         throw new HttpError(400, 'invalid_profile', `${profile.avatar} isn't an avatar Vercel's API takes: one is an https URL.`, { origin: 'handle' })
@@ -5169,7 +5185,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const credential = credentials ? await credentials.sandbox(url, token) : token === undefined ? withoutToken(url) : { authorization: `Bearer ${token}` }
       return {
         url,
-        headers: { ...credential, ...apiProfileHeaders(profile), 'x-board-can': can },
+        headers: { ...credential, ...apiProfileHeaders(profile), 'x-board-can': can, ...(onBehalfOf !== null ? { 'x-board-on-behalf-of': onBehalfOf } : {}) },
         routes: SANDBOX_ROUTES,
         reads: [`${base}/v1/messageboard/me`],
         under: [

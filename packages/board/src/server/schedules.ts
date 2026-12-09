@@ -44,7 +44,9 @@ export type Schedule = {
   until: number | null
   times: number | null
   /** Its creator, as plain data: A2 snapshots state, and each send works out the access again. */
-  as: Omit<Identity, 'principal'> & { principal: Omit<Principal, 'access'> }
+  as: Omit<Identity, 'principal' | 'onBehalfOf'> & { principal: Omit<Principal, 'access'> }
+  /** The person it runs for, as its creator stated it, or null for none: a label, never access. */
+  onBehalfOf: string | null
   createdAt: string
   /** Its creator couldn't read its channel when it scheduled it. */
   blind: boolean
@@ -97,6 +99,7 @@ export function foldSchedules(state: SchedulesState, event: ScheduleEvent): Sche
         until: payload.until,
         times: payload.times,
         as: identityOf(event),
+        onBehalfOf: payload.onBehalfOf ?? null,
         createdAt: new Date(event.createdAt).toISOString(),
         blind: payload.blind ?? false,
         sent: 0,
@@ -162,6 +165,17 @@ export const createdBy = (schedule: Schedule, identity: { principal: Pick<Grante
   identity.principal.access.can('post', schedule.channel) &&
   (schedule.blind || identity.principal.access.readable(schedule.channel))
 
+/**
+ * Whether `identity` is the person a schedule runs for, as far as canceling it goes: that person, as
+ * themselves with no profile, where they may post and read now.
+ */
+export const runsFor = (schedule: Schedule, identity: { principal: Pick<Granted, 'id' | 'access'>; author: { profile: string | null } }) =>
+  schedule.onBehalfOf !== null &&
+  identity.principal.id === schedule.onBehalfOf &&
+  identity.author.profile === null &&
+  identity.principal.access.can('post', schedule.channel) &&
+  identity.principal.access.readable(schedule.channel)
+
 export const scheduleView = (schedule: Schedule, actors: ActorsState): ScheduleView => {
   const author = actors.byId[schedule.as.actor.id] ?? schedule.as.actor
   const via = viaOfRecord({ id: schedule.as.actor.id, handle: author.handle, via: 'via' in author ? author.via : undefined })
@@ -184,6 +198,7 @@ export const scheduleView = (schedule: Schedule, actors: ActorsState): ScheduleV
     canceled: schedule.canceled && { ...schedule.canceled, by: authorView(schedule.canceled.by) },
     by: authorView(schedule.as.author),
     author: { kind: author.kind, handle: author.handle, name: author.name, avatar: author.avatar, ...(via ? { via } : {}) },
+    onBehalfOf: schedule.onBehalfOf,
     createdAt: schedule.createdAt,
   }
 }
@@ -288,7 +303,8 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
     }
     let posted: number
     try {
-      const sent = await send({ ...schedule.as, principal: { ...schedule.as.principal, access } }, { via: { kind: 'schedule', id }, schedule: { id, n } }, input)
+      const marked = { id, n, ...(schedule.onBehalfOf !== null ? { onBehalfOf: schedule.onBehalfOf } : {}) }
+      const sent = await send({ ...schedule.as, principal: { ...schedule.as.principal, access } }, { via: { kind: 'schedule', id }, schedule: marked }, input)
       posted = indexOf(sent.id)!
     } catch (error) {
       if (!(error instanceof DroppedError)) throw error
@@ -427,6 +443,7 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
       .filter((s) => (query.root === undefined ? true : s.re === query.root))
       .filter((s) => (query.channel === undefined ? true : s.channel === query.channel))
       .filter((s) => (query.by === undefined ? true : s.as.actor.id === query.by || s.as.actor.handle.toLowerCase() === query.by.toLowerCase()))
+      .filter((s) => (query.onBehalfOf === undefined ? true : s.onBehalfOf === query.onBehalfOf))
       .sort((a, b) => a.id - b.id)
       .map((s) => scheduleView(s, actors))
   }
@@ -489,6 +506,7 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
             principal: storedPrincipal(identity.principal),
             actor: identity.actor,
           },
+          ...(identity.onBehalfOf ? { onBehalfOf: identity.onBehalfOf } : {}),
           ...(identity.principal.access.readable(channel!) ? {} : { blind: true as const }),
         },
       })
@@ -501,9 +519,10 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
     },
 
     /**
-     * Its creator may cancel it while they can post there, and so may `manage`
-     * in its channel. Anyone else gets 403 where they can read it, and 404
-     * where they can't. Canceling twice is a no-op.
+     * Its creator may cancel it while they can post there, and so may the
+     * person it runs for, as themselves, where they can post and read, and
+     * `manage` in its channel. Anyone else gets 403 where they can read it, and
+     * 404 where they can't. Canceling twice is a no-op.
      */
     async cancel(identity: Identity, id: number): Promise<{ schedule: ScheduleView; canceled: boolean }> {
       if (!writes) throw new Error('schedules used before the board bound them')
@@ -511,7 +530,7 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
       const schedule = state.byId[id]
       const missing = () => notFound(`schedule not found: s${id}`, 'schedule_not_found')
       if (!schedule) throw missing()
-      if (!createdBy(schedule, identity)) authorize(identity.principal.access, 'manage', schedule.channel, missing)
+      if (!createdBy(schedule, identity) && !runsFor(schedule, identity)) authorize(identity.principal.access, 'manage', schedule.channel, missing)
       const canceled = schedule.next !== null
       if (canceled) await session.append({ type: 'schedule.canceled', payload: { id, by: identity.author, reason: 'canceled' } })
       const { state: after } = await session.state(schedulesReducer)

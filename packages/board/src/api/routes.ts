@@ -228,6 +228,8 @@ export const SchedulesQuery = z.object({
   channel: z.string().optional(),
   /** An actor ID or handle: the schedules it created. */
   by: z.string().optional(),
+  /** A person's ID, or `me`: the schedules that run for them. */
+  onBehalfOf: z.string().optional(),
   /** Include done and canceled schedules. */
   all: flag.optional(),
 })
@@ -948,7 +950,10 @@ export type ManagedSyncView = {
   createdAt: string
 }
 
-/** A scheduled message. It posts as `by`, its creator; each message it posts carries `schedule: { id, n }`. */
+/**
+ * A scheduled message. It posts as `by`, its creator; each message it posts carries `schedule: { id, n }`,
+ * with `onBehalfOf` when it has one.
+ */
 export type ScheduleView = {
   id: string
   channel: string
@@ -973,6 +978,12 @@ export type ScheduleView = {
   canceled: { by: { actor: string; principal: string; profile: string | null }; reason: 'canceled' | 'thread_deleted' | 'dropped' | 'revoked' } | null
   by: { actor: string; principal: string; profile: string | null }
   author: ActorView
+  /**
+   * The person on the board's team it runs for (`vercel:user:u_ada`), which a deployment that acts
+   * for many people states as `x-board-on-behalf-of`: a label its creator vouches for, never access.
+   * Null when it states none.
+   */
+  onBehalfOf: string | null
   createdAt: string
 }
 
@@ -1076,8 +1087,8 @@ export type MessageView = Omit<Message, 'id' | 're' | 'replyTo' | 'links' | 'sch
    */
   revision: number
   links: LinkView[]
-  /** Set when a schedule posted it: the schedule's ID and which send this was, from 0. */
-  schedule?: { id: string; n: number }
+  /** Set when a schedule posted it: the schedule's ID, which send this was, from 0, and whom it runs for, when it says. */
+  schedule?: { id: string; n: number; onBehalfOf?: string }
   /** Set on a root that's a task. */
   task?: TaskView
   author: ActorView | null
@@ -1109,7 +1120,7 @@ type PayloadView<P> = {
       : K extends 'needs'
         ? string[]
         : K extends 'schedule'
-          ? P[K] extends undefined ? undefined : { id: string; n: number } | Exclude<P[K], object>
+          ? P[K] extends undefined ? undefined : { id: string; n: number; onBehalfOf?: string } | Exclude<P[K], object>
           : P[K]
 }
 

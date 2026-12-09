@@ -61,8 +61,8 @@ export type Message = {
   attachments: Attachment[]
   /** Platform messages it links to (Slack permalinks), each with what it said. */
   links: Link[]
-  /** Set when a schedule posted it: the schedule's ID and which send this was, from 0. */
-  schedule?: { id: number; n: number }
+  /** Set when a schedule posted it: the schedule's ID, which send this was, from 0, and the person it runs for, when it names one. */
+  schedule?: { id: number; n: number; onBehalfOf?: string }
   /** Set on a root that's a task. Its `state` is the root's `board.task` label too, while the root isn't deleted. */
   task?: Task
   /**

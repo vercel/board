@@ -1,10 +1,10 @@
 import { own } from '../contract/own.ts'
 import type { ActorsState, Actor } from '../contract/folds.ts'
-import { toStorable, type Author } from '../contract/schemas.ts'
+import { PersonId, toStorable, type Author } from '../contract/schemas.ts'
 import type { Via } from '../contract/profiles.ts'
 import { parseCan } from './access.ts'
 import type { Claims, Principal } from './auth.ts'
-import { badRequest } from './errors.ts'
+import { badRequest, HttpError } from './errors.ts'
 import { parseProfileHeader } from '../contract/profile-header.ts'
 
 /** Agents whose marks the board serves at `/avatars/<name>`, for a caller to pass as an avatar. */
@@ -38,7 +38,35 @@ export function claimsOf(headers: Headers): Claims {
     } catch (error) {
       throw badRequest((error as Error).message, 'invalid_scope')
     }
-  return { profile, avatar, scope }
+  return { profile, avatar, scope, onBehalfOf: onBehalfOf(headers.get('x-board-on-behalf-of')) }
+}
+
+/** The header a deployment that acts for many people names the person it acts for with. */
+export const ON_BEHALF_OF = 'x-board-on-behalf-of'
+
+/**
+ * `x-board-on-behalf-of`'s person, checked for shape: null for none, or one that's empty. Fetch
+ * joins a header sent twice with `, `, which no person's ID has.
+ */
+export function onBehalfOf(header: string | null): string | null {
+  const value = header?.trim() ?? ''
+  if (value === '') return null
+  if (value.includes(',')) throw badRequest(`Send ${ON_BEHALF_OF} once.`, 'invalid_on_behalf_of')
+  return personId(value)
+}
+
+/** `value`, when it's a person's principal ID: a 400 `invalid_on_behalf_of` for anything else. */
+export function personId(value: string, origin?: 'handle'): string {
+  if (!PersonId.safeParse(value).success)
+    throw new HttpError(400, 'invalid_on_behalf_of', `${ON_BEHALF_OF} is a person's ID, vercel:user:<id>.`, origin ? { origin } : {})
+  return value
+}
+
+/** Refuses a person it names from a caller that isn't a deployment: a person's own credential already writes as them. */
+export function onBehalfOfFrom(principal: Pick<Principal, 'kind'>, named: string | null): string | null {
+  if (named !== null && principal.kind !== 'deployment')
+    throw new HttpError(403, 'on_behalf_of_not_allowed', `Only a deployment states ${ON_BEHALF_OF}: a person's own token already writes as them.`)
+  return named
 }
 
 /** `x-board-profile`'s profile and avatar, checked: a 400 for a header that isn't one. */
@@ -88,7 +116,7 @@ export function resolveActor(principal: Principal, claims: Claims): ResolvedActo
 export function ownedActor(principal: Principal, author: Author, actor: Actor): Actor {
   if (principal.kind === 'external' || principal.id.startsWith('board:')) return actor
   const profile = author.profile === null ? null : actor.name.toLowerCase() === author.profile ? actor.name : author.profile
-  const { actor: named } = resolveActor(principal, { profile, avatar: profile === null ? null : actor.avatar, scope: null })
+  const { actor: named } = resolveActor(principal, { profile, avatar: profile === null ? null : actor.avatar, scope: null, onBehalfOf: null })
   return { ...actor, handle: named.handle, name: named.name, avatar: named.avatar, ...(named.via ? { via: named.via } : {}) }
 }
 

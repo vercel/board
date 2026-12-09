@@ -112,13 +112,16 @@ export function createHttp(url: string | undefined, options: HttpOptions, enviro
    * The SDK against the remote, as this deployment with `profile`, or the environment's for
    * `undefined`. Who the token's holder is, `fetch` says.
    */
-  const sdk = (profile: ProfileOption | undefined, can?: string) =>
+  const sdk = (profile: ProfileOption | undefined, can?: string, onBehalfOf?: string) =>
     createBoardClient({
       url: remote,
       fetch: doFetch,
       profile: profile !== undefined ? profile : () => environment?.profile() ?? null,
       // A handle `as(profile, { can })` narrowed: the board it uses holds it to that, as it does a sandbox.
-      ...(can !== undefined ? { headers: { 'x-board-can': can } } : {}),
+      // One `as(profile, { onBehalfOf })` gave a person says so to it, beside.
+      ...(can !== undefined || onBehalfOf !== undefined
+        ? { headers: { ...(can !== undefined ? { 'x-board-can': can } : {}), ...(onBehalfOf !== undefined ? { 'x-board-on-behalf-of': onBehalfOf } : {}) } }
+        : {}),
     })
 
   const own = sdk(null)
@@ -131,11 +134,11 @@ export function createHttp(url: string | undefined, options: HttpOptions, enviro
     return client
   }
   const holders = new Map<string, BoardClient>()
-  /** The token's holder, with `profile` (`undefined`: the environment's), narrowed to `can` when a handle is. */
-  function holder(profile: ProfileOption | undefined, can: string | undefined): BoardClient {
-    const key = JSON.stringify([profile ?? (profile === null ? null : '\u0000'), can ?? null])
+  /** The token's holder, with `profile` (`undefined`: the environment's), narrowed to `can` when a handle is, for whom it acts for. */
+  function holder(profile: ProfileOption | undefined, can: string | undefined, onBehalfOf: string | undefined): BoardClient {
+    const key = JSON.stringify([profile ?? (profile === null ? null : '\u0000'), can ?? null, onBehalfOf ?? null])
     let client = holders.get(key)
-    if (!client) holders.set(key, (client = sdk(profile, can)))
+    if (!client) holders.set(key, (client = sdk(profile, can, onBehalfOf)))
     return client
   }
 
@@ -149,7 +152,7 @@ export function createHttp(url: string | undefined, options: HttpOptions, enviro
     if (caller.origin.via?.kind === 'client') {
       if (caller.self !== null) asProfile(caller.self)
       // The handle itself is whoever the environment picks; `as()` names its own, or none.
-      return holder('profile' in caller ? caller.profile : caller.self ?? undefined, caller.can)
+      return holder('profile' in caller ? caller.profile : caller.self ?? undefined, caller.can, caller.onBehalfOf ?? undefined)
     }
     return asProfile(caller.self ?? 'client')
   }
@@ -279,9 +282,9 @@ export function createHttp(url: string | undefined, options: HttpOptions, enviro
     // The log is the board it uses'.
     keeps: false,
     settlesMentions: true,
-    async sandbox({ profile, can, token }: SandboxInput): Promise<SandboxReach> {
+    async sandbox({ profile, can, token, onBehalfOf }: SandboxInput): Promise<SandboxReach> {
       const credential = environment ? await environment.sandbox(remote, token) : token === undefined ? withoutToken(remote) : { authorization: `Bearer ${token}` }
-      return { url: remote, headers: { ...credential, 'x-board-profile': formatProfileHeader(profile), 'x-board-can': can }, routes: PROTOCOL_ROUTES }
+      return { url: remote, headers: { ...credential, 'x-board-profile': formatProfileHeader(profile), 'x-board-can': can, ...(onBehalfOf !== null ? { 'x-board-on-behalf-of': onBehalfOf } : {}) }, routes: PROTOCOL_ROUTES }
     },
     bind(next: BoardBinding) {
       if (binding) throw new Error('http: this backend already serves a board: create one http() per board()')

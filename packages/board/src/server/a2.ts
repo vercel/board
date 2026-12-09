@@ -139,7 +139,8 @@ const OWN: SelfCaller = { self: null, origin: { via: { kind: 'client', name: nul
  * and sync.
  */
 function selfIdentity(caller: SelfCaller): Identity {
-  const identity = ownIdentity(caller)
+  // Whom `as(profile, { onBehalfOf })` acts for: the board's own code may say, with no kind to check.
+  const identity = { ...ownIdentity(caller), onBehalfOf: caller.onBehalfOf ?? null }
   if (caller.can === undefined) return identity
   // A handle narrowed with `as(profile, { can })`: what a request narrowed with x-board-can gets.
   const { principal } = identity
@@ -646,9 +647,11 @@ function build(options: A2Options, binding: BoardBinding) {
         root = (await authorizeMessage(writes, principal.access, 'read', at)).message.re ?? at
       }
       const visible = (schedule: Schedule) => principal.access.readable(schedule.channel) || createdBy(schedule, { principal, actor })
-      // `me` is the caller, as it is on Vercel's board.
+      // `me` is the caller, as it is on Vercel's board: the actor that made them, and the person they run for.
       const by = query.by === 'me' ? actor.id : query.by
-      return { schedules: (await schedules.list({ ...query, ...(by !== undefined ? { by } : {}), ...(root !== undefined ? { root } : {}) }, visible)).map((schedule) => blindSchedule(schedule, principal.access, actor.id)) }
+      const onBehalfOf = query.onBehalfOf === 'me' ? principal.id : query.onBehalfOf
+      const filter = { ...query, ...(by !== undefined ? { by } : {}), ...(onBehalfOf !== undefined ? { onBehalfOf } : {}), ...(root !== undefined ? { root } : {}) }
+      return { schedules: (await schedules.list(filter, visible)).map((schedule) => blindSchedule(schedule, principal.access, actor.id)) }
     },
     async cancelSchedule(caller, { id }) {
       const identity = await identityOf(caller)

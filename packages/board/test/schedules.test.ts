@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SCHEDULES_SESSION, schedulesContract } from '../src/contract/contract.ts'
 import { memory } from '../src/store/memory.ts'
 import type { Middleware } from '../src/server/middleware.ts'
-import { caller, personToken, testBoard } from './harness.ts'
+import { BOARD_URL, caller, deploymentToken, personToken, PROJECT_ID, testBoard, workflowToken } from './harness.ts'
 import { fakeQueue } from './queue.ts'
 
 const MINUTE = 60_000
@@ -641,5 +641,84 @@ describe('scheduled messages', () => {
     const { body: thread } = await plain('POST', '/messages', { channel: 'dev', text: 'hi' })
     const noScheduler = await plain('POST', '/schedules', { re: thread.message.id, text: 'later', in: '1h' })
     expect(noScheduler).toMatchObject({ status: 501, body: { error: { code: 'no_scheduler' } } })
+  })
+})
+
+describe('scheduled messages on behalf of a person', () => {
+  const ADA = 'vercel:user:u_ada'
+
+  it("are refused a person's own token, which already writes as them, and a header sent twice", async () => {
+    const { board, root } = await setup()
+    const as = (headers: Record<string, string>) => fresh(board.fetch, 'u_ada', headers)
+    for (const path of ['/schedules', '/me']) {
+      const refused = path === '/me' ? await as({ 'x-board-on-behalf-of': ADA })('GET', path) : await as({ 'x-board-on-behalf-of': ADA })('POST', path, { re: root.id, text: 'later', in: '1h' })
+      expect([path, refused.status, refused.body.error.code]).toEqual([path, 403, 'on_behalf_of_not_allowed'])
+    }
+    // Empty is none.
+    const empty = await as({ 'x-board-on-behalf-of': ' ' })('POST', '/schedules', { re: root.id, text: 'later', in: '1h' })
+    expect([empty.status, empty.body.schedule.onBehalfOf]).toEqual([201, null])
+    // Fetch joins a header sent twice into one value.
+    const headers = new Headers({ authorization: `Bearer ${await deploymentToken('board', PROJECT_ID, 'production')}`, 'content-type': 'application/json' })
+    headers.append('x-board-on-behalf-of', ADA)
+    headers.append('x-board-on-behalf-of', 'vercel:user:u_julian')
+    const twice = await board.fetch(new Request(`${BOARD_URL}/schedules`, { method: 'POST', headers, body: JSON.stringify({ re: root.id, text: 'later', in: '1h' }) }))
+    expect([twice.status, ((await twice.json()) as { error: { code: string } }).error.code]).toEqual([400, 'invalid_on_behalf_of'])
+    expect((await as({})('GET', '/schedules')).body.schedules.map((made: { onBehalfOf: string | null }) => made.onBehalfOf)).toEqual([null])
+  })
+
+  it("are a deployment's to make for a person, and not a workflow's", async () => {
+    const { board, root, julian } = await setup()
+    const made = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), { 'x-board-on-behalf-of': ADA })('POST', '/schedules', { re: root.id, text: 'check on CI', in: '1h' })
+    expect([made.status, made.body.schedule.onBehalfOf]).toEqual([201, ADA])
+    expect((await julian('GET', `/schedules`)).body.schedules.map((listed: { onBehalfOf: string | null }) => listed.onBehalfOf)).toEqual([ADA])
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { '*': ['read', 'post'] } })
+    const workflow = await caller(board.fetch, await workflowToken(), { 'x-board-on-behalf-of': ADA })('POST', '/schedules', { re: root.id, text: 'from CI', in: '1h' })
+    expect([workflow.status, workflow.body.error.code]).toEqual([403, 'on_behalf_of_not_allowed'])
+    // Nor a value that isn't a person's ID, from anyone.
+    for (const bad of ['u_ada', 'vercel:project:prj_web:production', 'vercel:user:a+b']) {
+      const shaped = await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), { 'x-board-on-behalf-of': bad })('POST', '/schedules', { re: root.id, text: 'later', in: '1h' })
+      expect([bad, shaped.status, shaped.body.error.code]).toEqual([bad, 400, 'invalid_on_behalf_of'])
+    }
+    expect((await julian('GET', `/schedules`)).body.schedules).toHaveLength(1)
+  })
+
+  it("send each repeat for the person local()'s own handle names, which as() passes on unless it says otherwise", async () => {
+    const { board, root, replies, advance } = await setup()
+    const triage = board.as('triage', { onBehalfOf: ADA })
+    const pending = await triage.schedule({ re: root.id }, { text: 'still red?', every: '30m', times: 2 })
+    expect(pending.onBehalfOf).toBe(ADA)
+    await advance(30 * MINUTE)
+    await advance(30 * MINUTE)
+    expect((await replies()).map((reply) => reply.schedule)).toEqual([0, 1].map((n) => ({ id: pending.id, n, onBehalfOf: ADA })))
+    // Another profile keeps whom the handle acts for; null is nobody; a new one replaces it.
+    expect((await triage.as('claude').schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(ADA)
+    expect((await triage.as('claude', { onBehalfOf: null }).schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(null)
+    expect((await triage.as('claude', { onBehalfOf: 'local:user:julian' }).schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe('local:user:julian')
+    expect((await board.schedule({ re: root.id }, { text: 'x', in: '1h' })).onBehalfOf).toBe(null)
+  })
+
+  it('list for the person they run for, who may cancel them as themselves where they can post and read', async () => {
+    const { board, root } = await setup()
+    const forPerson = async (person: string, target: object) =>
+      (await caller(board.fetch, await deploymentToken('board', PROJECT_ID, 'production'), { 'x-board-on-behalf-of': person })('POST', '/schedules', { text: 'check in', in: '1h', ...target })).body.schedule.id as string
+    const dev = await forPerson(ADA, { re: root.id })
+    const again = await forPerson(ADA, { re: root.id })
+    const ops = await forPerson(ADA, { channel: 'ops' })
+    await forPerson('vercel:user:u_julian', { re: root.id })
+    // Held to read and post, so manage cancels nothing for her: only being the person it runs for does.
+    const ada = (headers: Record<string, string> = {}) => fresh(board.fetch, 'u_ada', { 'x-board-can': '*=read,post', ...headers })
+    await ada()('POST', '/schedules', { re: root.id, text: 'my own', in: '1h' })
+    const listed = async (query: string) => (await ada()('GET', `/schedules?${query}`)).body.schedules.map((made: { id: string }) => made.id)
+    expect(await listed('onBehalfOf=me')).toEqual([dev, again, ops])
+    expect(await listed(`onBehalfOf=${encodeURIComponent(ADA)}`)).toEqual([dev, again, ops])
+    expect(await listed('onBehalfOf=vercel%3Auser%3Au_nobody')).toEqual([])
+
+    const canceled = await ada()('POST', `/schedules/${dev}/cancel`, {})
+    expect([canceled.status, canceled.body.canceled]).toEqual([200, true])
+    // As a profile of hers, it isn't hers: her agent didn't make it, and it doesn't run for the agent.
+    expect((await ada({ 'x-board-profile': 'claude' })('POST', `/schedules/${again}/cancel`, {})).status).toBe(403)
+    // Held away from its channel, she can't see it to cancel it.
+    expect((await ada({ 'x-board-can': 'dev=read,post' })('POST', `/schedules/${ops}/cancel`, {})).status).toBe(404)
+    expect(await listed('onBehalfOf=me')).toEqual([again, ops])
   })
 })
