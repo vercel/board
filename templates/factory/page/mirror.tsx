@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ManagedSyncView } from '@vercel/board'
 import * as board from './board.ts'
 import { LOGOS } from './logos.ts'
-import { mirrorOf, type State } from './store.ts'
+import { asksMirrors, mirrorCommands, mirrorOf, type State } from './store.ts'
 import { fieldMenu, Panel } from './ui.tsx'
 import { said } from './words.ts'
 
@@ -110,18 +110,41 @@ function MirrorForm({ channel, suggest }: { channel: string; suggest: string }) 
 }
 
 /**
+ * Where the page writes as a project, which the board takes no mirror from: names the Slack channel,
+ * and says the commands that ask for the mirror from a terminal, as whoever runs them.
+ */
+function MirrorCommand({ channel, suggest, state }: { channel: string; suggest: string; state: State }) {
+  const [slack, setSlack] = useState(suggest)
+  return (
+    <div className="ask" {...fieldMenu}>
+      <p>A mirror is asked for as yourself, and this page writes as its project. Name the Slack channel, and run this in a terminal:</p>
+      <label className="suggest">
+        <input autoFocus value={slack} placeholder="Slack channel: #web" spellCheck={false} onChange={(event) => setSlack(event.target.value)} />
+      </label>
+      {mirrorCommands(state.discovery, channel, slack, channel in state.channels).map((command) => (
+        <CopyLine key={command} text={command} />
+      ))}
+      <p className="hint">Vercel's Slack app has to be in the channel: /invite @Vercel. Nothing syncs until someone there accepts it.</p>
+    </div>
+  )
+}
+
+/**
  * A channel's mirror in Slack, and the way to ask for one: Slack's mark in the channel's header, or
  * with a `label`, a button of its own. It says where the mirror stands: none, waiting for the Slack
  * channel to accept it, running, or stopped. Nothing shows on a board that runs no syncs itself, or
- * where there's no mirror and you may not ask for one.
+ * where there's no mirror and you may not ask for one. A page that writes as a project can't ask at
+ * all, so it says the command that does.
  */
 export function Mirror({ channel, state, suggest = '', label }: { channel: string; state: State; suggest?: string; label?: string }) {
   const [open, setOpen] = useState(false)
   if (state.syncs === null || state.me === null) return null
   const sync = mirrorOf(state, channel)
   const viewer = board.viewerOf(state.me)
-  const may = viewer.may('sync', channel) || viewer.may('manage', channel)
-  if (!sync && !may) return null
+  // The board says a project may sync, for the syncs it runs itself: a mirror it still refuses it.
+  const person = asksMirrors(state.me)
+  const may = person && (viewer.may('sync', channel) || viewer.may('manage', channel))
+  if (!sync && !may && person) return null
   const slack = sync ? slackOf(sync) : ''
   const title = !sync ? 'Mirror in Slack' : sync.state === 'active' ? `Mirrored in ${slack}` : sync.state === 'pending' ? `Waiting for ${slack} to accept` : `Its mirror in ${slack} stopped`
   return (
@@ -168,6 +191,7 @@ export function Mirror({ channel, state, suggest = '', label }: { channel: strin
         )}
         {sync?.state === 'paused' && <p>{sync.reason ?? `Its mirror in ${slack} stopped.`}</p>}
         {(!sync || sync.state === 'paused') && may && <MirrorForm channel={channel} suggest={sync ? slack : suggest} />}
+        {(!sync || sync.state === 'paused') && !person && <MirrorCommand channel={channel} suggest={sync ? slack : suggest} state={state} />}
       </div>
     </Panel>
   )

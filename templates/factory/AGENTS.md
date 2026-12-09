@@ -40,7 +40,9 @@ pnpm build
   mark in a channel's header: `page/mirror.tsx`), and someone in the Slack channel accepts it.
   Nothing in this repo names a Slack channel, there's no Slack connector, and the setup's Slack
   step reads the board's own syncs (`slackStep` in `lib/setup.ts`). A person asks for a mirror:
-  the agent's handle can't.
+  the agent's handle can't, and neither can a deployed factory's page, which writes with the
+  project's token. There the mark shows the commands to run in a terminal (`mirrorCommands` in
+  `page/store.ts`), and locally, where the page is you, it asks.
 - **What a team keeps one of per name is named for the Vercel project** (`lib/project.ts`): the
   Connect connector (`github/<project>`) and its channels on the team's board, all under
   `project-<name>`. A team's second factory gets its own, with nothing to edit, and neither hears
