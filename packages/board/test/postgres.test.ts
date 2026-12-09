@@ -151,6 +151,28 @@ describe(`postgres(), on ${POSTGRES}`, () => {
     }
   }, 20_000)
 
+  it('keeps whom a schedule runs for across a restart, and its send carries it', async () => {
+    vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_postgres_on_behalf_of')
+    const pool = await freshPoolWithTables()
+    const before = postgres({ blob: memoryBlob(), pool })
+    const first = on(before)
+    const root = (await first.post('dev', 'deploy')).id
+    const made = await first.as('triage', { onBehalfOf: 'vercel:user:u_ada' }).schedule({ re: root }, { text: 'did it land?', in: '1s' })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await before.close()
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+
+    const after = postgres({ blob: memoryBlob(), pool })
+    const next = on(after)
+    try {
+      await vi.waitFor(async () => expect((await next.thread(root)).replies.map((m) => [m.text, m.schedule])).toEqual([['did it land?', { id: made.id, n: 0, onBehalfOf: 'vercel:user:u_ada' }]]), { timeout: 10_000 })
+      expect((await next.schedules({ all: true })).map((kept) => [kept.id, kept.onBehalfOf])).toEqual([[made.id, 'vercel:user:u_ada']])
+    } finally {
+      await after.close()
+      vi.unstubAllEnvs()
+    }
+  }, 20_000)
+
   it('on Vercel with timers in the process, every new instance arms what is pending, since the last one took its timers with it', async () => {
     vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_postgres_restarts')
     const pool = await freshPoolWithTables()

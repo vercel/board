@@ -4,6 +4,7 @@ import { board, HttpError, type Backend, type Caller } from '../src/server/index
 import { oidcTokens } from '../src/access/index.ts'
 import { local } from '../src/backend-local/index.ts'
 import { http } from '../src/backend-http/index.ts'
+import { fakeQueue } from './queue.ts'
 import { board as projectBoard, bearer, BOARD_URL, caller, deploymentToken, OIDC_ISS, oidcToken, personToken, signedInHome, testAuth, testBoard } from './harness.ts'
 
 /** Where v0's board is mounted: a board on the team's board, over http(). */
@@ -236,6 +237,26 @@ describe('a board on http()', () => {
       ['build a1b2c3', `${V0}+deploys`, V0, 'ready', []],
       ['roll out a1b2c3', `${V0}+deploys`, V0, 'waiting', [first[0]!.id]],
     ])
+  })
+
+  it('says whom a schedule runs for to the board it uses, which keeps it and lists by it', async () => {
+    const remote = testBoard({ scheduler: fakeQueue().scheduler })
+    await remote.createGrant({ principals: [{ kind: 'project', project: 'prj_v0', environments: ['production'] }], can: { '*': 'all' } })
+    const sent: (string | null)[] = []
+    const route = (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      if (new URL(request.url).pathname.endsWith('/schedules')) sent.push(request.headers.get('x-board-on-behalf-of'))
+      return remote.fetch(request)
+    }
+    const project = board({ backend: http(BOARD_URL, { fetch: bearer(route, () => deploymentToken('v0', 'prj_v0', 'production')) }), url: V0_URL })
+    const root = await project.post('dev', 'the build is red')
+    const made = await project.as('triage', { onBehalfOf: 'vercel:user:u_ada' }).schedule({ re: root.id }, { text: 'check on CI', in: '1h' })
+    expect(made.onBehalfOf).toBe('vercel:user:u_ada')
+    await project.as('triage').schedule({ re: root.id }, { text: 'for nobody', in: '1h' })
+    expect(sent).toEqual(['vercel:user:u_ada', null])
+    expect((await remote.schedules()).map((kept) => kept.onBehalfOf)).toEqual(['vercel:user:u_ada', null])
+    // A filter goes on as it is.
+    expect((await project.schedules({ onBehalfOf: 'vercel:user:u_ada' })).map((listed) => listed.id)).toEqual([made.id])
   })
 
   it("keeps a handle's post IDs its own, so no one can take one first", async () => {

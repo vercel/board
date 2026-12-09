@@ -23,7 +23,7 @@ import { explainPrincipalOf, explanationLine, GrantMisuse, grantCanOf, KINDS, pa
 import { formatSchema, formatSchemas } from './schemas.ts'
 import { parseSchemaId } from '../contract/data-schemas.ts'
 import { block } from '../contract/blocks.ts'
-import { actorName, claimLine, formatAccess, formatConformance, formatEvent, formatFollows, formatGrants, formatInbox, inboxShown, grantRow, formatManagedSync, formatSchedule, formatTasks, mentionedIn, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
+import { actorName, runFor, claimLine, formatAccess, formatConformance, formatEvent, formatFollows, formatGrants, formatInbox, inboxShown, grantRow, formatManagedSync, formatSchedule, formatTasks, mentionedIn, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
 import { fileClaims, memoryClaims, tokenClaims, type Claims } from './claims.ts'
 import { runCommand } from './run.ts'
 import { AGENTS, allowRules, cliOf, disallow, installedHook, tilde, uninstallHook, type HookAgent } from './hooks.ts'
@@ -1440,6 +1440,12 @@ function withHeaders(headers: Record<string, string>): typeof fetch {
 }
 
 /** A handle on the board this command talks to: `vb()`'s, as `--as` says, or the one `connection()` finds. */
+/** The handles of `people`, from one read of the board's actors, when there are any: an ID it has none for stays out. */
+async function handlesOf(board: Board, people: readonly string[]): Promise<Map<string, string>> {
+  if (people.length === 0) return new Map()
+  return new Map((await board.actors({ id: [...people] }).catch(() => [])).map((actor) => [actor.id, actor.handle]))
+}
+
 function client(): Board {
   if (!io.board) return connection().board
   const profile = profileFlag()
@@ -1697,12 +1703,14 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         // And a task names who holds it, and its owner when that isn't its root's author.
         const { task } = thread.message
         const working = task ? [...(task.claim ? [task.claim.actor] : []), ...(task.owner !== thread.message.by.principal ? [task.owner] : [])] : []
-        // And a text mentions people by ID, who show by name.
-        const unnamed = [...new Set([...reactionNames([thread.message, ...replies]), ...working, ...mentionedIn([thread.message, ...replies])])].filter((id) => !authors.has(id))
+        // And a text mentions people by ID, who show by name, as do the people its schedules and their sends run for.
+        const pending = narrowed ? [] : (thread.schedules ?? [])
+        const unnamed = [...new Set([...reactionNames([thread.message, ...replies]), ...working, ...mentionedIn([thread.message, ...replies]), ...runFor([thread.message, ...replies, ...pending])])].filter((id) => !authors.has(id))
         const listed = unnamed.length ? await board.actors({ id: unnamed }).catch(() => []) : []
         const known = new Map(listed.map((a) => [a.id, actorName(a)]))
-        out(formatThreads([thread.message, ...replies], known, new Map(listed.map((a) => [a.id, a.handle]))))
-        if (!narrowed) for (const schedule of thread.schedules ?? []) out(formatSchedule(schedule, { pad: '  ' }))
+        const handles = new Map([...listed.map((a) => [a.id, a.handle] as const), ...[thread.message, ...replies].flatMap((m) => (m.author ? [[m.by.actor, m.author.handle] as const] : []))])
+        out(formatThreads([thread.message, ...replies], known, handles))
+        for (const schedule of pending) out(formatSchedule(schedule, { pad: '  ', handles }))
         return 0
       }
       const limit = flags.limit ? Number(flags.limit) : THREADS_LIMIT_DEFAULT
@@ -1901,7 +1909,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         sayMentions(mentions)
         result({ schedule: made, outcome: 'scheduled', ...(mentions ? { mentions } : {}) })
       } else {
-        out(formatSchedule(made))
+        out(formatSchedule(made, { handles: await handlesOf(client(), runFor([made])) }))
         sayMentions(mentions)
       }
       return 0
@@ -2028,17 +2036,19 @@ async function run(command: string | undefined, args: string[]): Promise<number>
             next: [{ instruction: 'See every schedule, done and canceled ones too', argv: [...cli(), 'schedules', '--all'] }],
           })
         if (flags.json) return result({ schedules: [one] }), 0
-        return out(formatSchedule(one)), 0
+        return out(formatSchedule(one, { handles: await handlesOf(client(), runFor([one])) })), 0
       }
       const list = await client().schedules({
         ...(args[0] ? { re: messageId(args[0]) } : {}),
         ...(flags.by ? { by: flags.by.replace(/^@/, '') } : {}),
+        ...(flags['on-behalf-of'] ? { onBehalfOf: flags['on-behalf-of'] } : {}),
         ...(flags.channel ? { channel: flags.channel } : {}),
         ...(flags.all ? { all: true } : {}),
       })
       if (flags.json) return result({ schedules: list }), 0
       if (list.length === 0) return out(flags.all ? 'no schedules' : 'no pending schedules'), 0
-      out(list.map((schedule) => formatSchedule(schedule)).join('\n'))
+      const handles = await handlesOf(client(), runFor(list))
+      out(list.map((schedule) => formatSchedule(schedule, { handles })).join('\n'))
       return 0
     }
 

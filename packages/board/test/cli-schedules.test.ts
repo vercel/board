@@ -1,7 +1,7 @@
 import { isScheduleId } from '../src/cli/main.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { serve } from './http.ts'
-import { personToken, testBoard } from './harness.ts'
+import { deploymentToken, localUserToken, personToken, testBoard } from './harness.ts'
 import { fakeQueue } from './queue.ts'
 import { url, useBoard, vb } from './cli-harness.ts'
 
@@ -53,6 +53,55 @@ describe('cli schedules', () => {
 
       expect(await vb(['schedule', root, 'when?'], as)).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: Can't schedule a message without a time: pass --in 1d, --at <time>, or --every 30m\.\n/) })
       expect((await vb(['schedule', root, 'x', '--at', 'soonish'], as)).code).toBe(2)
+    } finally {
+      await scheduled.close()
+    }
+  }, 30_000)
+
+  it('lists the schedules that run for you, and names whom each one and its sends run for', async () => {
+    const queue = fakeQueue()
+    const team = testBoard({ url: undefined, scheduler: queue.scheduler })
+    await team.createGrant({ principals: [{ kind: 'project', project: 'prj_deploy', environments: ['production'] }], can: { '*': ['read', 'post'] } })
+    const scheduled = await serve(team.fetch)
+    const board = `${scheduled.origin}/api/board`
+    const ada = { BOARD_URL: board, BOARD_TOKEN: await localUserToken('ada', board) }
+    try {
+      const root = (await vb(['post', 'dev', 'the build is red'], ada)).stdout.trim()
+      // A deployment that acts for many people, as its agent triage, for ada.
+      const deployBot = await deploymentToken('deploy-bot', 'prj_deploy', 'production', { audience: board })
+      const schedule = async (text: string, when: object, person?: string) => {
+        const headers = { authorization: `Bearer ${deployBot}`, 'content-type': 'application/json', 'x-board-profile': 'triage', ...(person ? { 'x-board-on-behalf-of': person } : {}) }
+        const response = await fetch(`${board}/schedules`, { method: 'POST', headers, body: JSON.stringify({ re: root, text, ...when }) })
+        expect(response.status).toBe(201)
+        return ((await response.json()) as { schedule: { id: string } }).schedule.id
+      }
+      const now = await schedule('check on CI', { at: new Date().toISOString() }, 'local:user:ada')
+      const later = await schedule('check again', { in: '1h' }, 'local:user:ada')
+      await schedule('for nobody', { in: '1h' })
+      await vb(['schedule', root, 'my own', '--in', '1h'], ada)
+
+      // The first is due now: it sends, and the thread marks whom it ran for.
+      await vi.waitFor(async () => {
+        await queue.fire()
+        expect((await vb(['read', root], ada)).stdout).toMatch(new RegExp(`↳ #\\d+  triage via deploy-bot · \\d+s · scheduled ${now} on behalf of ada\n {4}check on CI`))
+      })
+      expect(JSON.parse((await vb(['read', root, '--json'], ada)).stdout).replies[0].schedule).toEqual({ id: now, n: 0, onBehalfOf: 'local:user:ada' })
+
+      const mine = await vb(['schedules', '--on-behalf-of', 'me'], ada)
+      expect(mine.stdout).toMatch(new RegExp(`^${later}  #${root} · once · next in 1h \\(.+\\) · by triage via deploy-bot · on behalf of ada\n    check again\n$`))
+      const json = JSON.parse((await vb(['schedules', '--on-behalf-of', 'me', '--all', '--json'], ada)).stdout)
+      expect(json.schedules.map((made: { id: string; onBehalfOf: string | null }) => [made.id, made.onBehalfOf])).toEqual([
+        [now, 'local:user:ada'],
+        [later, 'local:user:ada'],
+      ])
+      // Every schedule shows whom it runs for, by handle, and one that names no one shows none.
+      const all = (await vb(['schedules'], ada)).stdout
+      expect(all.match(/· on behalf of ada/g)).toHaveLength(1)
+      expect(all.match(/^s\d+  /gm)).toHaveLength(3)
+
+      // Only a deployment says whom a schedule runs for: `vb schedule` takes no flag for it.
+      expect(await vb(['schedule', root, 'for julian', '--in', '1h', '--on-behalf-of', 'local:user:julian'], ada)).toMatchObject({ code: 2 })
+      expect(JSON.parse((await vb(['schedules', '--all', '--json'], ada)).stdout).schedules).toHaveLength(4)
     } finally {
       await scheduled.close()
     }

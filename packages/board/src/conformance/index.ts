@@ -1384,6 +1384,30 @@ const CHECKS: Check[] = [
   },
   {
     group: 'schedules',
+    name: 'refuses x-board-on-behalf-of from a person and lists by it',
+    run: async (ctx) => {
+      // A person's own credential already writes as them: only a deployment says whom it acts for.
+      if (ctx.me.kind !== 'person') return "needs a person's credential"
+      if (!ctx.withHeaders) return NO_HEADERS
+      const { root } = needRoot(ctx)
+      const later = { text: 'conformance: later', noSync: true, in: '1d' }
+      const named = await ctx.withHeaders({ 'x-board-on-behalf-of': ctx.me.principal }).schedule({ re: root.id }, later).catch((error: unknown) => error)
+      // One a board took anyway is canceled before the check fails.
+      if (!(named instanceof Error)) await ctx.board.cancelSchedule(named.id).catch(() => {})
+      await rejects(named instanceof Error ? Promise.reject(named) : Promise.resolve(named), 403, 'on_behalf_of_not_allowed', 'a schedule by a person that names someone in x-board-on-behalf-of')
+      // Empty names no one.
+      const schedule = await ctx.withHeaders({ 'x-board-on-behalf-of': '' }).schedule({ re: root.id }, later)
+      try {
+        same(schedule.onBehalfOf, null, "the onBehalfOf of a schedule sent with an empty x-board-on-behalf-of")
+        const listed = await ctx.board.schedules({ re: root.id, onBehalfOf: 'me' })
+        check(!listed.some((s) => s.id === schedule.id), `schedules on behalf of you shouldn't include ${schedule.id}, which runs for no one`)
+      } finally {
+        await ctx.board.cancelSchedule(schedule.id).catch(() => {})
+      }
+    },
+  },
+  {
+    group: 'schedules',
     name: 'keeps noSync on a schedule, so its sends stay off every platform',
     run: async (ctx) => {
       const { root } = needRoot(ctx)
