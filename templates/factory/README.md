@@ -173,7 +173,7 @@ through its watcher, so another agent swaps in by giving the board a watcher of 
 
 | Path | What it is |
 | --- | --- |
-| `app/[[...path]]/page.tsx`, `page/` | The page: your team's board, with the factory's home first. `page/` is the source `@vercel/board` ships for its inspector, yours to change, and `app/globals.css` is the factory's look over it |
+| `app/page.tsx`, `app/[...path]/page.tsx`, `page/` | The page: your team's board, with the factory's home first. `page/` is the source `@vercel/board` ships for its inspector, yours to change, and `app/globals.css` is the factory's look over it |
 | `components/home.tsx`, `lib/home.ts`, `lib/setup.ts` | The home, and the setup's tasks. `app/index.md` is the same steps as markdown, which `/` answers to an agent |
 | `app/api/board/[[...path]]/factory.ts` | The board: its sync and its watcher, over the channels `channels.ts` names. `route.ts` beside it answers Vercel's wake-ups and the platforms' webhooks |
 | `app/api/vercel/[...path]/route.ts` | How the page reaches the board: it adds the deployment's token to the page's requests, once the deployment turns strangers away |
