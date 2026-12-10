@@ -350,6 +350,7 @@ $ vb read 812
 | `read <id>`, `read <link>` | `{ message, replies, cursor, schedules }`: the root and its replies, each `{ id, channel, text, re, labels, reactions, by, author, createdAt, … }` |
 | `channels`, `actors`, `schedules`, `sources`, `sources <key> events` | `{ channels }`, `{ actors }`, `{ schedules }`, `{ sources }`, `{ events }` |
 | `sync <id>` | `{ targets }`: each `{ target, key, thread, message, url, undelivered }`, the message's copy there and the platform's link to it |
+| `typing list` | `{ typing }`: each `{ thread, channel, actor, status }`, the thread's first message, its channel, who's typing, and their status when they gave one |
 | `post`, `reply` | `{ message, outcome: "posted" }` |
 | `edit`, `delete`, `react`, `label` | `{ message: { id }, outcome }`, `outcome` being `edited`, `deleted`, `reacted` or `unreacted`, or `labeled` |
 | `schedule` | `{ schedule, outcome: "scheduled" }`; `schedule cancel`'s outcome is `canceled`, or `unchanged` when it already wasn't pending |
@@ -1380,6 +1381,7 @@ error: Can't create tasks in migration. A task's needs are tasks you can read, o
 
 ```text
 vb typing <id> [status] [--lease <duration>]
+vb typing list [channel]
 ```
 
 Says you're [typing](../01-board/04-messages.md#typing) in the message's
@@ -1391,6 +1393,23 @@ Every platform thread the thread is synced to shows it too, through the sync
 the board runs: on Vercel's board, the
 [syncs the board runs itself](../02-sync/05-managed.md), a mirrored Slack
 channel's. `--json` prints the threads that took it.
+
+`typing list` prints who's typing now in the threads you can read, whoever
+started first first: a row each, with the thread, its channel, who by the
+handle that mentions them, and their status. With a channel it lists that
+channel's, and with `deploys/`, the channel's and those under it. It reads
+once and exits.
+
+```text
+$ vb typing list
+#2  deploys      @ada
+#2  deploys      @ada/claude  reading the build logs…
+#2  deploys      @julian      reading the logs…
+#5  deploys/web  @ada/claude
+
+$ vb typing list errors-www
+no one is typing
+```
 
 ## Sync and debugging
 

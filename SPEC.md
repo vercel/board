@@ -3099,8 +3099,10 @@ first, with a `cursor` that names the list: the same list has the same cursor.
 A read `after` a cursor is held, `wait` seconds at most, while the list is
 still that one, and answers when someone starts, says something else, posts,
 or a lease runs out. Every answer is the whole list, so a reader merges
-nothing and runs no timer. The handle's `listTyping` loops that read, yields each
-new list, and yields an empty one while the board can't be read.
+nothing and runs no timer. The handle's `listTyping`, iterated, loops that
+read, yields each new list, and yields an empty one while the board can't be
+read. Awaited, it reads once, as `vb typing list [channel]` does, and throws
+what went wrong.
 
 - **Where it's kept.** `local()` and `postgres()` keep it in the memory of the
   process that serves the board, so a reader another process serves doesn't

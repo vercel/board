@@ -268,6 +268,12 @@ export type EventsOptions = {
   onState?: (state: EventsState) => void
 }
 
+/**
+ * Who's typing, both ways: awaited, the list as it is now; iterated with `for await`, each list as
+ * it becomes another one.
+ */
+export type TypingList = AsyncGenerator<TypingView[]> & PromiseLike<TypingView[]>
+
 /** Tells `onState` each change, once: `live` when the board answers, `retrying` when a request fails. It never guesses. */
 export function eventsState(onState: EventsOptions['onState']) {
   let current: EventsState | null = null
@@ -536,6 +542,49 @@ export function createBoardClient(options: ClientOptions) {
 
   /** The same, for a read of who's typing. */
   const noTyping = () => new BoardError('not_supported', `the board at ${base} doesn't say who's typing: it answered that read with something else`, 501, { hint: "A board says who's typing from the @vercel/board release that keeps it: upgrade the board's." })
+  /** One read of who's typing: after `after`, held until the list is another one. */
+  async function typingPage(query: { channel?: string }, after: string | undefined, signal: AbortSignal | undefined): Promise<TypingPage> {
+    const page = await call<TypingPage>('GET', `/typing${queryString({ ...query, after, ...(after === undefined ? {} : { wait: TYPING_WAIT_S }) })}`, signal ? { signal } : {})
+    if (typeof page?.cursor !== 'string' || !Array.isArray(page.typing)) throw noTyping()
+    return page
+  }
+  /** The live list of who's typing: each list as it becomes another one, read again after a failure with a backoff. */
+  async function* followTyping(query: { channel?: string }, opts: EventsOptions): AsyncGenerator<TypingView[]> {
+    let after: string | undefined
+    let anyone = false
+    let failures = 0
+    const state = eventsState(opts.onState)
+    while (!opts.signal?.aborted) {
+      const asked = Date.now()
+      let page: TypingPage
+      try {
+        page = await typingPage(query, after, opts.signal)
+      } catch (error) {
+        if (opts.signal?.aborted) return
+        // A refusal isn't an outage: what the board doesn't do (501) is said, as what the caller got wrong is, and not retried.
+        if (error instanceof BoardError && (error.status === 501 || (error.status >= 400 && error.status < 500))) throw error
+        state.failed()
+        // Typing lasts seconds: a list that can't be read again names no one.
+        if (anyone) {
+          anyone = false
+          after = undefined
+          yield []
+        }
+        await pause(Math.min(30_000, 500 * 2 ** failures++), opts.signal)
+        continue
+      }
+      failures = 0
+      state.answered()
+      if (page.cursor !== after) {
+        after = page.cursor
+        anyone = page.typing.length > 0
+        yield page.typing
+      } else if (Date.now() - asked < TYPING_AGAIN_MS) {
+        // A board that answered the same list without holding the request is asked again in a while, not at once.
+        await pause(TYPING_AGAIN_MS, opts.signal)
+      }
+    }
+  }
 
   async function inboxPoll(query: { after?: string; wait?: number } = {}, signal?: AbortSignal): Promise<InboxEventsPage> {
     const page = await call<InboxEventsPage>('GET', `/me/inbox/events${queryString(query)}`, signal ? { signal } : {})
@@ -1011,47 +1060,16 @@ export function createBoardClient(options: ClientOptions) {
       (await call<TypingResult>('POST', `/messages/${path(id)}/typing`, { body: { ...(status ? { status } : {}), ...(opts.lease === undefined ? {} : { lease: opts.lease }) } })).targets,
     /**
      * Who's typing now where you read, in `channel` (`work`, or `work/` for it and what's under
-     * it) or anywhere: the whole list at once, then again each time it's another one. Each list
-     * replaces the last, so there's nothing to merge or to time out. While the board can't be
-     * read the list is empty, and `onState` says so.
+     * it) or anywhere. Awaited, it's one read: the list as it is now. Iterated with `for await`,
+     * it's the live list: the whole list at once, then again each time it's another one. Each
+     * list replaces the last, so there's nothing to merge or to time out. While the board can't
+     * be read the live list is empty, and `onState` says so; one read throws what the board said.
      */
-    async *listTyping(query: { channel?: string } = {}, opts: EventsOptions = {}): AsyncGenerator<TypingView[]> {
-      let after: string | undefined
-      let anyone = false
-      let failures = 0
-      const state = eventsState(opts.onState)
-      while (!opts.signal?.aborted) {
-        const asked = Date.now()
-        let page: TypingPage
-        try {
-          page = await call<TypingPage>('GET', `/typing${queryString({ ...query, after, ...(after === undefined ? {} : { wait: TYPING_WAIT_S }) })}`, opts.signal ? { signal: opts.signal } : {})
-          if (typeof page?.cursor !== 'string' || !Array.isArray(page.typing)) throw noTyping()
-        } catch (error) {
-          if (opts.signal?.aborted) return
-          // A refusal isn't an outage: what the board doesn't do (501) is said, as what the caller got wrong is, and not retried.
-          if (error instanceof BoardError && (error.status === 501 || (error.status >= 400 && error.status < 500))) throw error
-          state.failed()
-          // Typing lasts seconds: a list that can't be read again names no one.
-          if (anyone) {
-            anyone = false
-            after = undefined
-            yield []
-          }
-          await pause(Math.min(30_000, 500 * 2 ** failures++), opts.signal)
-          continue
-        }
-        failures = 0
-        state.answered()
-        if (page.cursor !== after) {
-          after = page.cursor
-          anyone = page.typing.length > 0
-          yield page.typing
-        } else if (Date.now() - asked < TYPING_AGAIN_MS) {
-          // A board that answered the same list without holding the request is asked again in a while, not at once.
-          await pause(TYPING_AGAIN_MS, opts.signal)
-        }
-      }
-    },
+    listTyping: (query: { channel?: string } = {}, opts: EventsOptions = {}): TypingList =>
+      Object.assign(followTyping(query, opts), {
+        then: <A = TypingView[], B = never>(done?: ((typing: TypingView[]) => A | PromiseLike<A>) | null, failed?: ((reason: unknown) => B | PromiseLike<B>) | null) =>
+          typingPage(query, undefined, opts.signal).then((page) => page.typing).then(done, failed),
+      }),
     /** Where the message's thread is synced, and this message's copy on each target, with its link. */
     sync: (id: string) => call<SyncedView>('GET', `/messages/${path(id)}/sync`),
     /**

@@ -605,6 +605,16 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
       { name: 'show typing while you work', value: 'typing 812 "looking into it"' },
       { name: 'for the next ten seconds', value: 'typing 812 --lease 10s' },
     ],
+    runsWithoutSubcommand: true,
+    subcommands: [
+      {
+        name: 'list',
+        description: "who's typing now, where you read",
+        arguments: [{ name: 'channel', required: false, description: 'a channel, or one and those under it (dev/)' }],
+        options: [],
+        examples: [{ name: "see who's typing in a channel", value: 'typing list dev' }],
+      },
+    ],
   },
   {
     group: 'messages',

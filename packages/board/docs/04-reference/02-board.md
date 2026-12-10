@@ -355,31 +355,37 @@ own, and any other handle where
 ### listTyping
 
 ```ts
-listTyping(query?: { channel?: string }, opts?: EventsOptions): AsyncGenerator<TypingView[]>
+listTyping(query?: { channel?: string }, opts?: EventsOptions): TypingList
 
+type TypingList = AsyncGenerator<TypingView[]> & PromiseLike<TypingView[]>
 type TypingView = { thread: string; channel: string; actor: ActorView & { id: string }; status?: string }
 ```
 
 Who's typing now in the threads you can read, whoever started first first: in
-`channel` (`work`, or `work/` for it and what's under it), or anywhere. It
-yields the whole list at once, then again each time it's another one. `thread`
-is the thread's first message. Each list replaces the last, so there's nothing
-to merge or to time out.
+`channel` (`work`, or `work/` for it and what's under it), or anywhere.
+`thread` is the thread's first message.
+
+Awaited, it's one read: the list as it is now. Iterated with `for await`, it's
+the live list: the whole list at once, then again each time it's another one.
+Each list replaces the last, so there's nothing to merge or to time out.
 
 ```ts
 import { board } from '@vercel/board'
 
 const team = board()
+const now = await team.listTyping({ channel: 'work' })
+
 const stop = new AbortController()
 for await (const typing of team.listTyping({ channel: 'work' }, { signal: stop.signal })) {
   // const here = typing.filter((one) => one.thread === '812')
 }
 ```
 
-It long-polls the board, 25 seconds a request, and asks again after a failure
-with a backoff. While the board can't be read it yields an empty list, and
-`onState` says `retrying`, as for [`events`](#events). A board that doesn't
-keep who's typing throws a 501.
+The live list long-polls the board, 25 seconds a request, and asks again after
+a failure with a backoff. While the board can't be read it yields an empty
+list, and `onState` says `retrying`, as for [`events`](#events). One read
+throws what went wrong. A board that doesn't keep who's typing throws a 501
+either way.
 
 ### schedule
 
