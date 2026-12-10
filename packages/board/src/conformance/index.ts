@@ -2112,14 +2112,19 @@ const CHECKS: Check[] = [
       const found = await profileUnder(ctx)
       if (typeof found === 'string') return found
       const { above, under, actor, aboveActor } = found
-      same((await ctx.board.tasks.assign(pooled.id, actor)).task?.for, actor, 'who the task is for')
-      if (ctx.me.actor !== aboveActor) await rejects(ctx.board.tasks.claim(pooled.id), 409, 'task_assigned', 'claiming a task assigned to a profile under another, by neither it nor one above it')
-      const claim = await under.tasks.claim(pooled.id, { lease: 60 })
-      same(claim.task.task?.claim?.actor, actor, 'who holds it: the profile itself, and not the one above it')
-      await claim.release()
-      const upper = await above.tasks.claim(pooled.id, { lease: 60 })
-      same(upper.task.task?.claim?.actor, aboveActor, 'who holds it, claimed by the profile above the one it is for')
-      await upper.release()
+      try {
+        same((await ctx.board.tasks.assign(pooled.id, actor)).task?.for, actor, 'who the task is for')
+        if (ctx.me.actor !== aboveActor) await rejects(ctx.board.tasks.claim(pooled.id), 409, 'task_assigned', 'claiming a task assigned to a profile under another, by neither it nor one above it')
+        const claim = await under.tasks.claim(pooled.id, { lease: 60 })
+        same(claim.task.task?.claim?.actor, actor, 'who holds it: the profile itself, and not the one above it')
+        await claim.release()
+        const upper = await above.tasks.claim(pooled.id, { lease: 60 })
+        same(upper.task.task?.claim?.actor, aboveActor, 'who holds it, claimed by the profile above the one it is for')
+        await upper.release()
+      } finally {
+        // A task assigned to a profile reaches its inbox, where the board keeps one: the profile's is left as the run found it.
+        await under.inbox.remove(pooled.id).catch(() => {})
+      }
     },
   },
   {
@@ -2130,14 +2135,20 @@ const CHECKS: Check[] = [
       const { task: pooled } = await task(ctx, 'conformance: a task to list for a profile under another')
       const found = await profileUnder(ctx)
       if (typeof found === 'string') return found
-      const { actor, aboveActor } = found
+      const { above, under, actor, aboveActor } = found
       const { task: upper } = await task(ctx, 'conformance: a task to list for a profile, above another', { for: aboveActor })
-      await ctx.board.tasks.assign(pooled.id, actor)
-      const listed = async (who: string) => (await ctx.board.tasks.list({ channel: ctx.channel, label: ctx.labels, for: who })).tasks.map((t) => t.message.id).filter((id) => id === pooled.id || id === upper.id).sort()
-      alike(await listed(aboveActor), [upper.id], `the tasks for ${aboveActor} alone`)
-      alike(await listed(`${aboveActor}/`), [pooled.id, upper.id].sort(), `the tasks for ${aboveActor} or a profile under it`)
-      alike(await listed(actor), [pooled.id], `the tasks for ${actor} alone`)
-      alike(await listed(`${actor}/`), [pooled.id], `the tasks for ${actor} or a profile under it, which has none`)
+      try {
+        await ctx.board.tasks.assign(pooled.id, actor)
+        const listed = async (who: string) => (await ctx.board.tasks.list({ channel: ctx.channel, label: ctx.labels, for: who })).tasks.map((t) => t.message.id).filter((id) => id === pooled.id || id === upper.id).sort()
+        alike(await listed(aboveActor), [upper.id], `the tasks for ${aboveActor} alone`)
+        alike(await listed(`${aboveActor}/`), [pooled.id, upper.id].sort(), `the tasks for ${aboveActor} or a profile under it`)
+        alike(await listed(actor), [pooled.id], `the tasks for ${actor} alone`)
+        alike(await listed(`${actor}/`), [pooled.id], `the tasks for ${actor} or a profile under it, which has none`)
+      } finally {
+        // Each task reaches the inbox of the profile it is for, where the board keeps one: the inbox checks read as the profile above, and find it as they left it.
+        await above.inbox.remove(upper.id).catch(() => {})
+        await under.inbox.remove(pooled.id).catch(() => {})
+      }
     },
   },
   {

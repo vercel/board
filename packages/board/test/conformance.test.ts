@@ -3,6 +3,7 @@ import { board } from '../src/server/index.ts'
 import { http } from '../src/backend-http/index.ts'
 import { conformance } from '../src/conformance/index.ts'
 import type { GrantInput } from '../src/api/routes.ts'
+import { parseProfileHeader } from '../src/contract/profile-header.ts'
 import { bearer, BOARD_URL, caller, deploymentToken, personToken, testBoard, workflowToken } from './harness.ts'
 import { fakeQueue } from './queue.ts'
 
@@ -182,7 +183,13 @@ vi.setConfig({ testTimeout: 30_000 })
 describe('the conformance kit', () => {
   it('passes a board on a2(), checking the whole protocol, and deletes what it posted', async () => {
     const board = testBoard({ scheduler: fakeQueue().scheduler })
-    const client = await clientOf(board.fetch)
+    // The profiles the run writes as, as its handle names each: its own under `conformance` is one, named by the run.
+    const profiles = new Set<string>()
+    const client = await clientOf((request) => {
+      const named = request.headers.get('x-board-profile')
+      if (named) profiles.add(parseProfileHeader(named).name)
+      return board.fetch(request)
+    })
     const report = await conformance(client, { withHeaders: withHeaders(board.fetch) })
     expect(report.checks.filter((check) => check.status === 'failed')).toEqual([])
     // withHeaders stands in for withCan, so the narrowing checks run too.
@@ -201,6 +208,12 @@ describe('the conformance kit', () => {
     expect((await reader.inbox.items({ snoozed: true })).items).toEqual([])
     expect((await reader.inbox.items()).items).toEqual([])
     expect((await reader.inbox.follows()).follows).toEqual([])
+    // So is the inbox of the run's profile under that one, which it assigned two tasks to.
+    const below = [...profiles].filter((name) => name.startsWith('conformance/'))
+    expect(below).toHaveLength(1)
+    const under = client.as(below[0]!)
+    expect((await under.inbox.items()).items).toEqual([])
+    expect((await under.inbox.follows()).follows).toEqual([])
     const { messages } = await client.channel('conformance').messages({ limit: 500 })
     expect(messages.filter((message) => !message.deleted)).toEqual([])
     // Every task it made went with its root: none is left open, and none still wears a state.
