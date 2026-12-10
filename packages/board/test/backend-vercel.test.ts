@@ -3928,6 +3928,19 @@ describe('vercel()', () => {
     await new Promise((resolve) => setTimeout(resolve, 100))
     await team.typing(root.id, 'back on it', { lease: 30 })
     expect((await waiting).typing.map((one) => one.status)).toEqual([undefined, 'back on it'])
+
+    // The API answers a read with the actors it names: showing who's typing by name asks for no actor apart.
+    const naming = fakeMessageboard({ inlineActors: true })
+    const fixer = handleOn(naming).as('fixer')
+    const typed = await fixer.post('alerts', 'on it')
+    await fixer.typing(typed.id)
+    const reader = handleOn(naming, 'user:u_ada')
+    naming.requests.length = 0
+    for await (const typing of reader.typers()) {
+      expect(typing).toEqual([{ thread: typed.id, channel: 'alerts', actor: expect.objectContaining({ id: 'vercel:user:u_jb+fixer', kind: 'agent', name: 'fixer' }) }])
+      break
+    }
+    expect(naming.requests.filter((request) => request.includes('/actors'))).toEqual([])
   })
 
   it("says what Vercel's API says of a sync it won't make: one that names no Slack channel, a caller that can't sync there", async () => {

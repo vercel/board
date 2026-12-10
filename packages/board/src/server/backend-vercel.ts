@@ -1554,7 +1554,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     if (namesById) for (const actor of actors) void byId(who, actor.id)
   }
   /** What a read answers that names actors: threads, messages, and a feed's events, and with `with=actors` who they are. */
-  type Named = { actors?: ApiActorView[]; threads?: ApiThread[]; thread?: ApiThread; messages?: ApiMessage[]; message?: ApiMessage; events?: ApiChange[] }
+  type Named = { actors?: ApiActorView[]; threads?: ApiThread[]; thread?: ApiThread; messages?: ApiMessage[]; message?: ApiMessage; events?: ApiChange[]; typing?: ApiTyping[] }
   /** Everyone a read's answer names, the actors the API answers with it when asked. */
   const namedIn = (read: Named): ApiActor[] => [
     ...(read.threads ?? (read.thread ? [read.thread] : [])).flatMap((thread) => [
@@ -1563,6 +1563,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     ]),
     ...(read.messages ?? (read.message ? [read.message] : [])).map((message) => message.createdBy),
     ...(read.events ?? []).flatMap((change) => [change.actor, ...(change.currentMessage ? [change.currentMessage.createdBy] : [])]),
+    ...(read.typing ?? []).map((one) => one.actor),
   ]
   /** Whether the API answers a read's actors with it (`with=actors`): unknown until a read with the parameter is answered, and false once one is refused it. */
   let actorsWithReads: boolean | undefined
@@ -4990,7 +4991,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       // The API holds a read for a part of the wait at a time: it's asked again while its list is the one the caller has.
       for (;;) {
         const left = Math.ceil((until - Date.now()) / 1000)
-        const read = await api<{ typing: ApiTyping[]; cursor: string }>(who, 'GET', await onBoard(who, '/typing'), {
+        // Asked with the actors it names, so naming who's typing costs no request of its own.
+        const read = await reading<{ typing: ApiTyping[]; cursor: string; actors?: ApiActorView[] }>(who, await onBoard(who, '/typing'), {
           query: { ...(channel === undefined ? {} : { channel }), ...(after === undefined ? {} : { after }), ...(left > 0 ? { wait: String(Math.min(left, API_WAIT_SECONDS)) } : {}) },
           signal,
         })

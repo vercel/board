@@ -2641,15 +2641,16 @@ function fakeBoard(shared: Shared, boardId: string) {
     return undefined
   }
 
-  /** The reads that answer the actors they name with `with=actors`: threads, messages, and a channel's changes. */
-  const NAMING = /^\/(threads|messages|changes|messages\/[^/]+|threads\/[^/]+\/messages)$/
+  /** The reads that answer the actors they name with `with=actors`: threads, messages, a channel's changes, and who's typing. */
+  const NAMING = /^\/(threads|messages|changes|typing|messages\/[^/]+|threads\/[^/]+\/messages)$/
   /** A thread's messages: a post there is a reply. */
   const REPLY = /^\/threads\/[^/]+\/messages$/
   /** Everyone a read's answer names: who started each thread and wrote its messages, and who each change is by. */
-  const namedIn = (read: { threads?: any[]; thread?: any; messages?: any[]; message?: any; events?: any[] }): Actor[] => [
+  const namedIn = (read: { threads?: any[]; thread?: any; messages?: any[]; message?: any; events?: any[]; typing?: any[] }): Actor[] => [
     ...(read.threads ?? (read.thread ? [read.thread] : [])).flatMap((t) => [t.createdBy, ...[t.lastMessage, t.rootMessage, t.latestMessage].flatMap((m) => (m ? [m.createdBy] : []))]),
     ...(read.messages ?? (read.message ? [read.message] : [])).map((m) => m.createdBy),
     ...(read.events ?? []).flatMap((change) => [change.actor, ...(change.currentMessage ? [change.currentMessage.createdBy] : [])]),
+    ...(read.typing ?? []).map((one) => one.actor),
   ]
   /** A thread as a thread list with `include=messages` answers it: with its first message, and its newest when it has replies. */
   const withEnds = (t: Thread) => {
