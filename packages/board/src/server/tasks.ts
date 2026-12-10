@@ -7,6 +7,7 @@ import type { BoardEvent } from '../contract/events.ts'
 import { foldMessages, type Message, type MessagesState, type Task } from '../contract/folds.ts'
 import { actorsReducer, channelsReducer } from '../contract/reducers.ts'
 import { OPEN_TASK_STATES, TASK_BATCH_MAX, TASK_KEY_MAX, TASK_LABEL, TASK_NEEDS_MAX, TASK_NOTE_MAX, TaskHoldKind, type TaskState } from '../contract/schemas.ts'
+import { isOrUnder, isProfileName, leads, nameOrUnder, underPrefix } from '../contract/profiles.ts'
 import { batchPlan, type BatchNeed } from '../contract/task-batch.ts'
 import { authorize, type Access, type Permission } from './access.ts'
 import { badRequest, batchTooLarge, forbidden, HttpError, notFound } from './errors.ts'
@@ -101,9 +102,6 @@ const paused = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', done, { once: true })
   })
 
-/** The profile part of an actor ID, as the board writes one: lowercase. */
-const PROFILE = /^[a-z][a-z0-9-]{0,31}$/
-
 /**
  * The actor a task is assigned to: one of its owner's (`<owner>+<profile>`), or null for anyone who
  * may claim it. Another principal's actor is refused: a profile is the owner's own word for which of
@@ -111,7 +109,9 @@ const PROFILE = /^[a-z][a-z0-9-]{0,31}$/
  */
 function ownActor(owner: string, actor: string | null | undefined): string | null {
   if (actor === undefined || actor === null) return null
-  if (!actor.startsWith(`${owner}+`) || !PROFILE.test(actor.slice(owner.length + 1)))
+  // The profile part of an actor ID is lowercase, as the board writes one.
+  const profile = actor.startsWith(`${owner}+`) ? actor.slice(owner.length + 1) : null
+  if (profile === null || !isProfileName(profile) || profile !== profile.toLowerCase())
     throw badRequest(`for: a task is assigned to one of its owner's profiles, ${owner}+<profile>, got ${actor}`)
   return actor
 }
@@ -265,11 +265,14 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
   }
 
   /**
-   * Whether `identity` is who a task is assigned to: its owner's principal, writing as that actor.
-   * The actor ID alone doesn't say whose it is. An ID is a principal's and then `+<profile>`, and
-   * another principal's own ID can end that way, so the two can be one string.
+   * Whether `identity` is who a task is assigned to: its owner's principal, writing as that actor,
+   * or as a profile above it (`claude` takes what's for `claude/812`). Never the principal as
+   * itself, which assigns it instead. The actor ID alone doesn't say whose it is. An ID is a
+   * principal's and then `+<profile>`, and another principal's own ID can end that way, so the two
+   * can be one string.
    */
-  const assignedTo = (task: Task, identity: Identity) => task.for === identity.actor.id && task.owner === identity.principal.id
+  const assignedTo = (task: Task, identity: Identity) =>
+    task.for !== null && task.owner === identity.principal.id && identity.actor.id !== identity.principal.id && isOrUnder(identity.actor.id, task.for)
 
   /** Refuses a claim of a task that can't be claimed now, by `identity`. */
   function claimable(root: Root, identity: Identity) {
@@ -419,10 +422,16 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
     return { filter: { ...rest, channels: Object.keys(state).filter((path) => inside(path) && access.can(permission, path)) }, through: index }
   }
 
-  /** The IDs a handle or an ID names, itself included: an owner or an assignee the board has yet to see write is still found by its ID. */
-  async function named(value: string): Promise<Set<string>> {
-    const who = whoIs(value, (await writes().session.state(actorsReducer)).state)
-    return new Set([value, ...who.actors, ...who.principals])
+  /**
+   * Who a handle or an ID names, read as a channel is: that actor alone, or with a trailing `/`,
+   * it and everyone under it. An owner or an assignee the board has yet to see write is still
+   * found by its ID, and so is what's under it.
+   */
+  async function named(value: string): Promise<(id: string) => boolean> {
+    const { name, under } = nameOrUnder(value)
+    const ids = new Set([name, ...whoIs(name, (await writes().session.state(actorsReducer)).state).actors])
+    const prefixes = under ? [...ids].flatMap((id) => (isId(id) ? (underPrefix(id) ?? []) : [])) : []
+    return (id) => ids.has(id) || prefixes.some((prefix) => leads(prefix, id))
   }
 
   /**
@@ -465,7 +474,8 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
       for await (const root of rootsAt(filter, ['ready', 'claimed'], position)) {
         const { task } = root
         if (stateNow(task, now) !== 'ready') continue
-        if (assignedTo(task, identity)) {
+        // Its own first: what's for a profile under it is that profile's to take, and the caller's only by its ID.
+        if (task.for === identity.actor.id && task.owner === identity.principal.id) {
           mine = root
           break
         }
@@ -619,8 +629,8 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
       const now = Date.now()
       const matches = ({ task }: Root) =>
         (wanted === 'all' || wanted === 'open' || stateNow(task, now) === wanted) &&
-        (owners === null || owners.has(task.owner)) &&
-        (assignees === null || (task.for !== null && assignees.has(task.for))) &&
+        (owners === null || owners(task.owner)) &&
+        (assignees === null || (task.for !== null && assignees(task.for))) &&
         (needed === null || task.needs.includes(needed))
       const limit = query.limit ?? 50
       const found: ThreadSummary[] = []
