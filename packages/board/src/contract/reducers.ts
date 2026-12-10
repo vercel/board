@@ -47,6 +47,20 @@ export const channelsReducer = reducer({
 
 export const actorsReducer = reducer({
   contract: boardContract,
-  name: 'board.actors.v2',
+  // v3 meets the profiles above one that's seen (`claude` for `claude/812`): a v2 snapshot an older deployment made has none of them.
+  name: 'board.actors.v3',
   initialState: { byId: {}, byHandle: {} } as ActorsState,
 }).fold(foldActors)
+
+/**
+ * By actor, the first event that assigned a task to them: where their inbox may begin, though they
+ * never wrote and nothing names them. One entry for each actor a task was ever for.
+ */
+export const assignedReducer = reducer({
+  contract: boardContract,
+  name: 'board.assigned.v1',
+  initialState: {} as Record<string, number>,
+}).fold((state, event) => {
+  if ((event.type === 'task.created' || event.type === 'task.assigned') && event.payload.for !== null && own(state, event.payload.for) === undefined) setOwn(state, event.payload.for, event.index)
+  return state
+})

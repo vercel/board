@@ -9,8 +9,10 @@ const NAME = '[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?'
 // `@ada` and `@julian/claude`; never part of an email or a longer token. A colon ends one when
 // it's punctuation (`@ada: can you look?`), and not when it joins it to more (`@slack:U0456`).
 const HANDLE = new RegExp(`(?<![\\w@.-])@(${NAME}(?:/${NAME})?)(?!:\\S|[a-z0-9_/-]|\\.(?=[a-z0-9]))`, 'gi')
-// `@[slack:T0123:U0456]` names an exact actor.
-const EXACT = /(?<![\w@.-])@\[([^\]\s]+)\]/g
+// `@[slack:T0123:U0456]` names an exact actor. One left open (`@[slack:T0123`) names nobody and
+// matches too, with nothing in its second group: taken whole, a text of openers is read once, not
+// once for each of them.
+const EXACT = /(?<![\w@.-])@\[([^\]\s]+)(\]?)/g
 
 /** A mention as found in a text: an `@handle`, lowercased, or the actor an `@[…]` names. */
 export type Mention = { kind: 'handle'; handle: string } | { kind: 'actor'; actor: string }
@@ -26,8 +28,8 @@ function proseOnly(text: string): string {
 function mentions(text: string): { index: number; length: number; mention: Mention }[] {
   const prose = proseOnly(text)
   const found: { index: number; length: number; mention: Mention }[] = []
-  for (const match of prose.matchAll(EXACT)) found.push({ index: match.index, length: match[0].length, mention: { kind: 'actor', actor: match[1]! } })
-  for (const match of prose.replace(EXACT, (exact) => ' '.repeat(exact.length)).matchAll(HANDLE))
+  for (const match of prose.matchAll(EXACT)) if (match[2]) found.push({ index: match.index, length: match[0].length, mention: { kind: 'actor', actor: match[1]! } })
+  for (const match of prose.replace(EXACT, (exact, _actor, closed) => (closed ? ' '.repeat(exact.length) : exact)).matchAll(HANDLE))
     found.push({ index: match.index, length: match[0].length, mention: { kind: 'handle', handle: match[1]!.toLowerCase() } })
   return found.sort((a, b) => a.index - b.index)
 }
@@ -43,6 +45,20 @@ export function replaceMentions(text: string, replace: (mention: Mention, writte
   }
   return out + text.slice(at)
 }
+
+/** Whether `@handle` reads as a mention of it, whole: a handle with a space in it, or an empty one, can't be typed as one. */
+export function typable(handle: string): boolean {
+  const found = mentions(`@${handle}`)
+  return found.length === 1 && found[0]!.mention.kind === 'handle' && found[0]!.length === handle.length + 1
+}
+
+/**
+ * `text` with each `@handle` that was picked from a list as the actor picked, `@[their-id]`: `picked`
+ * is their ID by that handle, lowercased. Several actors can share a handle, and the board settles a
+ * typed one only when it names one of them, so a pick says which. One that wasn't picked stays as typed.
+ */
+export const withPicked = (text: string, picked: Record<string, string>): string =>
+  replaceMentions(text, (mention) => (mention.kind === 'handle' && Object.hasOwn(picked, mention.handle) ? `@[${picked[mention.handle]}]` : null))
 
 /** A name as mentions compare it: an actor ID (it has a colon) as written, a handle lowercased. */
 const term = (name: string): string => (name.includes(':') ? name : name.toLowerCase())
