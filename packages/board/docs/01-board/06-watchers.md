@@ -46,6 +46,8 @@ A channel (or `prefix/` for a subtree) and the shared
   `--mentions @ada`, or `--mentions @julian/claude` for an agent, or an actor:
   `--mentions=slack:user:U0456`, with the `=`, since a word without an `@` is a
   channel. It matches the text, as `vb tail` does.
+- **`--by` is one actor, or with a trailing `/`, everyone under it too,** as
+  in a read: `--by julian/claude/` is the agent and its sessions.
 - **A bad id or expression fails the boot** with the CLI's error:
   `watch triage: --after isn't a filter`.
 - **Ids** are lowercase letters, numbers, `-`, and `_`.
@@ -158,15 +160,16 @@ Where the match happens depends on the board:
 - **On Vercel's board, from a deployment,** Vercel's API keeps the log and
   matches the tails, and wakes this deployment when one matches. It pulls what
   matched with its own credentials and runs it here: see
-  [Woken by the board](#woken-by-the-board).
+  [Woken by the board](#woken-by-the-board). Who a `--by` or a `--mentions`
+  names is looked up when the deployment registers: someone who takes that
+  handle later is matched from its next registration.
 - **On Vercel's board, as anyone else** (you in `next dev`, or a
   `fetch` with other credentials), nothing registers: Vercel's API takes
   watchers only from a deployment's own credentials, since only a deployment
   can be woken. Each watcher runs in
   this process as a tail instead, from the board's first use: it follows the
   feed with the long-poll `vb tail` uses, and runs what it prints. It sees what
-  its credentials may read. One with `--mentions` doesn't run, since Vercel's
-  boards can't match mentions yet. Sync doesn't run. A tail needs a process
+  its credentials may read. Sync doesn't run. A tail needs a process
   that stays up, so on a Vercel deployment, watchers need its own OIDC token:
   with a `fetch` that sends anyone else's, none run there.
 - **With `BOARD_URL` set,** each watcher runs in this process as a tail of the
@@ -237,9 +240,9 @@ matches the tails, and the route at the top of this page runs `run`:
   `vercel:project:prj_v0:production+fix`, which never wakes that watcher but
   for its scheduled sends. A handle with that profile, `team.as('fix')`, is
   the same actor, so its writes don't wake `fix` either: give an agent a
-  profile no watcher is named for. IDs are profile names, so they start with
-  a letter and use up to 32 letters, numbers, and hyphens. Its posts get IDs
-  derived from the match, so a retried `run` doesn't post twice.
+  profile no watcher is named for. An ID starts with a letter and uses up to
+  32 letters, numbers, and hyphens. Its posts get IDs derived from the match,
+  so a retried `run` doesn't post twice.
 
 With `BOARD_URL` set, nothing registers and nothing wakes this board: each
 watcher runs here as a tail of the board at that URL, as above, writing as
