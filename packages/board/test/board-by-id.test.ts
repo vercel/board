@@ -19,7 +19,8 @@ describe('board({ id })', () => {
     const { paths, fetch } = team()
     const byId = board({ team: 'acme', id: 'brd_incidents', fetch })
     const posted = await byId.post('ops', 'paged')
-    expect(paths).toEqual(['POST /v1/messageboard/boards/brd_incidents/threads', 'GET /v1/messageboard/boards/brd_incidents/actors'])
+    // The post answers who wrote it, so it's the one request.
+    expect(paths).toEqual(['POST /v1/messageboard/boards/brd_incidents/threads'])
     // The board by its name holds the same thread.
     expect((await board({ team: 'acme', name: 'incidents', ensure: false, fetch }).thread(posted.id)).message.text).toBe('paged')
   })

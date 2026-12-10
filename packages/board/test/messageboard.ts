@@ -2726,8 +2726,8 @@ function fakeBoard(shared: Shared, boardId: string) {
 
   /** The reads that answer the actors they name with `with=actors`: threads, messages, a channel's changes, and who's typing. */
   const NAMING = /^\/(threads|messages|changes|typing|messages\/[^/]+|threads\/[^/]+\/messages)$/
-  /** A thread's messages: a post there is a reply. */
-  const REPLY = /^\/threads\/[^/]+\/messages$/
+  /** Where a post goes: the threads, where it starts one, and a thread's messages, where it's a reply. */
+  const POSTS = /^\/threads(\/[^/]+\/messages)?$/
   /** Everyone a read's answer names: who started each thread and wrote its messages, and who each change is by. */
   const namedIn = (read: { threads?: any[]; thread?: any; messages?: any[]; message?: any; events?: any[]; typing?: any[] }): Actor[] => [
     ...(read.threads ?? (read.thread ? [read.thread] : [])).flatMap((t) => [t.createdBy, ...[t.lastMessage, t.rootMessage, t.latestMessage].flatMap((m) => (m ? [m.createdBy] : []))]),
@@ -2881,16 +2881,16 @@ function fakeBoard(shared: Shared, boardId: string) {
     let found: RegExpExecArray | null
 
     if (url.searchParams.has('with')) {
-      // A reply answers the actors it names whichever API this is: Vercel's takes `with` on a post, and board's client asks every reply for them.
-      const reply = method === 'POST' && version === 1 && REPLY.test(rest)
+      // A post answers the actors it names whichever API this is: Vercel's takes `with` on a post, and board's client asks every post for them.
+      const posting = method === 'POST' && version === 1 && POSTS.test(rest)
       // An API from before `with=actors` takes no `with` on a read, as no route that names nobody does, and no other parameter it doesn't know.
-      if (!reply && (!shared.inlineActors || method !== 'GET' || version !== 1 || !NAMING.test(rest))) throw new Refused(400, 'invalid_request', 'Invalid request: should NOT have additional property `with`.')
+      if (!posting && (!shared.inlineActors || method !== 'GET' || version !== 1 || !NAMING.test(rest))) throw new Refused(400, 'invalid_request', 'Invalid request: should NOT have additional property `with`.')
       if (url.searchParams.get('with') !== 'actors') throw new Refused(400, 'invalid_request')
       const plain = new URL(url)
       plain.searchParams.delete('with')
       const read = (await route(method, rest, plain, body, actor, signal, version)) as Record<string, unknown>
       // An answer of IDs alone names nobody.
-      if (reply && !('text' in (read.message as object))) return read
+      if (posting && !('text' in (read.message as object))) return read
       // Each one once, as the actors route answers them by ID: one it has no view of is left out.
       // An API that names who the messages mention names them after the ones the answer names.
       const named = [...namedIn(read).map(({ id }) => id), ...(shared.mentionNames ? mentionedIn(read) : [])]
@@ -2985,12 +2985,21 @@ function fakeBoard(shared: Shared, boardId: string) {
     if (method === 'POST' && rest === '/threads') {
       // A post is a post: what starts a thread as a task is the task routes' to take.
       if (body.task !== undefined) throw new Refused(400, 'invalid_request', 'A post takes no task.')
+      // It answers its thread's channel with `include=channel`, as a reply does, to a caller who reads it.
+      const include = url.searchParams.get('include')
+      if (include !== null && include !== 'channel') throw new Refused(400, 'invalid_request')
+      const inChannel = <T extends { thread: { id: string } }>(answer: T) => {
+        const { channelId } = threadAt(answer.thread.id)
+        return include === 'channel' && mayRead(actor, channelId) ? { ...answer, channel: channelAt(channelId) } : answer
+      }
       const again = repeat(actor, body.clientId)
-      if (again) return again
-      return once(actor, body.operationId, () => {
-        const { thread, message } = startThread(actor, body, () => null, () => {})
-        return { thread: showThread(thread), message: show(message) }
-      })
+      if (again) return inChannel(again)
+      return inChannel(
+        once(actor, body.operationId, () => {
+          const { thread, message } = startThread(actor, body, () => null, () => {})
+          return { thread: showThread(thread), message: show(message) }
+        }),
+      )
     }
     if ((found = /^\/messages\/([^/]+)$/.exec(rest)) && method === 'GET') {
       const id = /^msg_([0-9a-f-]{36})_([1-9]\d*)$/.exec(decodeURIComponent(found[1]!))
