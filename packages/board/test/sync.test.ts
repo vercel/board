@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Adapter } from 'chat'
 import { fakePlatform, withSlackClient, type WebhookPayload } from './sync-fixtures.ts'
 import { slack, SlackProvider, type SlackEvent } from '../src/sync/slack.ts'
@@ -748,8 +748,47 @@ describe('sync', () => {
     s.adapter.startTyping = async () => {
       throw new Error('missing_scope')
     }
-    const partial = await julian('POST', `/messages/${root!.id}/typing`, {})
+    // Something else to show is shown at once, and a platform that fails is left out.
+    const partial = await julian('POST', `/messages/${root!.id}/typing`, { status: 'reading' })
     expect(partial).toMatchObject({ status: 200, body: { targets: ['github:vercel/board:12'] } })
+  })
+
+  it('shows a platform typing that goes on once, and again when it says something else, a post in the thread cleared it, or a minute passed', async () => {
+    const { board, s, webhook } = setup()
+    const julian = caller(board.fetch, await personToken(), {})
+    const ada = caller(board.fetch, await personToken('u_ada'), {})
+    await webhook('slack', { type: 'message', threadId: 'slack:C1:200', id: '200', text: 'bug', user: 'U_ADA' })
+    await vi.waitFor(async () => expect(await read(julian, 'firehose')).toHaveLength(1))
+    const [root] = await read(julian, 'firehose')
+    const type = (as: typeof julian, body: { status?: string } = {}) => as('POST', `/messages/${root!.id}/typing`, body)
+
+    // A composer says so every few seconds: Slack is told once, and each answer names where it shows.
+    for (let i = 0; i < 3; i++) expect((await type(julian)).body).toEqual({ targets: ['slack:C1:200'] })
+    expect(s.typing).toHaveLength(1)
+    // Something else to show is shown, once.
+    await type(julian, { status: 'running tests…' })
+    await type(julian, { status: 'running tests…' })
+    expect(s.statuses).toEqual([undefined, 'running tests…'])
+    // Someone else typing there is theirs to show.
+    await type(ada)
+    expect(s.typing).toHaveLength(3)
+
+    // Slack takes a status down when the app posts in the thread: whoever still types after a post there is shown again.
+    await ada('POST', '/messages', { re: root!.id, text: 'found it' })
+    await vi.waitFor(() => expect(s.posts).toHaveLength(1))
+    await type(julian, { status: 'running tests…' })
+    await type(julian, { status: 'running tests…' })
+    expect(s.typing).toHaveLength(4)
+    // The post ended Ada's own typing, so her next is new.
+    await type(ada)
+    expect(s.typing).toHaveLength(5)
+
+    // A status lasts two minutes on Slack: one that goes on is shown again each minute, so it never lapses.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 })
+    onTestFinished(() => void vi.useRealTimers())
+    await type(julian, { status: 'running tests…' })
+    await type(julian, { status: 'running tests…' })
+    expect(s.statuses.slice(5)).toEqual(['running tests…'])
   })
 
   it('passes a typing status through to Slack, which shows it instead of "Typing…"', async () => {

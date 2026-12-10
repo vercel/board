@@ -47,6 +47,8 @@ type ApiActor = {
   profile?: { name: string; avatar?: string; platform?: { key: string; platform?: string; userId: string } }
 }
 type ApiChannel = { id: string; name: string }
+/** Someone typing in a thread, as the API lists them: until their time runs out, or they post there. */
+type ApiTyping = { threadId: string; channelId: string; actor: ApiActor; status?: string }
 /**
  * A thread's task, as the API's thread and message views carry it, and its feed's events: `needs` are thread IDs,
  * `claim.until` is in milliseconds, and a claim's token is never in it. Those views show what is stored, so a claim
@@ -582,8 +584,8 @@ function operationId(): string {
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
-/** How long Vercel's API holds a read of an inbox's events, in seconds. */
-const INBOX_WAIT_SECONDS = 25
+/** How long Vercel's API holds a read that waits (an inbox's events, who's typing), in seconds. */
+const API_WAIT_SECONDS = 25
 
 /** A claim's token as the API takes one: 43 base64url characters. */
 const CLAIM_TOKEN = /^[a-zA-Z0-9_-]{43}$/
@@ -4127,7 +4129,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       for (;;) {
         const left = Math.ceil((until - Date.now()) / 1000)
         const read = await api<{ events: ApiInboxEvent[]; cursor: string }>(who, 'GET', await onBoard(who, '/me/inbox/events'), {
-          query: { ...(from !== undefined ? { after: from } : {}), ...(left > 0 ? { wait: String(Math.min(left, INBOX_WAIT_SECONDS)) } : {}) },
+          query: { ...(from !== undefined ? { after: from } : {}), ...(left > 0 ? { wait: String(Math.min(left, API_WAIT_SECONDS)) } : {}) },
           signal,
         })
         if (read.events.length > 0 || left <= 0 || signal.aborted) {
@@ -4967,22 +4969,43 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       return { task: await rootOf(who, await taskWrite(who, `${await taskPath(who, id, signal)}/cancel`, { reason }, { id, signal })) }
     },
     events: (caller, query, signal) => eventsAs(whoOf(caller), query, signal),
-    // Typing shows where a sync has the thread. A deployment's sync shows it from here, with its platform's app, which
-    // Vercel's API doesn't keep. A handle with no sync asks the API, which shows it where the syncs the board runs itself have it.
-    async typing(caller, { id, status }, signal) {
-      if (!binding || binding.sync.length === 0) {
-        if (!locate(id)) throw notFound(`message not found: ${id}`, 'message_not_found')
-        const who = whoOf(caller)
-        const { targets } = await api<{ targets: string[] }>(who, 'POST', await onBoard(who, `/messages/${encodeURIComponent(id)}/typing`), { body: status === undefined ? {} : { status }, signal })
-        return { targets }
-      }
+    // Vercel's API keeps who's typing, and shows it where the syncs the board runs itself have the thread. A deployment's
+    // sync shows it from here too, with its platform's app, which the API doesn't keep.
+    async typing(caller, { id, status, lease }, signal) {
+      if (!locate(id)) throw notFound(`message not found: ${id}`, 'message_not_found')
+      const who = whoOf(caller)
+      const kept = await api<{ targets: string[] }>(who, 'POST', await onBoard(who, `/messages/${encodeURIComponent(id)}/typing`), {
+        body: { ...(status === undefined ? {} : { status }), ...(lease === undefined ? {} : { lease }) },
+        signal,
+      })
+      if (!binding || binding.sync.length === 0) return { targets: kept.targets }
       // The thread's first message and its newest replies, in one request: where it's synced is the thread's to say, and
       // the newest message that came from a platform is among the newest. Typing reads no thread whole.
       const { message, replies } = await methods.message(caller, { id, limit: TYPING_REPLIES }, signal)
-      // Typing is a reply about to come: a narrowed handle needs `post` where the thread is, as on a board of its own.
-      if ('self' in caller && caller.can !== undefined && !compileAccess(parseCan(caller.can)).can('post', message.channel))
-        throw new HttpError(403, 'forbidden', `this handle can't post in ${message.channel}`)
-      return { targets: await binding.typing([message, ...replies], status) }
+      return { targets: [...kept.targets, ...(await binding.typing([message, ...replies], status))] }
+    },
+    async typers(caller, { channel, after, wait }, signal) {
+      const who = whoOf(caller)
+      const until = Date.now() + (wait ?? 0) * 1000
+      // The API holds a read for a part of the wait at a time: it's asked again while its list is the one the caller has.
+      for (;;) {
+        const left = Math.ceil((until - Date.now()) / 1000)
+        const read = await api<{ typing: ApiTyping[]; cursor: string }>(who, 'GET', await onBoard(who, '/typing'), {
+          query: { ...(channel === undefined ? {} : { channel }), ...(after === undefined ? {} : { after }), ...(left > 0 ? { wait: String(Math.min(left, API_WAIT_SECONDS)) } : {}) },
+          signal,
+        })
+        if (read.cursor !== after || left <= 0 || signal.aborted) {
+          const typing = await Promise.all(
+            read.typing.map(async (one) => ({
+              thread: idAt(one.threadId, 1),
+              channel: (await channelById(who, one.channelId)).name,
+              actor: await nameOf(who, one.actor),
+              ...(one.status === undefined ? {} : { status: one.status }),
+            })),
+          )
+          return { typing, cursor: read.cursor }
+        }
+      }
     },
     // A source is read, and joined, with the app of the sync that runs it here.
     async readSource(caller, { key, target, limit, after }) {
