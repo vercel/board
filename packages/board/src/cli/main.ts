@@ -3004,7 +3004,11 @@ async function tasks(args: string[]): Promise<number> {
       ]
       if (own.length > 0)
         throw usage(`${ref(target)} becomes a task as it is: ${own.length === 1 ? own[0] : `${own.slice(0, -1).join(', ')} and ${own.at(-1)}`} ${own.length === 1 ? 'is' : 'are'} for a new thread.`, {
-          next: [{ instruction: 'Make it a task as it is', argv: [...cli(), 'tasks', 'create', messageId(target)] }],
+          next: [
+            { instruction: 'Make it a task as it is', argv: [...cli(), 'tasks', 'create', messageId(target)] },
+            // Labels go on a thread that's there with label, whoever started it.
+            ...(flags.label?.length ? [{ instruction: 'Then label it', argv: [...cli(), 'label', messageId(target), ...flags.label] }] : []),
+          ],
         })
       made = await board.tasks.create({ re: messageId(target) }, about)
     } else {
