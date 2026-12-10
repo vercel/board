@@ -620,11 +620,13 @@ describe('cli', () => {
     expect((await vb(['actors', '@u_lister/claude/'], lister)).stdout).toBe(session('790') + session('812'))
     // A page that isn't the last prints the command for the next.
     const page = await vb(['actors', 'u_lister/claude/', '--limit', '1'], lister)
-    expect(page.stdout).toBe(`${session('790')}\n(more not shown: vb actors u_lister/claude/ --limit 1 --after vercel:user:u_lister+claude/790)\n`)
-    expect((await vb(['actors', 'u_lister/claude/', '--limit', '1', '--after', 'vercel:user:u_lister+claude/790'], lister)).stdout).toBe(session('812'))
+    // Its --after is the page's next, a word no shell reads into.
+    const next = /--after ([A-Za-z0-9_-]+)\)\n$/.exec(page.stdout)?.[1] ?? ''
+    expect(page.stdout).toBe(`${session('790')}\n(more not shown: vb actors u_lister/claude/ --limit 1 --after ${next})\n`)
+    expect((await vb(['actors', 'u_lister/claude/', '--limit', '1', '--after', next], lister)).stdout).toBe(session('812'))
     expect(JSON.parse((await vb(['actors', 'u_lister/claude/', '--limit', '1', '--json'], lister)).stdout)).toMatchObject({
       actors: [{ id: 'vercel:user:u_lister+claude/790', handle: 'u_lister/claude/790' }],
-      next: 'vercel:user:u_lister+claude/790',
+      next,
     })
     expect(JSON.parse((await vb(['actors', 'u_lister/claude/', '--json'], lister)).stdout).next).toBeNull()
     expect(await vb(['actors', 'u_nobody/'], lister)).toEqual({ code: 0, stdout: 'no actors under u_nobody/\n', stderr: '' })

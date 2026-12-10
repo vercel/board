@@ -3,7 +3,7 @@ import { createBoardClient, type BoardClient } from '../src/client/client.ts'
 import { everyActor } from '../src/client/actors.ts'
 import { a2 } from '../src/server/a2.ts'
 import { memory } from '../src/store/memory.ts'
-import { board, BOARD_URL, caller, personToken, testAuth, testBoard, workflowToken } from './harness.ts'
+import { board, BOARD_URL, caller, deploymentToken, personToken, testAuth, testBoard, workflowToken } from './harness.ts'
 import { oidcTokens } from '../src/access/index.ts'
 
 type Team = { fetch: (request: Request) => Promise<Response> }
@@ -55,7 +55,6 @@ describe('listing actors', () => {
     const { julian } = await written()
     const first = await julian.actors({ limit: 3 })
     expect(handles(first)).toEqual(['u_ada', 'u_julian', 'u_julian/claude'])
-    expect(first.next).toBe(`${JULIAN}+claude`)
     const second = await julian.actors({ limit: 3, after: first.next! })
     expect(handles(second)).toEqual(['u_julian/codex'])
     expect(second.next).toBeNull()
@@ -66,10 +65,28 @@ describe('listing actors', () => {
     expect(await everyActor(julian, 'u_julian/claude/').then((actors) => actors.map((actor) => actor.id))).toEqual([`${JULIAN}+claude/790`, `${JULIAN}+claude/812`])
   })
 
+  it("gives a page's next nothing a shell reads, whatever a sync named the page's last actor", async () => {
+    const team = testBoard()
+    await team.createGrant({ principals: [{ kind: 'project', project: 'prj_support', environments: ['production'] }], can: { '*': 'all' } as never })
+    const support = caller(team.fetch, await deploymentToken('support', 'prj_support', 'production'))
+    expect((await support('POST', '/watchers', { watch: {}, sync: [{ key: 'slack', platform: 'slack' }] })).status).toBe(200)
+    // An ID as a sync is free to make one: a command a person pastes must never run what it holds.
+    const named = { id: 'slack:user:U1" & calc & rem \'$(id)`id`', handle: 'aaa', name: 'A', avatar: null, isBot: false }
+    for (const author of [named, { ...named, id: 'slack:user:U2', handle: 'bbb' }])
+      expect((await support('POST', '/sync/imports', { op: 'post', author, from: 'slack', channel: 'dev', text: 'hi' })).status).toBe(200)
+    const julian = await as(team, 'u_julian')
+    const first = await julian.actors({ prefix: 'support/', limit: 1 })
+    expect(first.actors.map((actor) => actor.id)).toEqual([`vercel:project:prj_support:production+${named.id}`])
+    expect(first.next).toMatch(/^[A-Za-z0-9_-]+$/)
+    expect(handles(await julian.actors({ prefix: 'support/', limit: 1, after: first.next! }))).toEqual(['support/bbb'])
+  })
+
   it('refuses a page after an actor the board has none of, and a limit past 500', async () => {
     const { team } = await written()
     const julian = caller(team.fetch, await personToken('u_julian'))
     expect((await julian('GET', '/actors?after=vercel:user:u_nobody')).body.error).toMatchObject({ code: 'invalid_cursor' })
+    // An actor's ID is no page's next, though the board has it.
+    expect((await julian('GET', `/actors?after=${encodeURIComponent(JULIAN)}`)).body.error).toMatchObject({ code: 'invalid_cursor' })
     expect((await julian('GET', '/actors?limit=501')).status).toBe(400)
     expect((await julian('GET', '/actors?limit=500')).status).toBe(200)
   })
