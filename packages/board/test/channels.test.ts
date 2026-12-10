@@ -270,6 +270,27 @@ describe('renaming a channel', () => {
     expect((await julian('POST', '/channels/rename', { from: 'security', to: 'vault' })).status).toBe(200)
   })
 
+  it("carries no grant's line over a spot whoever renames can't manage, as they couldn't write it there themselves", async () => {
+    const board = testBoard()
+    const julian = caller(board.fetch, await personToken())
+    const ada = caller(board.fetch, await personToken('u_ada'))
+    // Ada manages grants everywhere but under `dest/private/`, and lets a repository of hers manage `src/`.
+    await board.createGrant({ principals: [{ kind: 'user', userId: 'u_ada' }], can: { 'dest/private/': [] } })
+    const theirs = { principals: [{ kind: 'github', repository: 'acme/web' }] }
+    expect((await ada('POST', '/grants', { ...theirs, can: { 'src/': 'all' } })).status).toBe(200)
+    const root = (await ada('POST', '/messages', { channel: 'src', text: 'the plan' })).body.message
+    // She can't write that line at `dest/`, which reaches where she can't manage: a rename that would is refused alike.
+    expect((await ada('POST', '/grants', { ...theirs, can: { 'dest/': 'all' } })).status).toBe(403)
+    const before = await cans(board)
+    const refused = await ada('POST', '/channels/rename', { from: 'src', to: 'dest' })
+    expect([refused.status, refused.body.error.code]).toEqual([403, 'forbidden'])
+    expect(await cans(board)).toEqual(before)
+    expect((await ada('GET', `/messages/${root.id}`)).body.message.channel).toBe('src')
+    // Where nothing under the new path is out of her reach, she renames it. And Julian, whom nothing limits, renames it there.
+    expect((await ada('POST', '/channels/rename', { from: 'src', to: 'elsewhere' })).status).toBe(200)
+    expect((await julian('POST', '/channels/rename', { from: 'elsewhere', to: 'dest' })).status).toBe(200)
+  })
+
   /**
    * `closed()`, on a store where `write` runs just before a rename's own event is appended, each
    * time or only the first: between the rename's look at the board, lines written, and its move.
@@ -305,6 +326,15 @@ describe('renaming a channel', () => {
     expect(lines).toEqual([{ 'security/': 'all', 'vault/': 'all' }, { 'security/': [], 'vault/': [] }])
     const now = await cans(board)
     expect([now[mine.id], now[lock.id]]).toEqual([{ 'vault/': 'all' }, { 'vault/': [] }])
+  })
+
+  it("leaves the old path's lines where whoever renamed can no longer take them out, shut out of a spot under it in between", async () => {
+    const shutOut = { principals: [{ kind: 'user' as const, userId: 'u_julian' }], can: { 'security/audit/': [] } }
+    const { board, julian, mine, lock } = await closedWith((board) => board.createGrant(shutOut))
+    expect((await julian('POST', '/channels/rename', { from: 'security', to: 'vault' })).status).toBe(200)
+    // The channel moved with its lines. The old ones reach a spot that's no longer his to change, so they stay: a path closed, and none opened.
+    const now = await cans(board)
+    expect([now[mine.id], now[lock.id]]).toEqual([{ 'security/': 'all', 'vault/': 'all' }, { 'security/': [], 'vault/': [] }])
   })
 
   it('refuses, and takes its lines back, when a channel is made under the new path between its look and its move', async () => {

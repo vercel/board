@@ -348,6 +348,34 @@ async function updated(identity: Identity, state: AccessState, { id, add, remove
   return { type: 'grant.updated' as const, payload: { id: row.id, principals: principals as never, can: next as never, by: identity.actor.id } }
 }
 
+/**
+ * A 403 unless `identity` may change the grants as a rename would, on `before`, the grants it
+ * appends to. A rename writes lines in grants, so whoever renames is judged as for a grant write
+ * of their own, by `checkGrantChange`'s reach: `manage` at each pattern a line is written or
+ * taken out at, and at every more specific spot under it by their own limits, so no line reaches
+ * where they couldn't put one. It names no one new, so like a removal it's judged by reach alone.
+ * Where it failed is only news to whoever may list the grants.
+ */
+async function mayRename(identity: Identity, { from }: Renaming, patterns: readonly string[], before: readonly StoredGrant[], after: readonly GrantShape[], accessIn: AccessIn) {
+  if (patterns.length === 0) return
+  const standing = await changerAccess(identity, before, accessIn)
+  if (standing === null) return
+  const refused = checkGrantChange({ ...standing, after, revoked: { can: Object.fromEntries(patterns.map((pattern) => [pattern, []])) } })
+  if (!refused) return
+  throw forbidden(
+    lists(identity)
+      ? `this token can't rename ${from}: its grants would change at ${refused.pattern}, where you can't manage grants`
+      : `this token can't rename ${from}: it needs manage wherever the channel's grants would change`,
+  )
+}
+
+/** `grants` with each of `changes` in place of the grant it changes. */
+const withCans = (grants: readonly StoredGrant[], changes: readonly { id: string; can: WrittenCan }[]): StoredGrant[] =>
+  grants.map((grant) => {
+    const change = changes.find((one) => one.id === grant.id)
+    return change ? { ...grant, can: change.can } : grant
+  })
+
 /** A channel's rename, as the grants see it: its paths, and whether another channel is under each. */
 export type Renaming = { from: string; to: string; under: { from: boolean; to: boolean } }
 /** The lines a rename wrote for a channel's new path, each by its grant: what's taken back when the channel doesn't move. */
@@ -485,17 +513,19 @@ export function createTrust(options: {
     /**
      * The first half of a channel's rename, before it moves: the lines that keep its access,
      * written for its new path beside the old ones, which changes no channel's access. A 409
-     * `channel_granted` when it couldn't keep it, and a 403 for a caller that can't manage
-     * grants wherever a line would change. Answers the lines it wrote, for `unrenamed`.
+     * `channel_granted` when it couldn't keep it, and a 403 for a caller that couldn't change
+     * grants so itself (`mayRename`), judged on the grants it appends to. Answers the lines it
+     * wrote, for `unrenamed`.
      * `renamedGrants`' rule, which Vercel's API runs in the rename itself.
      */
     async renaming(identity: Identity, rename: Renaming): Promise<Brought> {
       return whileHeadMoves(async () => {
         const { state, index } = await latest()
-        const result = renamedGrants({ grants: Object.values(state.grants).map(storedGrant), ...rename })
+        const before = Object.values(state.grants).map(storedGrant)
+        const result = renamedGrants({ grants: before, ...rename })
         if ('refused' in result) throw renameRefused(result.refused, rename)
-        for (const pattern of result.patterns)
-          if (!identity.principal.access.at('manage', pattern)) throw forbidden(`this token can't manage ${pattern}, where a grant for ${rename.from} would change`)
+        // Both halves' lines, before either is written: the old path's go once the channel has moved.
+        await mayRename(identity, rename, result.patterns, before, withCans(before, result.first), accessIn)
         if (result.first.length === 0) return []
         await session.append.ifLastIndex(index, ...result.first.map((change) => canSet(state, change, identity)))
         return result.first.flatMap(({ id, can }) => {
@@ -506,14 +536,23 @@ export function createTrust(options: {
     },
     /**
      * The second half, once the channel is at its new path: the lines its old path no longer
-     * needs go. Grants changed since so that the rule would refuse are left as they are, lines
-     * too many, which close nothing that's there.
+     * needs go. Grants changed since so that the rule would refuse, or so that the renamer may no
+     * longer take them out, are left as they are: lines too many, which close nothing that's there.
      */
     async renamed(identity: Identity, rename: Renaming): Promise<void> {
       await whileHeadMoves(async () => {
         const { state, index } = await latest()
-        const result = renamedGrants({ grants: Object.values(state.grants).map(storedGrant), ...rename })
+        const before = Object.values(state.grants).map(storedGrant)
+        const result = renamedGrants({ grants: before, ...rename })
         if ('refused' in result || result.then.length === 0) return
+        const may = await mayRename(identity, rename, result.patterns, before, withCans(before, result.then), accessIn).then(
+          () => true,
+          (error: unknown) => {
+            if (error instanceof HttpError && error.status === 403) return false
+            throw error
+          },
+        )
+        if (!may) return
         await session.append.ifLastIndex(index, ...result.then.map((change) => canSet(state, change, identity)))
       })
     },

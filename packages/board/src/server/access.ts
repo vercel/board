@@ -558,7 +558,10 @@ export type GrantsRenamed = {
   first: { id: string; can: WrittenCan }[]
   /** Each grant the rename changes, as it leaves it: the new path's lines in, the old path's own out. */
   then: { id: string; can: WrittenCan }[]
-  /** Each pattern a line is written or removed at: whoever renames needs `manage` at each. */
+  /**
+   * Each pattern a line is written or removed at. Whoever renames is judged there as for a grant
+   * write of their own, by reach: `checkGrantChange` with these as a `revoked` grant's patterns.
+   */
   patterns: ChannelPattern[]
 }
 
