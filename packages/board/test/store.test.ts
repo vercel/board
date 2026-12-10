@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BoardEventView, InboxEventView, InboxItemView, MessageView, ScheduleView, SchemaView, TaskView } from '../src/api/routes.ts'
+import type { BoardEventView, InboxEventView, InboxItemView, MessageView, ScheduleView, SchemaView, TaskView, TypingView } from '../src/api/routes.ts'
 import { block } from '../src/contract/blocks.ts'
 import * as store from '../inspector/store.ts'
 import { continues } from '../inspector/store.ts'
@@ -875,5 +875,38 @@ describe("the inspector's inbox", () => {
     expect(Object.keys(store.unfollowed(state, '#www/').inbox.follows ?? {}).sort()).toEqual(['12', '16', '7', '8'])
     // Before the board has listed them, a post is no news of what's followed: the list is still to come.
     expect(store.applyEvent(mine, postedEvent(message(12))).inbox.follows).toBeNull()
+  })
+})
+
+describe("a thread's typing line", () => {
+  const typer = (name: string, thread: string, more: { status?: string; via?: string } = {}): TypingView => ({
+    thread,
+    channel: 'ops',
+    actor: {
+      id: more.via ? `vercel:user:u_${more.via}+${name}` : `vercel:user:u_${name}`,
+      kind: more.via ? 'agent' : 'person',
+      handle: more.via ? `${more.via}/${name}` : name,
+      name,
+      avatar: null,
+      ...(more.via ? { via: { name: more.via, environment: null } } : {}),
+    },
+    ...(more.status === undefined ? {} : { status: more.status }),
+  })
+  const line = (typing: TypingView[], thread = '5') => store.typingLine({ typing, me: start.me }, thread)
+
+  it('names who else is typing in the thread, and what each says they are doing', () => {
+    expect(line([])).toBe('')
+    expect(line([typer('ada', '5')])).toBe('ada is typing…')
+    expect(line([typer('ada', '5'), typer('grace', '5')])).toBe('ada and grace are typing…')
+    expect(line([typer('ada', '5'), typer('grace', '5'), typer('lin', '5')])).toBe('ada, grace, and lin are typing…')
+    // What someone says they're doing stands in for "is typing", after those who only type.
+    expect(line([typer('claude', '5', { via: 'ada', status: 'running tests…' }), typer('grace', '5')])).toBe('grace is typing… · claude via ada: running tests…')
+  })
+
+  it('leaves out you, and whoever types in another thread', () => {
+    expect(line([typer('julian', '5')])).toBe('')
+    expect(line([typer('julian', '5'), typer('ada', '6')])).toBe('')
+    // Your agent is someone else: its typing shows while you read as yourself.
+    expect(line([typer('claude', '5', { via: 'julian' })])).toBe('claude via julian is typing…')
   })
 })
