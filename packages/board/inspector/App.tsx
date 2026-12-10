@@ -15,7 +15,7 @@ import { actorFor, TaskCard, taskIds } from './task.tsx'
 import { Tasks } from './tasks.tsx'
 import { FilterButton, FilterChips } from './filters.tsx'
 import { FollowToggle, Inbox } from './inbox.tsx'
-import { arriving, byWritten, channelRows, channelThreads, filtering, isTask, knownLabels, listingOf, lookedAt, matches, mentionables, namesOf, newFromFor, profilesOf, recent, thread as threadOf, threadItem, threadSchedules, type Filter, type State, type Viewer } from './store.ts'
+import { arriving, byWritten, channelRows, channelThreads, filtering, isTask, knownLabels, listingOf, lookedAt, matches, mentionables, namesOf, newFromFor, profilesOf, recent, thread as threadOf, threadItem, threadSchedules, typingLine, type Filter, type State, type Viewer } from './store.ts'
 import { Ask, Header, nativeMenu, ResizeHandle, type KnownLabels } from './ui.tsx'
 import { boardWords, cadence, firstLine, until } from './words.ts'
 
@@ -543,6 +543,12 @@ function ThreadPane(props: { id: string; target: Where['target']; state: State; 
           </>
         )}
       </Feed>
+      {/* Always there, a line tall, so who starts and stops typing never moves what's being read. */}
+      {t && (
+        <p className="typing-line" aria-live="polite">
+          {typingLine(state, id)}
+        </p>
+      )}
       {t && (
         <Composer
           scope={`thread:${id}`}
@@ -553,6 +559,7 @@ function ThreadPane(props: { id: string; target: Where['target']; state: State; 
           // The inbox's item is acted on by keys, which a field with focus would take: typing starts the reply.
           unfocused={props.one !== undefined}
           onSend={({ text, noSync, labels, files, later }) => void board.send({ channel: t.root.channel, re: id, text, noSync, labels, files, ...(later ? { later } : {}) })}
+          onTyping={() => board.typing(id)}
           onEditLast={() => {
             const mine = lastOwn([t.root, ...t.replies], state.me!.actor)
             if (mine) setEditing(mine.id)

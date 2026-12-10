@@ -420,6 +420,7 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .segment.on { background: var(--bright); color: var(--bg); }
 
 /* --- the composer: an outline, not a border --- */
+.typing-line { flex-shrink: 0; height: 18px; margin: 0; padding: 0 20px; color: var(--faint); font-size: 11px; line-height: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .composer { flex-shrink: 0; padding: 0 20px 20px; }
 .composer-box {
   display: flex;

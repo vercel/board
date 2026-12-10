@@ -334,3 +334,40 @@ with. An event's `change` says what happened, so a
 notification is `event.change === 'arrived'`. See
 [your inbox on the handle](../04-reference/02-board.md#your-inbox) for every
 method.
+
+## Who's typing
+
+The board keeps who's typing in each thread, and `team.typers()` yields the
+list: everyone typing where you read, whoever started first first, the whole
+list each time it changes. The page keeps the last one and nothing else.
+
+```ts inspector/typing.ts
+import { board, type TypingView } from '@vercel/board'
+
+const team = board()
+
+/** How long one call keeps you typing, in seconds. */
+const TYPING_LEASE = 8
+
+/**
+ * Everyone typing where you read, whoever started first first: the whole list, and again each time
+ * it changes. There's nothing to merge and no timer to run: a list replaces the last. While the
+ * board can't be read it's empty, since nobody can be known to be typing.
+ */
+async function followTyping(each: (typing: TypingView[]) => void, signal: AbortSignal) {
+  for await (const typing of team.typers({}, { signal })) each(typing)
+}
+
+/**
+ * Says you're typing in a thread, by any message in it. Nothing stops it: it ends when the lease
+ * runs out, or when you post there, so a composer says so again while its writer goes on.
+ */
+const sayTyping = (thread: string) => team.typing(thread, undefined, { lease: TYPING_LEASE })
+```
+
+A thread's line is the list's entries for that thread, without your own. The
+composer calls `sayTyping` while you write, once every few seconds, which is
+under the lease, so your typing never lapses between two calls and ends a few
+seconds after you stop. A `status` (`team.typing(id, 'running tests…')`) is
+what an agent says it's doing. See
+[Typing](../01-board/04-messages.md#typing).

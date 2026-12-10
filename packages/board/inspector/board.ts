@@ -21,6 +21,7 @@ import {
   type SourceEvent,
   type SyncedView,
   type TaskView,
+  type TypingView,
 } from '@vercel/board'
 import { compileAccess } from '@vercel/board/access'
 import { toast } from './chrome.ts'
@@ -108,8 +109,9 @@ export async function setProfile(next: Profile | null | undefined): Promise<bool
     team = handle
     profile = next
     set((s) => ({ ...s, me }))
-    // The inbox shown is that actor's.
+    // The inbox shown is that actor's, and who's typing is read as them.
     void openInbox()
+    openTyping()
   } catch (error) {
     toast(`couldn't switch: ${said(error)}`)
     return false
@@ -213,6 +215,7 @@ export async function boot() {
   // The handle the page was given may be a profile already: who it is says so.
   person = shared ? null : (unprofiled ?? (me.profile === null ? me : await yourself.me()))
   void openInbox()
+  openTyping()
   const latest = await recent
   // Folded as live events are, oldest first, so an edit or a delete among them leaves its message as it is now.
   if ('page' in latest) {
@@ -351,6 +354,52 @@ export const loadFiltered = (channel: string | undefined, filter: store.Filter) 
     set((s) => store.merge(s, page.threads.flatMap((thread) => (thread.last ? [thread.message, thread.last] : [thread.message]))))
     await Promise.all(page.threads.filter((thread) => thread.replies > 1).slice(0, FILTERED_WHOLE).map((thread) => loadThread(thread.message.id)))
   })
+}
+
+// --- who's typing: everyone the board says is, and you while you write -----------------------
+
+// #region guide inspector/typing.ts
+/** How long one call keeps you typing, in seconds. */
+const TYPING_LEASE = 8
+
+/**
+ * Everyone typing where you read, whoever started first first: the whole list, and again each time
+ * it changes. There's nothing to merge and no timer to run: a list replaces the last. While the
+ * board can't be read it's empty, since nobody can be known to be typing.
+ */
+async function followTyping(each: (typing: TypingView[]) => void, signal: AbortSignal) {
+  for await (const typing of team.typers({}, { signal })) each(typing)
+}
+
+/**
+ * Says you're typing in a thread, by any message in it. Nothing stops it: it ends when the lease
+ * runs out, or when you post there, so a composer says so again while its writer goes on.
+ */
+const sayTyping = (thread: string) => team.typing(thread, undefined, { lease: TYPING_LEASE })
+// #endregion
+
+/** The list being followed: stopped when the page reads as someone else. */
+let typers: AbortController | null = null
+
+/** Follows who's typing as whoever the page reads as. A board that keeps none has no list: the page shows nobody. */
+function openTyping() {
+  typers?.abort()
+  const run = (typers = new AbortController())
+  followTyping((typing) => run === typers && set((s) => ({ ...s, typing })), run.signal).catch(() => {})
+}
+
+/** How often a thread hears you're typing while you go on, in ms: under the lease, so it never lapses between two. */
+const TYPING_EVERY_MS = 4000
+const told = new Map<string, number>()
+
+/**
+ * You're writing in a thread. A composer calls this at every change, and the board hears it once
+ * every few seconds. A thread you can't post in, or a board that keeps no typing, is nothing to say.
+ */
+export function typing(thread: string) {
+  if (Date.now() - (told.get(thread) ?? 0) < TYPING_EVERY_MS) return
+  told.set(thread, Date.now())
+  sayTyping(thread).catch(() => {})
 }
 
 // --- your inbox: what reached you, and what you follow ----------------------------------------
@@ -643,6 +692,8 @@ export async function send(
 ) {
   const files = post.files ?? outgoing.get(key) ?? []
   outgoing.set(key, files)
+  // A post ends your typing in its thread: what you write there next says so again at once.
+  if (post.re !== null) told.delete(post.re)
   const pending: store.Pending = {
     channel: post.channel,
     re: post.re,

@@ -81,6 +81,8 @@ export function Composer(props: {
   unfocused?: boolean
   onSend: (send: Send) => void
   onEditLast?: () => void
+  /** Hears each change that leaves something written, where the board is told its writer is typing. */
+  onTyping?: () => void
 }) {
   const [text, setText] = useState(() => readDraft(props.scope))
   const [channel, setChannel] = useState(props.channel ?? '')
@@ -146,6 +148,7 @@ export function Composer(props: {
   const change = (value: string) => {
     setText(value)
     writeDraft(props.scope, value)
+    if (value.trim()) props.onTyping?.()
   }
 
   const target = channel.trim().replace(/^#/, '')
