@@ -118,6 +118,25 @@ button.group-name:hover, .group-name.unread, .group-name[data-here] { color: var
 .sidebar .item:hover, .sidebar .item[aria-current='page'] { background: var(--shade); color: var(--bright); }
 .sidebar .item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar .item.unread { color: var(--bright); font-weight: 600; }
+/* A view, or a page of your own: its mark, then its name. */
+.sidebar .item.view { gap: 8px; }
+/* A channel's row: all of it opens the channel, and what folds its threads away is over that. */
+.sidebar .item.channel { position: relative; }
+.sidebar .item.channel[data-current] { background: var(--shade); color: var(--bright); }
+.sidebar .item.channel .link { flex: 1; min-width: 0; display: flex; align-items: center; }
+.sidebar .item.channel .link::after { content: ''; position: absolute; inset: 0; }
+.sidebar .item.channel .link:focus-visible { outline: 0; }
+.sidebar .item.channel:has(.link:focus-visible) { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.sidebar .item.channel .name { flex: 0 1 auto; }
+/* Its `#`, quieter than its name. */
+.sidebar .item.channel .hash { color: var(--faint); }
+.sidebar .item.channel .fold { position: relative; z-index: 1; flex-shrink: 0; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; color: var(--faint); }
+.sidebar .item.channel .fold:hover { background: var(--shade-hover); color: var(--bright); }
+.sidebar .item.channel .badge { position: relative; margin-left: auto; }
+.sidebar .item.channel .mirrored { display: grid; place-items: center; margin-left: 6px; color: var(--faint); }
+/* Its threads, a step in under it, each by its first line. */
+.sidebar .threads { margin: 0 0 4px 12px; }
+.sidebar .threads .item { padding-top: 3px; padding-bottom: 3px; font-size: 12px; }
 .sidebar .count { color: var(--faint); font-size: 11px; font-weight: 400; }
 /* The inbox's unread count, beside a channel or a group folded over some. */
 .sidebar .badge { min-width: 18px; height: 18px; margin-right: -6px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
@@ -534,26 +553,31 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .inbox-at { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .inbox-back { display: none; margin-right: 6px; }
 .inbox-items { display: grid; }
-.inbox-item { display: grid; grid-template-columns: 6px 28px minmax(0, 1fr) 24px; align-items: start; gap: 8px; padding: 8px 8px 8px 8px; outline: none; }
+.inbox-item { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 10px 10px 10px 12px; outline: none; }
 .inbox-item:hover, .inbox-item[aria-current] { background: var(--shade); }
 .inbox-item:focus-visible { outline: 2px dashed var(--accent); outline-offset: -2px; }
-.inbox-item .dot { width: 6px; height: 6px; margin-top: 11px; border-radius: 50%; }
-.inbox-item.unread .dot { background: var(--accent); }
-.inbox-text { display: grid; gap: 1px; min-width: 0; }
-.inbox-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.inbox-head .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
-.inbox-item.unread .inbox-head .who { color: var(--bright); font-weight: 600; }
-.inbox-head .time { margin-left: auto; flex-shrink: 0; }
-.inbox-title, .inbox-latest { min-width: 0; overflow: hidden; color: var(--muted); }
-/* What it says, on two lines at most: the column is narrow. */
-.inbox-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.inbox-latest { text-overflow: ellipsis; white-space: nowrap; }
-.inbox-item.unread .inbox-title { color: var(--bright); }
-.inbox-latest { color: var(--faint); }
-.inbox-why, .inbox-where { color: var(--faint); font-size: 12px; white-space: nowrap; }
-.inbox-item.unread .inbox-why { color: var(--muted); }
-.inbox-item .tool { visibility: hidden; margin-top: 1px; }
+.inbox-item .avatar { margin-top: 2px; }
+.inbox-text { display: grid; gap: 2px; min-width: 0; }
+/* Who wrote last, and when: what a row is told by, so it's the row's weight. A read one is quieter. */
+.inbox-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; line-height: 20px; white-space: nowrap; }
+.inbox-head .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-weight: 600; }
+.inbox-item.unread .inbox-head .who { color: var(--bright); }
+.inbox-head .time { flex-shrink: 0; }
+/* What they said, on two lines at most: the column is narrow. */
+.inbox-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; overflow-wrap: anywhere; color: var(--faint); line-height: 1.4; }
+.inbox-item.unread .inbox-said { color: var(--dim); }
+/* Why it's here and where, then its thread's name: one line, the quietest. */
+.inbox-kind { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 3px; color: var(--faint); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.inbox-kind svg { flex-shrink: 0; }
+.inbox-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inbox-kind b { color: var(--muted); font-weight: 500; }
+/* The row's end, level with who: how many are unread, and under the pointer, its menu in the count's place. */
+.inbox-mark { display: grid; place-items: center end; min-width: 24px; height: 20px; }
+.inbox-mark > * { grid-area: 1 / 1; }
+.inbox-mark .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 11px; font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 18px; text-align: center; }
+.inbox-item .tool { visibility: hidden; }
 .inbox-item:hover .tool, .inbox-item:focus-within .tool, .inbox-item .tool[data-popup-open] { visibility: visible; }
+.inbox-item:hover .count, .inbox-item:focus-within .count, .inbox-item:has(.tool[data-popup-open]) .count { visibility: hidden; }
 .task-places { display: grid; padding: 0 12px; }
 .task-place { display: flex; align-items: center; gap: 12px; padding: 5px 8px; color: var(--dim); }
 .task-place:hover { background: var(--shade); color: var(--bright); }
@@ -688,17 +712,17 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 
 /* --- going somewhere by name: a field over the page, and what it finds under it --- */
 .jump-backdrop { position: fixed; inset: 0; z-index: 70; background: var(--accent-transparent); }
-.jump { position: fixed; inset: 14vh auto auto 50%; z-index: 71; width: min(560px, calc(100vw - 32px)); margin: 0; transform: translateX(-50%); }
-.jump::backdrop { background: none; }
-.jump > [data-slot='command'] { display: flex; flex-direction: column; max-height: 70vh; border: 1px solid var(--dim); background: var(--bg); color: var(--muted); }
+.jump-dialog { position: fixed; inset: 14vh auto auto 50%; z-index: 71; width: min(560px, calc(100vw - 32px)); margin: 0; transform: translateX(-50%); }
+.jump-dialog::backdrop { background: none; }
+.jump-dialog > [data-slot='command'] { display: flex; flex-direction: column; max-height: 70vh; border: 1px solid var(--dim); background: var(--bg); color: var(--muted); }
 .jump-field { flex-shrink: 0; width: 100%; height: 42px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--hairline); outline: 0; background: none; font-size: 14px; }
 .jump-field::placeholder { color: var(--faint); }
 .jump-list { min-height: 0; padding: 6px; overflow-y: auto; }
-.jump .item .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.jump-dialog .item .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* What says nothing was found is there all along, for a screen reader to hear it: it takes no room until it says so. */
-.jump .empty-item:empty { padding: 0; }
-.jump .empty-item:not(:empty) { padding: 12px 14px; }
-.jump .item svg, .jump-view { flex-shrink: 0; width: 13px; color: var(--faint); }
+.jump-dialog .empty-item:empty { padding: 0; }
+.jump-dialog .empty-item:not(:empty) { padding: 12px 14px; }
+.jump-dialog .item svg, .jump-view { flex-shrink: 0; width: 13px; color: var(--faint); }
 
 .toasts { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 8px; z-index: 60; }
 .toast { max-width: 420px; padding: 8px 12px; border: 1px solid var(--dim); background: var(--bg); color: var(--bright); }
@@ -709,3 +733,16 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 @media (pointer: coarse) {
   input, textarea, select { font-size: 16px !important; }
 }
+
+/* A channel mirrored in Slack: Slack's mark in the channel's header, lit while the mirror runs, and the panel that asks for one. */
+.slack-mark { flex-shrink: 0; }
+.tool.mirror { position: relative; }
+.tool.mirror.active { color: var(--accent); }
+/* One that waits on its Slack channel is the mark as it is with no mirror, with a dot on it. */
+.tool.mirror.pending::after { content: ''; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--bg); }
+.mirror-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.mirror-panel p { max-width: 100%; margin: 0; font-size: 12px; line-height: 1.5; white-space: normal; }
+.mirror-panel .ask { align-self: stretch; }
+.mirror-panel .hint.refused { color: var(--red); }
+.mirror-command { align-self: stretch; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 10px; background: var(--shade); }
+.mirror-command code { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; line-height: 1.5; }
