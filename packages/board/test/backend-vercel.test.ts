@@ -5918,6 +5918,8 @@ describe("callers on Vercel's API", () => {
       expect(await jb.post('ops', { id: 'once', text: 'hi' }), String(refuses)).toMatchObject({ id: first.id, channel: 'dev' })
       // An API that refuses the parameter is asked it once, and gets the same post again without it.
       expect(asked, String(refuses)).toEqual(refuses ? [true, false, false] : [true, true])
+      // Read or answered, it's the same message: the same post's retry where the API answers its channel and author is the one read here.
+      expect(await handleOn(api).post('ops', { id: 'once', text: 'hi' }), String(refuses)).toEqual(first)
       expect((await handleOn(api).channel('dev').messages()).messages.map((message) => message.id)).toEqual([first.id])
     }
   })
