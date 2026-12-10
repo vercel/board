@@ -133,6 +133,8 @@ type ApiMessage = {
  * a caller that may post there but not read answers.
  */
 type Posted = { thread: { id: string; channelId?: string }; message: { id: string; threadId: string; sequence: number } }
+/** A post as the API answers it, with its thread's channel and the actors it names when asked (`include=channel`, `with=actors`) and the caller reads them. */
+type PostAnswer = ({ thread: ApiThread; message: ApiMessage } | Posted) & { channel?: ApiChannel; actors?: ApiActorView[] }
 /** A message posted later as its creator, in `channelId` or as a reply in `threadId`. Times are milliseconds. */
 type ApiSchedule = {
   id: string
@@ -3027,6 +3029,24 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     posted.set(channelId, name)
     return name
   }
+  /** Whether the API answers a new thread with its channel and the actors it names (`include=channel`, `with=actors`), as it does a reply: until it refuses either, it's asked. */
+  let threadsWithChannel = true
+  /**
+   * A new thread, posted with `body`, with its channel and the actors it names, which the API answers with it, so naming
+   * either costs no request of its own. An API from before them takes no parameter it doesn't know and answers 400 before
+   * it posts: the same post, its operation ID and all, is sent again without them, and they're never asked again.
+   */
+  async function startThread(who: Who, body: Record<string, unknown>, signal?: AbortSignal): Promise<PostAnswer> {
+    const path = await onBoard(who, '/threads')
+    if (threadsWithChannel)
+      try {
+        return await api<PostAnswer>(who, 'POST', path, { query: { include: 'channel', ...(namesById ? { with: 'actors' } : {}) }, body, signal })
+      } catch (error) {
+        if (!unknownParameter(error, 'include') && !unknownParameter(error, 'with')) throw error
+        threadsWithChannel = false
+      }
+    return api<PostAnswer>(who, 'POST', path, { body, signal })
+  }
 
   /** A post's client ID, as the API takes one: its own when it fits, a hash of it when it doesn't. */
   const clientIdOf = async (id: string) => (CLIENT_ID.test(id) ? id : `h.${(await sha256(id)).slice(0, 64)}`)
@@ -4701,16 +4721,17 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     async post(caller, input, signal) {
       const who = whoOf(caller)
       const clientId = input.id !== undefined ? await clientIdOf(input.id) : undefined
-      let made: { thread: ApiThread; message: ApiMessage } | Posted
+      let made: PostAnswer
       let channelName: string
       if (input.channel !== undefined) {
         // By name: the API checks `post` there and makes the channel on its first post, so a caller
         // that may post but not read, which can't list or make channels, can still start a thread.
         channelName = input.channel
-        made = await api(who, 'POST', await onBoard(who, '/threads'), {
-          body: { operationId: operationId(), channel: input.channel, text: input.text, ...(input.labels && Object.keys(input.labels).length ? { labels: input.labels } : {}), ...(clientId ? { clientId } : {}), ...(input.attachments?.length ? { attachments: input.attachments } : {}), ...(input.noSync ? { noSync: true } : {}) },
+        made = await startThread(
+          who,
+          { operationId: operationId(), channel: input.channel, text: input.text, ...(input.labels && Object.keys(input.labels).length ? { labels: input.labels } : {}), ...(clientId ? { clientId } : {}), ...(input.attachments?.length ? { attachments: input.attachments } : {}), ...(input.noSync ? { noSync: true } : {}) },
           signal,
-        })
+        )
       } else {
         // The message's ID says its thread and where it is in it, so nothing is read before the post.
         const to = locate(input.re!)
@@ -4724,7 +4745,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
           throw badRequest(`after: ${input.after} isn't in ${input.re}'s thread`, 'invalid_after')
         }
         // The API answers the post with its thread's channel and the actors it names, when asked: what a read of the message was for.
-        const reply = await api<({ thread: ApiThread; message: ApiMessage } | Posted) & { channel?: ApiChannel; actors?: ApiActorView[] }>(who, 'POST', await onBoard(who, `/threads/${encodeURIComponent(to.threadId)}/messages`), {
+        const reply = await api<PostAnswer>(who, 'POST', await onBoard(who, `/threads/${encodeURIComponent(to.threadId)}/messages`), {
           query: { include: 'channel', ...(namesById ? { with: 'actors' } : {}) },
           body: { operationId: operationId(), text: input.text, ...(input.labels && Object.keys(input.labels).length ? { labels: input.labels } : {}), ...(to.sequence > 1 ? { replyTo: to.sequence } : {}), ...(clientId ? { clientId } : {}), ...(input.attachments?.length ? { attachments: input.attachments } : {}), ...(after ? { after: after.sequence } : {}), ...(input.noSync ? { noSync: true } : {}) },
           signal,
@@ -4735,13 +4756,14 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
           if (error instanceof HttpError && (error.code === 'thread_not_found' || error.code === 'invalid_reply')) throw notFound(`message not found: ${input.re}`, 'message_not_found')
           throw error
         })
-        if ('text' in reply.message) keepActors(who, reply as { thread: ApiThread; message: ApiMessage; actors?: ApiActorView[] })
-        if (reply.channel) learn(who, reply.channel)
         // An answer without the channel is a retry's, in a channel the caller no longer reads, or IDs alone: it's read as it was before, by its ID or with the message.
         channelName = (reply.channel ?? (reply.thread.channelId !== undefined ? await channelById(who, reply.thread.channelId) : (await messageIn(who, input.re!, signal)).channel)).name
         made = reply
       }
-      channelName = await landedIn(who, made.thread.channelId, channelName, clientId)
+      if ('text' in made.message) keepActors(who, made as { thread: ApiThread; message: ApiMessage; actors?: ApiActorView[] })
+      // The channel the answer names is the one the post landed in, a retry's included. Without it, a new thread's is the one it named, unless a retry landed elsewhere.
+      if (made.channel) learn(who, made.channel)
+      channelName = made.channel?.name ?? (await landedIn(who, made.thread.channelId, channelName, clientId))
       return { message: await view(who, 'text' in made.message ? made.message : await sent(who, made.message, input), channelName) }
     },
     async posted(caller, { id }, signal) {

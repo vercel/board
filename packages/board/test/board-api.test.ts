@@ -50,7 +50,7 @@ describe('board({ api })', () => {
     const { api, reached, route } = app()
     const team = make({ team: 'acme', name: 'incidents', ensure: false, api: `${APP}/api/vercel/`, fetch: route })
     expect((await team.post('ops', 'paged')).by.principal).toBe('vercel:user:u_jb')
-    expect(reached[0]).toBe(`POST ${APP}/api/vercel/v1/messageboard/boards/incidents/threads?slug=acme`)
+    expect(reached[0]).toBe(`POST ${APP}/api/vercel/v1/messageboard/boards/incidents/threads?slug=acme&include=channel&with=actors`)
     // A task's routes are the API's version 2, after the same address.
     await team.tasks.create('ops', 'rotate the key')
     expect(reached).toContain(`POST ${APP}/api/vercel/v2/messageboard/boards/incidents/tasks?slug=acme`)
@@ -65,7 +65,7 @@ describe('board({ api })', () => {
     vi.stubGlobal('fetch', route)
     const team = board({ team: 'acme', name: 'incidents', ensure: false, api: '/api/vercel' })
     expect((await team.post('ops', 'from a page')).by.principal).toBe('vercel:user:u_jb')
-    expect(reached[0]).toBe(`POST ${APP}/api/vercel/v1/messageboard/boards/incidents/threads?slug=acme`)
+    expect(reached[0]).toBe(`POST ${APP}/api/vercel/v1/messageboard/boards/incidents/threads?slug=acme&include=channel&with=actors`)
     // The team's boards, the same way.
     const listed = await listBoards({ team: 'acme', api: '/api/vercel' })
     expect(listed.boards.map((one) => one.name)).toEqual(['General', 'incidents'])
@@ -78,14 +78,14 @@ describe('board({ api })', () => {
     vi.stubGlobal('fetch', route)
     // With no api, the token goes with the request, to Vercel's API.
     await expect(nodeBoard({ team: 'acme', name: 'incidents', ensure: false }).post('ops', 'from a script')).rejects.toThrow()
-    expect([reached[0], brought[0]]).toEqual(['POST https://api.vercel.com/v1/messageboard/boards/incidents/threads?slug=acme', 'Bearer a-token-for-vercels-api'])
+    expect([reached[0], brought[0]]).toEqual(['POST https://api.vercel.com/v1/messageboard/boards/incidents/threads?slug=acme&include=channel&with=actors', 'Bearer a-token-for-vercels-api'])
     // Vercel's API by its own address is the same as none.
     await expect(nodeBoard({ team: 'acme', name: 'incidents', ensure: false, api: 'https://api.vercel.com/' }).post('ops', 'from a script')).rejects.toThrow()
-    expect([reached.at(-1), brought.at(-1)]).toEqual(['POST https://api.vercel.com/v1/messageboard/boards/incidents/threads?slug=acme', 'Bearer a-token-for-vercels-api'])
+    expect([reached.at(-1), brought.at(-1)]).toEqual(['POST https://api.vercel.com/v1/messageboard/boards/incidents/threads?slug=acme&include=channel&with=actors', 'Bearer a-token-for-vercels-api'])
     // With a route, the request brings none: the route adds its own, and that's who posts.
     const sent = reached.length
     expect((await nodeBoard({ team: 'acme', name: 'incidents', ensure: false, api: `${APP}/api/vercel` }).post('ops', 'from a script')).by.principal).toBe('vercel:user:u_jb')
-    expect(reached[sent]).toBe(`POST ${APP}/api/vercel/v1/messageboard/boards/incidents/threads?slug=acme`)
+    expect(reached[sent]).toBe(`POST ${APP}/api/vercel/v1/messageboard/boards/incidents/threads?slug=acme&include=channel&with=actors`)
     expect(brought.slice(sent)).toEqual(brought.slice(sent).map(() => null))
     // Nor does a sandbox get a deployment's own token for that address: its policy takes one it's passed.
     const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
