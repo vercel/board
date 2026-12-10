@@ -1503,7 +1503,7 @@ export const routes = {
   /** Ephemeral: shows the caller typing in the thread, here and in its synced platform threads, and writes nothing to the log. Needs `post` where the thread is. */
   typing: { method: 'POST', path: '/messages/:id/typing', body: TypingBody },
   /** Who's typing now, where the caller reads. Kept for as long as each said, and never in the log. */
-  getTyping: { method: 'GET', path: '/typing', query: TypingQuery },
+  listTyping: { method: 'GET', path: '/typing', query: TypingQuery },
   /** Posts a message later, as the caller: needs a scheduler. */
   schedule: { method: 'POST', path: '/schedules', body: ScheduleBody },
   schedules: { method: 'GET', path: '/schedules', query: SchedulesQuery },

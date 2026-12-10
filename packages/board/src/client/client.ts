@@ -1001,7 +1001,7 @@ export function createBoardClient(options: ClientOptions) {
     label: (id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }) =>
       call<{ ok: true }>('POST', `/messages/${path(id)}/labels`, { body: change }),
     /**
-     * You're typing in the message's thread: `getTyping` shows it to everyone who reads there, and
+     * You're typing in the message's thread: `listTyping` shows it to everyone who reads there, and
      * the platform threads it's synced to show it too. It lasts `lease` seconds from this call
      * (two minutes when left out, and at most), or until you post there, and calling again keeps
      * it going. Ephemeral: nothing goes in the log. Answers the platform threads that took it.
@@ -1015,7 +1015,7 @@ export function createBoardClient(options: ClientOptions) {
      * replaces the last, so there's nothing to merge or to time out. While the board can't be
      * read the list is empty, and `onState` says so.
      */
-    async *getTyping(query: { channel?: string } = {}, opts: EventsOptions = {}): AsyncGenerator<TypingView[]> {
+    async *listTyping(query: { channel?: string } = {}, opts: EventsOptions = {}): AsyncGenerator<TypingView[]> {
       let after: string | undefined
       let anyone = false
       let failures = 0

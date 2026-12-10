@@ -293,7 +293,7 @@ async function inputOf(name: Method, request: Request, url: URL, params: Record<
       return FollowsQuery.parse(queryObject(url))
     case 'typing':
       return { id, ...(TypingBody.parse(await body()) ?? {}) }
-    case 'getTyping':
+    case 'listTyping':
       return TypingQuery.parse(queryObject(url))
     case 'readSource':
       return { key, ...SourceReadQuery.parse(queryObject(url)) }

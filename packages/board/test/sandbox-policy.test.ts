@@ -236,7 +236,7 @@ describe("sandboxPolicy() on Vercel's board", () => {
     // Typing, and who else is: the agent says what it's doing, and reads it as any reader does.
     await agent.typing(root.id, 'reading the logs', { lease: 30 })
     const stop = new AbortController()
-    const lists = agent.getTyping({ channel: 'dev' }, { signal: stop.signal })
+    const lists = agent.listTyping({ channel: 'dev' }, { signal: stop.signal })
     const typing: TypingView[] = (await lists.next()).value ?? []
     expect(typing.map((one) => [one.actor.id, one.status])).toEqual([['vercel:project:prj_pong:production+fixer', 'reading the logs']])
     stop.abort()

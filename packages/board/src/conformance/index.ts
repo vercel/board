@@ -553,7 +553,7 @@ async function leaveInbox(reader: Board, items: readonly string[], posts: readon
 
 /** Who `reader` is told is typing in `thread` now: the first list a read of who's typing answers. */
 async function typingIn(reader: Board, thread: MessageView): Promise<TypingView[]> {
-  for await (const typing of reader.getTyping({ channel: thread.channel })) return typing.filter((one) => one.thread === thread.id)
+  for await (const typing of reader.listTyping({ channel: thread.channel })) return typing.filter((one) => one.thread === thread.id)
   return []
 }
 
@@ -2864,7 +2864,7 @@ const CHECKS: Check[] = [
       const thread = await post(ctx, 'conformance: a thread to type in while one waits')
       const mine = (typing: TypingView[]) => typing.some((one) => one.thread === thread.id && one.actor.id === ctx.me.actor)
       const stop = new AbortController()
-      const lists = ctx.board.getTyping({ channel: ctx.channel }, { signal: stop.signal })
+      const lists = ctx.board.listTyping({ channel: ctx.channel }, { signal: stop.signal })
       try {
         await told(lists, (typing) => !mine(typing), 'a reader should be told who is typing at once')
         const next = told(lists, mine, 'a reader that waits should be told when someone starts typing')
@@ -2901,7 +2901,7 @@ const CHECKS: Check[] = [
       await ctx.board.typing(thread.id, undefined, { lease: 5 })
       same((await typingIn(ctx.withCan(`${ctx.channel}=read`), thread)).length, 1, 'how many a reader of the channel is told are typing')
       const elsewhere = ctx.withCan(`${ctx.channel}/elsewhere=read`)
-      for await (const typing of elsewhere.getTyping()) {
+      for await (const typing of elsewhere.listTyping()) {
         check(!typing.some((one) => one.thread === thread.id), "typing in a thread its reader can't read shouldn't be shown")
         break
       }

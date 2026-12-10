@@ -4015,7 +4015,7 @@ describe('vercel()', () => {
     const elsewhere = await team.post('alerts/eu', 'and in fra1')
     /** The first list a read answers. */
     const now = async (query?: { channel?: string }) => {
-      for await (const typing of team.getTyping(query)) return typing
+      for await (const typing of team.listTyping(query)) return typing
       return []
     }
     expect(await now()).toEqual([])
@@ -4036,8 +4036,8 @@ describe('vercel()', () => {
     board({ backend })
     const caller = { self: null, origin: { via: { kind: 'client', name: null } } } as Caller
     const signal = new AbortController().signal
-    const { cursor } = await backend.getTyping(caller, {}, signal)
-    const waiting = backend.getTyping(caller, { after: cursor, wait: 300 }, signal)
+    const { cursor } = await backend.listTyping(caller, {}, signal)
+    const waiting = backend.listTyping(caller, { after: cursor, wait: 300 }, signal)
     await new Promise((resolve) => setTimeout(resolve, 100))
     await team.typing(root.id, 'back on it', { lease: 30 })
     expect((await waiting).typing.map((one) => one.status)).toEqual([undefined, 'back on it'])
@@ -4049,7 +4049,7 @@ describe('vercel()', () => {
     await fixer.typing(typed.id)
     const reader = handleOn(naming, 'user:u_ada')
     naming.requests.length = 0
-    for await (const typing of reader.getTyping()) {
+    for await (const typing of reader.listTyping()) {
       expect(typing).toEqual([{ thread: typed.id, channel: 'alerts', actor: expect.objectContaining({ id: 'vercel:user:u_jb+fixer', kind: 'agent', name: 'fixer' }) }])
       break
     }
@@ -5115,7 +5115,7 @@ describe('vercel()', () => {
     expect(s.typing).toEqual(['slack:C1:300'])
     // Its own sync shows it on Slack, and the API is told once: it keeps who's typing for whoever reads the board.
     expect(api.requests.filter((path) => path.endsWith('/typing'))).toEqual([expect.stringMatching(/^POST \/boards\/[^/]+\/messages\/[^/]+\/typing$/)])
-    for await (const typing of handleOn(api).getTyping()) {
+    for await (const typing of handleOn(api).listTyping()) {
       expect(typing).toMatchObject([{ thread: root!.id, channel: 'general', actor: { kind: 'deployment' } }])
       break
     }
