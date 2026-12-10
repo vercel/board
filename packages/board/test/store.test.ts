@@ -518,7 +518,7 @@ describe('the inspector store', () => {
     expect(boardWords({ url: 'https://board.acme.com/api/board' })).toEqual({ name: 'board.acme.com', at: '/api/board' })
     expect(boardWords({ url: 'http://localhost:4000/' })).toEqual({ name: 'localhost:4000', at: null })
     // Before it has answered.
-    expect(boardWords(null)).toEqual({ name: 'board', at: null })
+    expect(boardWords(null)).toEqual({ name: 'Board', at: null })
   })
 
   it("keeps a post to send later through a message that lands saying the same", () => {
