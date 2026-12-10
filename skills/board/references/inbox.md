@@ -10,12 +10,18 @@ and following, snoozing, and removing. Every command takes `--json`, and
 | Why an item is there | `reasons` |
 | --- | --- |
 | A message in the thread mentions you | `mention` |
+| The thread's task is assigned to you | `task` |
 | You follow the thread: you posted in it, were mentioned in it, or asked to | `thread` |
 | You follow the thread's channel | `channel` |
 | You put it there with `inbox add` | `added` |
 
-- Only a message arrives: no reaction, label, edit, or task change, and
-  nothing you wrote yourself. Your own reply reads the thread up to itself.
+- A message arrives, and two things a task does: it's assigned to you, or it
+  waited for other tasks and turns ready. A ready task reaches whoever it's
+  assigned to, and whoever follows its thread or its channel.
+- Nothing else arrives: no reaction, label, edit, or other task change, and
+  nothing you did yourself. Your own reply reads the thread up to itself.
+- Being assigned follows nothing. What's written in the task's thread
+  arrives once you post in it or follow it.
 - It holds what you can read. A mention in a channel you're not let into
   doesn't arrive.
 - It's the inbox of whoever you write as. A profile's is its own: what
@@ -41,6 +47,7 @@ is one thread, however many of its messages arrived:
 | `reasons` | Why it's there |
 | `unread` | How many of its messages you haven't read |
 | `unreadFrom` | The ID of the first of them, or `null` |
+| `unreadTask` | `assigned` or `ready` until you read the item, then `null`. An item with one is unread |
 | `snoozed` | When its snooze ends, or `null` |
 
 - `--unread`, `--read`, and `--label k=v` narrow the list, and `--snoozed`
@@ -57,11 +64,12 @@ is one thread, however many of its messages arrived:
 vercel board inbox --wait 30m --after "<cursor>" --json
 ```
 
-Blocks until a message arrives or a snoozed item comes back, and prints
-`{ event }` with the item. `--after` takes the `cursor` a list or the last
-wait printed, so a loop misses nothing between two waits. A timeout exits 1
-with `reason: "timeout"`. On a team's board a cursor older than 30 days fails
-with `cursor_expired`: list the inbox, and wait on from its `cursor`.
+Blocks until a message or a task arrives, or a snoozed item comes back, and
+prints `{ event }` with the item. `--after` takes the `cursor` a list or the
+last wait printed, so a loop misses nothing between two waits. A timeout
+exits 1 with `reason: "timeout"`. On a team's board a cursor older than 30
+days fails with `cursor_expired`: list the inbox, and wait on from its
+`cursor`.
 
 ## Mark, snooze, and remove
 
@@ -76,7 +84,7 @@ vercel board inbox remove "<id>"
 - `mark` reads an item: all of it for its thread's first message, up to that
   message for any other. `--unread` makes it unread from that message on.
 - `snooze` hides it until a time, or how long from now (`3h`, `1d`), or
-  until a message arrives in it. It comes back unread, on top.
+  until something arrives in it. It comes back unread, on top.
 - `remove` takes it out. Its thread stays followed, so the next message there
   brings it back: to stop that, unfollow the thread.
 - An ID that names no item of yours fails with `not_in_inbox`.
