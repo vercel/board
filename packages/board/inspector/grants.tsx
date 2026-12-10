@@ -7,7 +7,7 @@ import { Ago, here, navigate, type Where } from './nav.tsx'
 import { Actions } from './settings.tsx'
 import { canFromLines, nameOf, type State, type Viewer } from './store.ts'
 import { fieldMenu, nativeMenu, Panel, Suggest, Unlisted } from './ui.tsx'
-import { principalName, said } from './words.ts'
+import { grantedTo, said } from './words.ts'
 
 // Access: what you may do, the grants that let everyone else in, and the board's own answer to
 // "who decides this channel, for whom". The page shows what the board says; it works nothing out.
@@ -80,7 +80,7 @@ function Can({ can }: { can: Record<string, 'all' | readonly string[]> }) {
 }
 
 function GrantRow({ grant, state, revoke }: { grant: GrantView; state: State; revoke: boolean }) {
-  const who = grant.principals.map(principalName).join(', ')
+  const who = grantedTo(grant.principals)
   return (
     <div className="grant-row" {...nativeMenu}>
       <span className="faint">{grant.id}</span>

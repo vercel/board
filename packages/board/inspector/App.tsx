@@ -84,7 +84,7 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
   // The tab says which board too, so two inspectors side by side tell apart.
   const named = boardWords(state.discovery).name
   useEffect(() => {
-    document.title = `${current.view === 'page' ? current.page.name : current.view === 'channel' ? `#${current.channel}` : current.view === 'settings' ? `${capital(current.section)} · settings` : current.view === 'missing' ? 'Nothing here' : capital(current.view)} · ${named}`
+    document.title = `${current.view === 'page' ? current.page.name : current.view === 'channel' ? `#${current.channel}` : current.view === 'settings' ? `${capital(current.section)} · Settings` : current.view === 'missing' ? 'Nothing here' : capital(current.view)} · ${named}`
   }, [where.path, named])
 
   const known = useMemo(() => knownLabels(state), [state.messages])

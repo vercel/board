@@ -3,7 +3,7 @@ import type { BoardEventView, InboxEventView, InboxItemView, MessageView, Schedu
 import { block } from '../src/contract/blocks.ts'
 import * as store from '../inspector/store.ts'
 import { continues } from '../inspector/store.ts'
-import { boardWords, cadence, clock, laterFields, laterTiming, localInput, principalName, refusal, span, timingWords, until } from '../inspector/words.ts'
+import { boardWords, cadence, clock, grantedTo, laterFields, laterTiming, localInput, principalName, refusal, span, timingWords, until } from '../inspector/words.ts'
 
 const ME = 'vercel:user:u_julian'
 
@@ -488,6 +488,15 @@ describe('the inspector store', () => {
     expect(principalName({ kind: 'github', repositoryId: null, repository: 'acme/web', workflow: 'ci.yml', branch: 'main' })).toBe('acme/web · ci.yml · main')
     expect(principalName({ kind: 'app', clientId: 'cl_1', name: null })).toBe('cl_1')
     expect(principalName({ kind: 'everyone' })).toBe('everyone')
+  })
+
+  it('starts a grant row with a capital only where it starts with a word', () => {
+    expect(grantedTo([{ kind: 'all-users' }, { kind: 'all-apps' }])).toBe('Every user, every app')
+    expect(grantedTo([{ kind: 'all-projects', environments: ['production'] }])).toBe('Every project (production)')
+    expect(grantedTo([{ kind: 'everyone' }])).toBe('Everyone')
+    expect(grantedTo([{ kind: 'user', userId: 'u_1', email: 'ada@acme.com' }, { kind: 'everyone' }])).toBe('ada@acme.com, everyone')
+    expect(grantedTo([{ kind: 'app', clientId: 'cl_1', name: null }])).toBe('cl_1')
+    expect(grantedTo([])).toBe('')
   })
 
   // --- schedules ---

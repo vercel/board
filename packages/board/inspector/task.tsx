@@ -4,7 +4,7 @@ import * as board from './board.ts'
 import { here, Link } from './nav.tsx'
 import { isTask, moves, nameOf, profilesOf, stateNow, type State, type TaskRoot, type TaskState, type Viewer } from './store.ts'
 import { AskForm, Menu, MenuItem, MenuSeparator, nativeMenu, Panel, type AskProps } from './ui.tsx'
-import { clock, firstLine } from './words.ts'
+import { capital, clock, firstLine } from './words.ts'
 
 // A task is a thread with a state, so it shows as one more line on its root: the state, who holds
 // it and for how long, who it's for, what it waits for, and how it ended. The thread pane shows the
@@ -25,7 +25,7 @@ export function StateMark({ state }: { state: TaskState }) {
   return (
     <span className={`task-state ${state}`}>
       <Icon size={13} strokeWidth={2} />
-      {state}
+      {capital(state)}
     </span>
   )
 }

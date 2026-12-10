@@ -71,7 +71,7 @@ function Schedules({ state, viewer, now, all }: { state: State; viewer: Viewer; 
         listed.items.map((schedule) => (
           <div key={schedule.id} className="sched-row" {...nativeMenu}>
             <span className={schedule.state === 'pending' ? 'sched-when' : 'sched-when faint'} title={schedule.next ? new Date(schedule.next).toLocaleString() : undefined}>
-              {schedule.state === 'pending' && schedule.next ? capital(until(schedule.next, now)) : schedule.state}
+              {schedule.state === 'pending' && schedule.next ? capital(until(schedule.next, now)) : capital(schedule.state)}
             </span>
             <span className="faint">{capital(cadence(schedule))}</span>
             <span className="sched-text">{firstLine(schedule.text) || 'Files only'}</span>

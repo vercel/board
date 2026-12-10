@@ -99,6 +99,14 @@ export function principalName(principal: PrincipalView): string {
   }
 }
 
+const WORDED: ReadonlySet<PrincipalView['kind']> = new Set(['all-users', 'all-projects', 'all-apps', 'everyone'])
+
+/** Everyone a grant names, as the line its row starts with. Words start with a capital; an email, a name or an ID is written as it is. */
+export function grantedTo(principals: PrincipalView[]): string {
+  const line = principals.map(principalName).join(', ')
+  return principals[0] && WORDED.has(principals[0].kind) ? capital(line) : line
+}
+
 const SPANS: [string, number][] = [
   ['d', 86_400_000],
   ['h', 3_600_000],
