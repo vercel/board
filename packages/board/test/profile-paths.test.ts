@@ -166,10 +166,10 @@ describe('who changes what a profile under another wrote', () => {
     expect((await agent('POST', `/messages/${theirs}/edit`, { text: 'not yours' })).status).toBe(403)
     expect((await agent('POST', `/messages/${theirs}/delete`, {})).status).toBe(403)
     expect((await support()('GET', `/messages/${theirs}`)).body.message).toMatchObject({ text: 'from Slack', deleted: false })
-    // Nor does the agent's name cover what they wrote.
+    // Nor does the agent's name, with what is under it, cover what they wrote.
     const by = async (who: string) => (await support()('GET', `/threads?channel=dev&by=${encodeURIComponent(who)}`)).body.threads.map((thread: { message: { id: string } }) => thread.message.id)
-    expect(await by(`${SUPPORT}+agent`)).toEqual([own.id])
-    expect(await by('support/agent')).toEqual([own.id])
+    expect(await by(`${SUPPORT}+agent/`)).toEqual([own.id])
+    expect(await by('support/agent/')).toEqual([own.id])
   })
 
   it("is by whole parts: a profile whose name another's starts with is not above it", async () => {
