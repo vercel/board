@@ -1,4 +1,4 @@
-import type { ActorView, BlockView, BoardEventView, ChannelView, Discovery, FollowView, GrantView, InboxEventView, InboxItemView, InboxPage, ManagedSyncView, Me, MessageView, RegistrationView, ScheduleTiming, ScheduleView, SchemaView, TaskView, ThreadsPage } from '@vercel/board'
+import type { ActorView, BlockView, BoardEventView, ChannelView, Discovery, FollowView, GrantView, InboxEventView, InboxItemView, InboxPage, ManagedSyncView, Me, MessageView, RegistrationView, ScheduleTiming, ScheduleView, SchemaView, TaskView, ThreadsPage, TypingView } from '@vercel/board'
 import { findBlocks } from '@vercel/board/schemas'
 import { canonicalEmoji } from './emoji.ts'
 import { mentionsMe, typable } from './mentions.ts'
@@ -103,6 +103,8 @@ export type State = {
   watchers: Listed<RegistrationView>
   /** The inbox of whoever the page reads as. */
   inbox: Inbox
+  /** Everyone typing where the page reads, as the board last listed them: whoever started first first. */
+  typing: TypingView[]
   /** The syncs the board runs itself, a channel mirrored in Slack among them. Null until they're read, and on a board that runs none. */
   syncs: ManagedSyncView[] | null
 }
@@ -128,7 +130,23 @@ export const initialState: State = {
   everySchedule: false,
   watchers: { is: 'unasked' },
   inbox: emptyInbox,
+  typing: [],
   syncs: null,
+}
+
+/**
+ * Who's typing in a thread besides you, as one line says it: those who only type by name
+ * (`ada and grace are typing…`), then each who says what they're doing, with it (`claude: running
+ * tests…`). Empty when nobody is.
+ */
+export function typingLine(state: Pick<State, 'typing' | 'me'>, thread: string): string {
+  const others = state.typing.filter((one) => one.thread === thread && one.actor.id !== state.me?.actor)
+  const plain = others.filter((one) => one.status === undefined).map((one) => shownName(one.actor))
+  const names = plain.length > 2 ? `${plain.slice(0, -1).join(', ')}, and ${plain.at(-1)}` : plain.join(' and ')
+  return [
+    ...(plain.length > 0 ? [`${names} ${plain.length === 1 ? 'is' : 'are'} typing…`] : []),
+    ...others.filter((one) => one.status !== undefined).map((one) => `${shownName(one.actor)}: ${one.status}`),
+  ].join(' · ')
 }
 
 /**
