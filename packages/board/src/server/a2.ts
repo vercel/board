@@ -874,11 +874,9 @@ function build(options: A2Options, binding: BoardBinding) {
         actor: { id: actor.id, kind: actor.kind, handle: actor.handle, name: actor.name, avatar: actor.avatar, ...(actor.via ? { via: { ...actor.via } } : {}) },
         ...(status === undefined ? {} : { status }),
       }
-      const targets = await whoTypes.start(typing, lease ?? TYPING_LEASE_S, async () => {
-        const { message, replies } = await methods.message(caller, { id }, signal)
-        return binding.typing([message, ...replies], status)
-      })
-      return { targets }
+      whoTypes.start(typing, lease ?? TYPING_LEASE_S)
+      const { message, replies } = await methods.message(caller, { id }, signal)
+      return { targets: await binding.typing([message, ...replies], status) }
     },
     async typers(caller, { channel, after, wait }, signal) {
       const { principal } = await identityOf(caller)

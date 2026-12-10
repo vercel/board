@@ -2983,11 +2983,12 @@ new list, and yields an empty one while the board can't be read.
   its thread in a mirrored Slack channel, and a deployment that runs a sync
   shows it through its own as well. The answer's `targets` lists the external
   threads that took it, and an unsynced thread answers `{ targets: [] }`.
-- **Not at every call.** `local()` shows a platform typing when it starts and
-  when its status changes, again after a post in the thread (Slack takes a
-  status down when the app posts), and once a minute while it goes on (Slack
-  keeps one for two minutes). A call between those answers the targets of the
-  last showing. A deployment's sync on Vercel's board shows it at each call.
+- **At each call.** `local()` and a deployment's sync on Vercel's board show a
+  platform typing every time it's said, since how long a platform shows it is
+  the platform's: two minutes on Slack, seconds elsewhere. Vercel's API, which
+  shows it only on Slack, tells Slack when it starts and when its status
+  changes, again after a post in the thread (Slack takes a status down when
+  the app posts), and once a minute while it goes on.
 - **Best-effort,** like edits and reactions: a platform that fails is skipped
   and logged.
 - **Slack** sets the thread's assistant status, which shows under the thread,

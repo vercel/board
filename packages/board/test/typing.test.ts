@@ -106,6 +106,19 @@ describe('typing', () => {
     expect((await timed(julian('GET', '/typing?wait=10'))).took).toBeLessThan(500)
   })
 
+  it('answers a held read when the time left gets shorter: the same said again with a shorter lease ends at the new time', async () => {
+    const { julian, ada, root, typing } = await setup()
+    const empty = (await typing()).cursor
+    await ada('POST', `/messages/${root}/typing`, { status: 'reading', lease: 30 })
+    const held = timed(julian('GET', `/typing?after=${(await typing()).cursor}&wait=10`))
+    await sleep(100)
+    await ada('POST', `/messages/${root}/typing`, { status: 'reading', lease: 1 })
+    const cut = await held
+    expect(cut.took).toBeGreaterThanOrEqual(900)
+    expect(cut.took).toBeLessThan(4000)
+    expect(cut.answer.body).toEqual({ typing: [], cursor: empty })
+  })
+
   it('lists one channel, or a channel and what is under it', async () => {
     const { julian, root, typing } = await setup()
     const under = (await julian('POST', '/messages', { channel: 'work/infra', text: 'the runner is slow' })).body.message.id

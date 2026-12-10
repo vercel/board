@@ -1,27 +1,17 @@
 import type { TypingView } from '../api/routes.ts'
 import { sha256 } from '../client/ids.ts'
 
-/**
- * How often a platform is shown typing that goes on. Slack keeps a status for two minutes, so one
- * shown again each minute never lapses while its actor keeps saying so.
- */
-const SHOW_AGAIN_MS = 60_000
-
 type Kept = TypingView & {
   /** When it ends unless its actor says so again, in ms. */
   until: number
   /** Its place among those who started, through every renewal: who started first is listed first. */
   since: number
-  /** When its platforms were last shown it, or null when they're due: before the first time, and once a post there cleared them. */
-  shown: number | null
-  /** The platform threads that took it then. */
-  targets: Promise<string[]>
 }
 
 /** Who's typing now, as `list` read it, and a way to wait for what it read to be out of date. */
 export type TypingNow = {
   typing: TypingView[]
-  /** Resolves once someone starts, stops, or says something else, when the next one's time runs out, after `ms`, or when `signal` aborts. */
+  /** Resolves once someone starts, stops, says something else, or gives themselves less time, when the next one's time runs out, after `ms`, or when `signal` aborts. */
   changed(ms: number, signal: AbortSignal): Promise<void>
 }
 
@@ -37,43 +27,34 @@ export function typingState() {
   let started = 0
   const waiting = new Set<() => void>()
   const keyOf = (thread: string, actor: string) => `${thread}\u001f${actor}`
+  /** Whoever waits looks again: at the list, and at when the next one's time runs out. */
+  const wake = () => {
+    for (const done of [...waiting]) done()
+  }
   const changed = () => {
     version++
-    for (const wake of [...waiting]) wake()
+    wake()
   }
   const expire = (now: number) => {
     for (const [key, entry] of kept) if (entry.until <= now) kept.delete(key)
   }
 
   return {
-    /**
-     * `typing.actor` is typing in `typing.thread` for `lease` seconds from now. `show` shows it on
-     * the thread's platforms and answers those that took it: it's asked when this is new, says
-     * something else, or was last shown a while ago. Otherwise the answer is what it was then.
-     */
-    start(typing: TypingView, lease: number, show: () => Promise<string[]>): Promise<string[]> {
+    /** `typing.actor` is typing in `typing.thread` for `lease` seconds from now, whatever time it had left. */
+    start(typing: TypingView, lease: number): void {
       const now = Date.now()
       expire(now)
       const key = keyOf(typing.thread, typing.actor.id)
       const before = kept.get(key)
-      const due = !before || before.status !== typing.status || before.shown === null || now - before.shown >= SHOW_AGAIN_MS
-      const entry: Kept = {
-        ...typing,
-        until: now + lease * 1000,
-        since: before?.since ?? ++started,
-        shown: due ? now : before.shown,
-        targets: due ? show() : before.targets,
-      }
-      kept.set(key, entry)
-      // One that failed is due again, and its error is its caller's alone.
-      if (due) entry.targets.catch(() => kept.get(key) === entry && (entry.shown = null))
+      const until = now + lease * 1000
+      kept.set(key, { ...typing, until, since: before?.since ?? ++started })
       if (!before || before.status !== typing.status) changed()
-      return entry.targets
+      // The same, ending sooner than a reader waits for: the list is the one it has, and its wait is now too long.
+      else if (until < before.until) wake()
     },
 
-    /** `actor` posted in `thread`: it's no longer typing there. A platform clears what it showed at a post, so whoever else is typing there is due to be shown again. */
+    /** `actor` posted in `thread`: it's no longer typing there. */
     posted(thread: string, actor: string): void {
-      for (const entry of kept.values()) if (entry.thread === thread) entry.shown = null
       if (kept.delete(keyOf(thread, actor))) changed()
     },
 
@@ -83,7 +64,7 @@ export function typingState() {
       const read = version
       const typing = [...kept.values()]
         .sort((a, b) => a.since - b.since)
-        .map(({ until: _until, since: _since, shown: _shown, targets: _targets, ...view }) => view)
+        .map(({ until: _until, since: _since, ...view }) => view)
       return {
         typing,
         changed: (ms, signal) =>
