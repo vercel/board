@@ -506,8 +506,11 @@ const exists = (path: string) =>
 const tooLarge = (path: string) =>
   new Failed({ class: 'limit', reason: 'payload_too_large', message: `Can't attach ${path}. It's over ${DIRECT_UPLOAD_BYTES_MAX / 1024 / 1024} MB, the most an attachment can be.` })
 
-/** Whether an ID goes in and out bare: a number, or one Vercel's API hands out (`msg_…`, or a thread's `thr_…`), a message even where a channel has its name. */
-const bareId = (value: string) => /^\d+$/.test(value) || isApiMessageId(value) || apiThreadRoot(value) !== null
+/**
+ * Whether an ID goes in and out bare: a number, one Vercel's API hands out (`msg_…`, or a thread's `thr_…`), or a
+ * thread's key (`key:<principal>:…`, which no channel's name can be), a message even where a channel has its name.
+ */
+const bareId = (value: string) => /^\d+$/.test(value) || isApiMessageId(value) || apiThreadRoot(value) !== null || /^key:\S+$/.test(value)
 
 /**
  * What a value that starts like Vercel's message or thread ID but isn't a whole one (a copy cut short) would be

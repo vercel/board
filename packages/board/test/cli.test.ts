@@ -730,6 +730,10 @@ describe('cli', () => {
       expect(root.thread).not.toBe(root.id)
       const reply = JSON.parse((await vb(['reply', root.thread, 'answered', '--json'])).stdout).message
       expect(reply, root.thread).toMatchObject({ re: root.id, thread: root.thread, text: 'answered' })
+      // And reads it: a keyed root's key, with its `:`, is never a channel's name, and a UUID could be one, so it's `#<uuid>`.
+      const ref = root.thread.startsWith('key:') ? root.thread : `#${root.thread}`
+      const read = JSON.parse((await vb(['read', ref, '--json'])).stdout)
+      expect(read, root.thread).toMatchObject({ message: { id: root.id }, replies: [{ text: 'answered' }] })
     }
     // A key that names no thread is still no message.
     expect(await vb(['reply', 'c15e30ed-4ee3-4977-98fb-9ac7958482f7', 'nope'])).toMatchObject({ code: 1, stderr: "error: Couldn't find message #c15e30ed-4ee3-4977-98fb-9ac7958482f7.\n" })
