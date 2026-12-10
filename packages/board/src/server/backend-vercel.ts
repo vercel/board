@@ -2384,6 +2384,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     reasons: InboxItemView['reasons']
     unread: number
     unreadFrom?: string
+    /** What its task did that its reader hasn't read: left out when nothing has, and by an API that brings no task to an inbox. */
+    unreadTask?: InboxItemView['unreadTask']
     snoozedUntil?: number
     at: number
     version: number
@@ -2415,6 +2417,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
           last,
           unread: item.unread,
           unreadFrom: item.unreadFrom ?? null,
+          unreadTask: item.unreadTask ?? null,
           reasons: item.reasons,
           snoozed: item.snoozedUntil === undefined ? null : iso(item.snoozedUntil),
           at: iso(item.at),
