@@ -476,19 +476,38 @@ export function mirrorOf(state: Pick<State, 'syncs'>, channel: string): ManagedS
  */
 export const asksMirrors = (me: Pick<Me, 'principal'>): boolean => !me.principal.startsWith('vercel:project:')
 
-/** A word of a command as a shell takes it: quoted when it holds more than a name does. */
-const word = (text: string) => (/^[\w./:#@-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`)
+/** A channel's path, as the board takes one: lowercase segments joined by `/`. */
+const CHANNEL_PATH = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/
+/** The longest path the board takes. */
+const CHANNEL_PATH_MAX = 2048
+/** A Slack channel's name, as Slack makes them in these letters: lowercase, digits, `-` and `_`, 80 at most. */
+const SLACK_NAME = /^[a-z0-9_-]{1,80}$/
+/** Where a team's board on Vercel is, as its discovery says it: its ID and its team's, which the CLI's `--url` finds it by. */
+const VERCEL_BOARD = /^https:\/\/api\.vercel\.com\/v1\/messageboard\/boards\/[A-Za-z0-9_-]+\?teamId=[A-Za-z0-9_-]+$/
+
+/** The commands that ask for a mirror, or what there's no command `without`. */
+export type MirrorCommands = { commands: string[] } | { without: 'board' | 'channel' | 'slack' | 'name' }
 
 /**
  * The commands that ask for a channel's mirror from a terminal, as whoever runs them, on the board
- * the page shows: its team and its name, as the board says them. A sync makes no channel, so one
- * that isn't `there` yet is made first. With no Slack channel named yet, where its name goes.
+ * the page shows. They name it by where its discovery says it is, so a terminal that's on another
+ * board asks this one all the same. A sync makes no channel, so one that isn't `there` yet is made first.
+ *
+ * The channel is whatever the page's address names, and a command is pasted into any shell. So
+ * nothing is quoted for one shell's rules: only what every shell reads as plain words goes in. With
+ * a board that didn't say where it is, a channel that isn't a path, no Slack channel yet, or one
+ * that isn't a `name` in these letters, there are no commands.
  */
-export function mirrorCommands(discovery: Pick<Discovery, 'team_id' | 'name'> | null, channel: string, slack: string, there = true): string[] {
-  const named = slack.trim().replace(/^#?/, '#')
-  const on = `${discovery?.team_id ? ` --scope ${word(discovery.team_id)}` : ''}${discovery?.name ? ` --name ${word(discovery.name)}` : ''}`
-  const sync = `npx @vercel/board sync ${word(channel)} ${named === '#' ? 'slack/vercel:#<slack-channel>' : word(`slack/vercel:${named}`)}${on}`
-  return there ? [sync] : [`npx @vercel/board channels create ${word(channel)}${on}`, sync]
+export function mirrorCommands(discovery: Pick<Discovery, 'url'> | null, channel: string, slack: string, there = true): MirrorCommands {
+  if (!discovery || !VERCEL_BOARD.test(discovery.url)) return { without: 'board' }
+  if (channel.length > CHANNEL_PATH_MAX || !CHANNEL_PATH.test(channel)) return { without: 'channel' }
+  const named = slack.trim().replace(/^#/, '')
+  if (named === '') return { without: 'slack' }
+  if (!SLACK_NAME.test(named)) return { without: 'name' }
+  // Its `?` is a pattern to a shell that reads it bare, and in double quotes every shell reads these letters as they are.
+  const on = ` --url "${discovery.url}"`
+  const sync = `npx @vercel/board sync ${channel} slack/vercel:#${named}${on}`
+  return { commands: there ? [sync] : [`npx @vercel/board channels create ${channel}${on}`, sync] }
 }
 
 /**
