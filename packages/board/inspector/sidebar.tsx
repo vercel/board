@@ -8,7 +8,7 @@ import { JUMP_KEYS } from './jump.tsx'
 import { Avatar } from './message.tsx'
 import { inboxAt, Link, navigate, useLocation, useNow, type Page, type Route } from './nav.tsx'
 import { groupOf, groupsOver, held, nest, type Group } from './nest.ts'
-import { namesOf, openTasks, threadItem, threadsHeld, unreadIn, type State } from './store.ts'
+import { itemUnread, namesOf, openTasks, threadItem, threadsHeld, unreadIn, type State } from './store.ts'
 import { ContextMenuArea, Menu, MenuItem, MenuSeparator } from './ui.tsx'
 import { boardWords, firstLine, shownName, unmarked, withNames } from './words.ts'
 
@@ -82,8 +82,10 @@ export function Sidebar({ state, current, pages = [], onCollapse, onJump }: { st
           <div className="threads">
             {under.map((root) => {
               const title = called(root.text, root.attachments)
+              // Unread as its item in the inbox is: a message that arrived, or what its task did.
+              const item = threadItem(state, root.id)
               return (
-                <Link key={root.id} to={`/c/${path}?thread=${root.id}`} className={`item thread${(threadItem(state, root.id)?.unread ?? 0) > 0 ? ' unread' : ''}`} current={path === active && open === root.id} title={title}>
+                <Link key={root.id} to={`/c/${path}?thread=${root.id}`} className={`item thread${item && itemUnread(item) ? ' unread' : ''}`} current={path === active && open === root.id} title={title}>
                   <span className="name">{title}</span>
                 </Link>
               )
