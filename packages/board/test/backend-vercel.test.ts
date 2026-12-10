@@ -185,6 +185,7 @@ describe('vercel()', () => {
       // The run is a team owner, whom nothing locks out.
       "grants: refuses a grant its maker couldn't take back, unless it says lockMeOut": 'skipped',
       'grants: makes several grants in one write, or none of them, a lock with the grant that keeps its maker in': 'passed',
+      'grants: keeps a renamed channel what its grants gave: its own line goes with it, and a folder it leaves has its line copied': 'passed',
       'grants: lets a member grant on a pattern after a lock under it': 'skipped',
       'grants: lets a project on another team in, in its environments': 'skipped',
       'schemas: lists the built-in schemas first, and reads a schema by its ID': 'passed',

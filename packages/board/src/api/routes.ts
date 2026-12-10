@@ -1432,8 +1432,8 @@ export const routes = {
   /** Makes a channel before anything posts to it: needs `read` and `post` there. One that's there already is left as it is. */
   createChannel: { method: 'POST', path: '/channels', body: CreateChannelBody },
   /**
-   * Gives a channel another path, with everything in it: needs `manage` where it is and where it goes. Grants
-   * name paths and stay where they are, so the channel takes the access of its new path.
+   * Gives a channel another path, with everything in it: needs `manage` where it is and where it goes. It keeps
+   * its access: the lines of its grants that decided it are written at its new path, or it's 409 `channel_granted`.
    */
   renameChannel: { method: 'POST', path: '/channels/rename', body: RenameChannelBody },
   actors: { method: 'GET', path: '/actors', query: ActorsQuery },

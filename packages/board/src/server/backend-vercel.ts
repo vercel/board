@@ -4228,7 +4228,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const { channels: [found] } = await api<{ channels: ApiChannel[] }>(who, 'GET', await onBoard(who, '/channels'), { query: { name: from } })
       if (!found) throw new HttpError(404, 'channel_not_found', `no channel ${from}`)
       try {
-        // The API moves the name and nothing else: what's in a channel is kept by its ID.
+        // The API moves the name, and with it the grants' lines that decided the channel: what's in a channel is kept by its ID.
         await api(who, 'PATCH', await onBoard(who, `/channels/${encodeURIComponent(found.id)}`), { body: { operationId: operationId(), name: to } })
       } catch (error) {
         if (error instanceof HttpError && error.code === 'channel_name_taken') throw new HttpError(409, 'channel_exists', `${to} is a channel already`)

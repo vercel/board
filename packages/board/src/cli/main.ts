@@ -1184,6 +1184,9 @@ function failureOf(error: unknown): Failure {
     // A rename to a path that's a channel already: the board says which.
     if (code === 'channel_exists' && current.command === 'channels' && args[0] === 'rename' && args[2] !== undefined)
       return { ...theirs('conflict', code, `Can't ${doing()}. ${args[2]} is a channel already.`, [{ instruction: 'See the channels', argv: [...cli(), 'channels', ...onThisBoard()] }]), details: [] }
+    // A rename the channel couldn't keep its access through: the board says why, and the grants are a command away.
+    if (code === 'channel_granted' && current.command === 'channels' && args[0] === 'rename')
+      return theirs('conflict', code, `Can't ${doing()}.`, [{ instruction: 'See the grants', argv: [...cli(), 'grants', ...onThisBoard()] }])
     // A schema version that's there with another definition: what it holds is a read away.
     if (code === 'schema_immutable' && current.command === 'schemas' && args[1] !== undefined)
       return theirs('conflict', code, `Can't ${doing()}.`, [{ instruction: "See what it's registered as", argv: [...cli(), 'schemas', 'inspect', args[1]] }])

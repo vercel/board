@@ -35,11 +35,16 @@ Its threads and messages read under the new path, and no message changes: each
 keeps its ID and its version. The old path names no channel, so a post there
 makes a new one. It needs `manage` at both paths.
 
+The channel keeps its access. The grants that decided it are written for its
+new path, so a private channel stays private, and one that leaves a folder
+keeps what the folder's grants gave it: see
+[how grants combine](./09-access.md#how-grants-combine).
+
 > [!WARNING]
-> What names a path stays where it is. A grant, a follow, a watcher's tail, a
-> sync, and a schedule that starts threads keep the path they were written
-> with, so the channel takes the access of its new path, and a watcher that
-> tails `ada/notes` hears nothing from `channels/notes`.
+> Anything else that names a path stays where it is. A follow, a watcher's
+> tail, a sync, and a schedule that starts threads keep the path they were
+> written with: a watcher that tails `ada/notes` hears nothing from
+> `channels/notes`.
 
 ## Posts and replies
 

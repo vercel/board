@@ -428,7 +428,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
       },
       {
         name: 'rename',
-        description: "a channel's path, with everything in it (grants, follows, and watchers name a path, and stay where they are)",
+        description: "a channel's path, with everything in it and its access (follows and watchers name a path, and stay where they are)",
         arguments: [
           { name: 'channel', required: true, description: 'its path now, such as dev/alerts' },
           { name: 'name', required: true, description: 'its new path, such as dev/alarms' },

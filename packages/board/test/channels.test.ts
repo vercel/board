@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { caller, personToken, testBoard, workflowToken } from './harness.ts'
 import { fakeQueue } from './queue.ts'
+import { memory } from '../src/store/memory.ts'
 
 describe('creating a channel', () => {
   it('makes it once, however many ask at the same time', async () => {
@@ -145,17 +146,190 @@ describe('renaming a channel', () => {
     expect((await widget('POST', '/channels/rename', { from: 'ada/notes', to: 'ada/plans' })).status).toBe(200)
   })
 
-  it('leaves grants where they are: the channel takes the access of its new path', async () => {
+  /** Each grant's `can` on `board`, by its ID. */
+  const cans = async (board: ReturnType<typeof testBoard>) => Object.fromEntries((await board.grants()).map((grant) => [grant.id, grant.can]))
+  /** A board where `security` is julian's alone, with a thread in it: a grant for him at `security/`, and one closing it to everyone. */
+  async function closed() {
+    const board = testBoard()
+    const julian = caller(board.fetch, await personToken())
+    const ada = caller(board.fetch, await personToken('u_ada'))
+    const { grant: mine } = await board.createGrant({ principals: [{ kind: 'user', userId: 'u_julian' }], can: { 'security/': 'all' } })
+    const { grant: lock } = await board.createGrant({ principals: [{ kind: 'everyone' }], can: { 'security/': [] } })
+    const root = (await julian('POST', '/messages', { channel: 'security', text: 'the key is hunter2' })).body.message
+    return { board, julian, ada, mine, lock, root }
+  }
+
+  it('keeps a private channel private: its grants go to its new path with it, and none is made', async () => {
+    const { board, julian, ada, mine, lock, root } = await closed()
+    expect((await ada('GET', `/messages/${root.id}`)).status).toBe(404)
+    const before = await cans(board)
+    expect((await julian('POST', '/channels/rename', { from: 'security', to: 'plans/security' })).status).toBe(200)
+    expect((await ada('GET', `/messages/${root.id}`)).status).toBe(404)
+    expect((await ada('GET', '/channels')).body.channels).toEqual([])
+    expect((await ada('POST', '/messages', { re: root.id, text: 'let me in' })).status).toBe(404)
+    expect((await julian('GET', `/messages/${root.id}`)).body.message.channel).toBe('plans/security')
+    // The same grants, each with its line renamed.
+    expect(await cans(board)).toEqual({ ...before, [mine.id]: { 'plans/security/': 'all' }, [lock.id]: { 'plans/security/': [] } })
+    // Its old path is free, and no longer closed.
+    expect((await ada('POST', '/messages', { channel: 'security', text: 'a new one, in the open' })).status).toBe(201)
+  })
+
+  it("copies a folder's grants onto a channel that leaves it, so whoever they let in or shut out stays so", async () => {
     const { board, julian, root } = await seeded()
-    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'ada/': ['read'] } })
+    const { grant } = await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'ada/': ['read'] } })
     const widget = caller(board.fetch, await workflowToken())
     expect((await widget('GET', `/messages/${root.id}`)).status).toBe(200)
-    await julian('POST', '/channels/rename', { from: 'ada/notes', to: 'channels/notes' })
-    expect((await widget('GET', `/messages/${root.id}`)).status).toBe(404)
-    expect((await widget('GET', '/channels')).body.channels).toEqual([])
-    // And back under a path it reads, it reads it again.
-    await julian('POST', '/channels/rename', { from: 'channels/notes', to: 'ada/plans' })
-    expect((await widget('GET', `/messages/${root.id}`)).body.message.channel).toBe('ada/plans')
+    expect((await julian('POST', '/channels/rename', { from: 'ada/notes', to: 'channels/notes' })).status).toBe(200)
+    expect((await widget('GET', `/messages/${root.id}`)).body.message.channel).toBe('channels/notes')
+    // In the same grant, for this channel: the folder's own line stays, and reaches nothing else at the new path.
+    expect((await cans(board))[grant.id]).toEqual({ 'ada/': ['read'], 'channels/notes/': ['read'] })
+    expect((await widget('POST', '/channels', { path: 'channels/other' })).status).toBe(403)
+
+    // And a lock: a channel in a folder closed to everyone is closed where it goes.
+    const { julian: owner, ada, root: secret, board: locked } = await closed()
+    const inside = (await owner('POST', '/messages', { channel: 'security/incidents', text: 'the outage' })).body.message
+    expect((await owner('POST', '/channels/rename', { from: 'security/incidents', to: 'incidents' })).status).toBe(200)
+    expect((await ada('GET', `/messages/${inside.id}`)).status).toBe(404)
+    expect((await owner('GET', `/messages/${inside.id}`)).body.message.channel).toBe('incidents')
+    // The folder is as closed as it was.
+    expect((await ada('GET', `/messages/${secret.id}`)).status).toBe(404)
+    expect(Object.values(await cans(locked)).filter((can) => 'incidents/' in can)).toEqual([{ 'incidents/': 'all', 'security/': 'all' }, { 'incidents/': [], 'security/': [] }])
+  })
+
+  it("keeps a subtree's lines for a channel still under the old path", async () => {
+    const { julian, ada, root } = await closed()
+    const inside = (await julian('POST', '/messages', { channel: 'security/incidents', text: 'the outage' })).body.message
+    expect((await julian('POST', '/channels/rename', { from: 'security', to: 'vault' })).status).toBe(200)
+    // Both are closed: the one that moved, and the one that stayed.
+    expect((await ada('GET', `/messages/${root.id}`)).status).toBe(404)
+    expect((await ada('GET', `/messages/${inside.id}`)).status).toBe(404)
+    expect((await julian('GET', `/messages/${inside.id}`)).body.message.channel).toBe('security/incidents')
+  })
+
+  it('gives a channel the grants of a folder it moves into, where none of its own decide', async () => {
+    const { board, julian, root } = await seeded()
+    const ada = caller(board.fetch, await personToken('u_ada'))
+    await board.createGrant({ principals: [{ kind: 'user', userId: 'u_julian' }], can: { 'vault/': 'all' } })
+    await board.createGrant({ principals: [{ kind: 'everyone' }], can: { 'vault/': [] } })
+    const before = await cans(board)
+    expect((await ada('GET', `/messages/${root.id}`)).status).toBe(200)
+    expect((await julian('POST', '/channels/rename', { from: 'ada/notes', to: 'vault/notes' })).status).toBe(200)
+    expect((await ada('GET', `/messages/${root.id}`)).status).toBe(404)
+    expect(await cans(board)).toEqual(before)
+  })
+
+  it("refuses a rename the channel couldn't keep its access through, and changes nothing", async () => {
+    const { board, julian, ada, root } = await closed()
+    const before = await cans(board)
+    const refused = async (to: string) => {
+      const answer = await julian('POST', '/channels/rename', { from: 'security', to })
+      return [answer.status, answer.body.error?.code]
+    }
+    // A grant names the new path already: it would decide the channel there.
+    const { grant: named } = await board.createGrant({ principals: [{ kind: 'user', userId: 'u_ada' }], can: { 'taken/': ['read'] } })
+    expect(await refused('taken')).toEqual([409, 'channel_granted'])
+    // A channel is under the new path: the lock would close it too.
+    expect((await ada('POST', '/messages', { channel: 'open/thread', text: 'in the open' })).status).toBe(201)
+    expect(await refused('open')).toEqual([409, 'channel_granted'])
+    // Two patterns that each decide it for someone: one line for ada beside the channel's own, which names no everyone.
+    const fresh = await seeded()
+    await fresh.board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'ada/notes/': ['post'] } })
+    await fresh.board.createGrant({ principals: [{ kind: 'user', userId: 'u_ada' }], can: { 'ada/': ['read'] } })
+    const nested = await fresh.julian('POST', '/channels/rename', { from: 'ada/notes', to: 'notes' })
+    expect([nested.status, nested.body.error.code]).toEqual([409, 'channel_granted'])
+    expect(paths((await fresh.julian('GET', '/channels')).body.channels)).toEqual(['ada/notes', 'ops'])
+
+    expect(await cans(board)).toEqual({ ...before, [named.id]: { 'taken/': ['read'] } })
+    expect((await julian('GET', `/messages/${root.id}`)).body.message.channel).toBe('security')
+    expect((await ada('GET', `/messages/${root.id}`)).status).toBe(404)
+  })
+
+  it("needs manage wherever a grant's line would change, not only at the two paths", async () => {
+    const { board, julian, root } = await closed()
+    // Let in to the channel by a line for it alone: it manages `security`, and nothing under it.
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { '*': 'all', security: 'all' } })
+    const widget = caller(board.fetch, await workflowToken())
+    expect((await widget('GET', `/messages/${root.id}`)).status).toBe(200)
+    const before = await cans(board)
+    const refused = await widget('POST', '/channels/rename', { from: 'security', to: 'vault' })
+    expect([refused.status, refused.body.error.code]).toEqual([403, 'forbidden'])
+    expect(await cans(board)).toEqual(before)
+    expect((await julian('GET', `/messages/${root.id}`)).body.message.channel).toBe('security')
+    // Whoever manages the subtree renames it.
+    expect((await julian('POST', '/channels/rename', { from: 'security', to: 'vault' })).status).toBe(200)
+  })
+
+  /**
+   * `closed()`, on a store where `write` runs just before a rename's own event is appended, each
+   * time or only the first: between the rename's look at the board, lines written, and its move.
+   */
+  async function closedWith(write: (board: ReturnType<typeof testBoard>) => Promise<unknown>, { once = true } = {}) {
+    const store = memory()
+    const append = store.log.append.bind(store.log)
+    const state = { ran: 0 }
+    store.log.append = async (session, events, options) => {
+      if (events.some((event) => event.type === 'channel.renamed') && !(once && state.ran > 0)) {
+        state.ran += 1
+        await write(board)
+      }
+      return append(session, events, options)
+    }
+    const board = testBoard({ store })
+    const julian = caller(board.fetch, await personToken())
+    const ada = caller(board.fetch, await personToken('u_ada'))
+    const { grant: mine } = await board.createGrant({ principals: [{ kind: 'user', userId: 'u_julian' }], can: { 'security/': 'all' } })
+    const { grant: lock } = await board.createGrant({ principals: [{ kind: 'everyone' }], can: { 'security/': [] } })
+    const root = (await julian('POST', '/messages', { channel: 'security', text: 'the key is hunter2' })).body.message
+    return { board, julian, ada, mine, lock, root, state }
+  }
+
+  it("writes the new path's lines before the channel moves, so it's never there without them", async () => {
+    let lines: unknown[] = []
+    const { board, julian, mine, lock } = await closedWith(async (board) => {
+      const now = await cans(board)
+      lines = [now[mine.id], now[lock.id]]
+    })
+    expect((await julian('POST', '/channels/rename', { from: 'security', to: 'vault' })).status).toBe(200)
+    // As the channel moved, it was closed at both paths. Then only where it is.
+    expect(lines).toEqual([{ 'security/': 'all', 'vault/': 'all' }, { 'security/': [], 'vault/': [] }])
+    const now = await cans(board)
+    expect([now[mine.id], now[lock.id]]).toEqual([{ 'vault/': 'all' }, { 'vault/': [] }])
+  })
+
+  it('refuses, and takes its lines back, when a channel is made under the new path between its look and its move', async () => {
+    const { board, julian, ada, mine, lock, root, state } = await closedWith((board) => board.post('vault/x', 'made in between'))
+    const refused = await julian('POST', '/channels/rename', { from: 'security', to: 'vault' })
+    expect(state.ran).toBe(1)
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'channel_granted'])
+    // The channel made in between is as open as it was made, and the one that didn't move as closed.
+    expect((await ada('GET', '/threads?channel=vault/x')).body.threads).toHaveLength(1)
+    expect((await ada('GET', `/messages/${root.id}`)).status).toBe(404)
+    const now = await cans(board)
+    expect([now[mine.id], now[lock.id]]).toEqual([{ 'security/': 'all' }, { 'security/': [] }])
+  })
+
+  it('takes its lines back when the board keeps changing under it, and says to try again', async () => {
+    // Something lands before each try, so none of them does.
+    const { board, julian, ada, mine, lock, root, state } = await closedWith((board) => board.post('ops', 'busy'), { once: false })
+    const refused = await julian('POST', '/channels/rename', { from: 'security', to: 'vault' })
+    expect(state.ran).toBeGreaterThan(1)
+    expect([refused.status, refused.body.error.code]).toEqual([503, 'unavailable'])
+    const now = await cans(board)
+    expect([now[mine.id], now[lock.id]]).toEqual([{ 'security/': 'all' }, { 'security/': [] }])
+    expect((await ada('GET', `/messages/${root.id}`)).status).toBe(404)
+    expect((await julian('GET', `/messages/${root.id}`)).body.message.channel).toBe('security')
+  })
+
+  it('takes back the lines of a rename that lost to another, so only one path is closed', async () => {
+    const { board, julian, ada, mine, lock, root } = await closed()
+    const answers = await Promise.all(['a', 'b', 'c'].map((to) => julian('POST', '/channels/rename', { from: 'security', to })))
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 404, 404])
+    const { path } = answers.find((answer) => answer.status === 200)!.body.channel
+    const now = await cans(board)
+    expect([now[mine.id], now[lock.id]]).toEqual([{ [`${path}/`]: 'all' }, { [`${path}/`]: [] }])
+    expect((await ada('GET', `/messages/${root.id}`)).status).toBe(404)
+    // The paths that lost are as open as before.
+    for (const to of ['a', 'b', 'c'].filter((to) => to !== path)) expect((await ada('POST', '/channels', { path: to })).status).toBe(201)
   })
 
   it('keeps a thread whole when replies are written as its channel is renamed', async () => {
@@ -207,7 +381,8 @@ describe('renaming a channel', () => {
 
   it("shows nothing of a channel to a caller that read its old path and can't read its new one", async () => {
     const { board, julian, root } = await seeded()
-    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'ada/': ['read'] } })
+    // It reads every channel but those under `channels/`: no line names the folder the channel leaves, so none is copied.
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { '*': ['read'], 'channels/': [] } })
     const widget = caller(board.fetch, await workflowToken())
     expect((await widget('GET', '/events?after=0&all=1')).body.events).toHaveLength(2)
     await julian('POST', '/channels/rename', { from: 'ada/notes', to: 'channels/notes' })
@@ -224,8 +399,8 @@ describe('renaming a channel', () => {
     const root = (await julian('POST', '/messages', { channel: 'ada/notes', text: 'the plan' })).body.message
     const replying = (await julian('POST', '/schedules', { re: root.id, text: 'is the plan done?', in: '1h' })).body.schedule
     const starting = (await julian('POST', '/schedules', { channel: 'ada/notes', text: 'weekly notes', in: '1h' })).body.schedule
-    // One reads and manages what's under the old path, the other what's under the new one.
-    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'ada/': ['read', 'manage'] } })
+    // One reads and manages every channel but those under the new path, the other only what's under it.
+    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { '*': ['read', 'manage'], 'channels/': [] } })
     await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/api' }], can: { 'channels/': ['read', 'manage'] } })
     const old = caller(board.fetch, await workflowToken())
     const next = caller(board.fetch, await workflowToken({ repository: 'acme/api', repository_id: '654321', workflow_ref: 'acme/api/.github/workflows/deploy.yml@refs/heads/main' }))

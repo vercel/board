@@ -322,9 +322,10 @@ describe('pulling matches', () => {
       (await t.remote.servers.at(-1)!.session(`watch:@${owner}`).history()).filter((event: { type: string }) => event.type === 'watch.matched' || event.type === 'watch.skipped').map((event: { type: string }) => event.type)
     const SYNC = 'vercel:project:prj_sync:production'
     await vi.waitFor(async () => expect([await matched(V0), await matched(SYNC)]).toEqual([['watch.matched', 'watch.matched'], ['watch.matched', 'watch.matched']]))
-    // Both read, and one syncs, only these paths from here on. One channel leaves them, the other moves within them.
-    await t.allow({ feedback: ['read'], triage: ['read'], 'kept/': ['read'] })
-    await grant(t.remote, 'prj_sync', { feedback: 'all', triage: 'all', 'kept/': 'all' })
+    // Both read, and one syncs, every path but `vault` from here on. One channel goes there, the other moves within what they read.
+    // No line names either channel or a folder it leaves, so the renames copy none.
+    await t.allow({ '*': ['read'], vault: [] })
+    await grant(t.remote, 'prj_sync', { '*': 'all', vault: [] })
     expect((await julian('POST', '/channels/rename', { from: 'feedback', to: 'vault' })).status).toBe(200)
     expect((await julian('POST', '/channels/rename', { from: 'triage', to: 'kept/triage' })).status).toBe(200)
     type Pulled = { watcher: string; event: { message: { text: string; channel: string }; payload: { channel: string } } }

@@ -1334,14 +1334,14 @@ describe('what changes in an inbox', () => {
 })
 
 describe('an inbox when a channel is renamed', () => {
-  /** A board whose `acme/web` runs read `can` and nothing else, with a run of it and Ada, who reads it all. */
-  async function partly(can: string) {
+  /** A board whose `acme/web` runs may do what `can` says and nothing else, with a run of it and Ada, who reads it all. */
+  async function partly(can: Record<string, ('read')[]>) {
     const board = testBoard()
-    await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { [can]: ['read'] } })
+    const { grant } = await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can })
     const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
     const run = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
     const { ada } = await people(board)
-    return { run, ada, me: (await run.me()).actor }
+    return { board, grant, run, ada, me: (await run.me()).actor }
   }
 
   it('keeps an item with its thread, under the path its channel has now', async () => {
@@ -1353,25 +1353,26 @@ describe('an inbox when a channel is renamed', () => {
     expect(await julian.inbox.items()).toMatchObject({ items: [{ thread: root.id, unread: 2, first: { channel: 'channels/notes' }, last: { id: reply.id, channel: 'channels/notes' } }], unread: 1 })
   })
 
-  it('takes an item, and its count, from a reader who can’t read the new path, and gives both back with a path they can', async () => {
-    const { run, ada, me } = await partly('ada/')
+  it('takes an item, and its count, from a reader who can’t read the new path, and gives both back once they can', async () => {
+    // It reads `ada/` but for `ada/vault/`: a channel that moves there within `ada/` has no line of its own to keep.
+    const { board, grant, run, ada, me } = await partly({ 'ada/': ['read'], 'ada/vault/': [] })
     const root = await ada.post('ada/notes', `@[${me}] the plan`)
     expect(await run.inbox.items()).toMatchObject({ items: [{ thread: root.id, unread: 1 }], unread: 1 })
-    await ada.renameChannel('ada/notes', 'ops/notes')
+    await ada.renameChannel('ada/notes', 'ada/vault/notes')
     expect(await run.inbox.items()).toMatchObject({ items: [], unread: 0 })
     // Nothing was removed: it's theirs where they can read it.
-    await ada.renameChannel('ops/notes', 'ada/kept')
-    expect(await run.inbox.items()).toMatchObject({ items: [{ thread: root.id, unread: 1, first: { channel: 'ada/kept' } }], unread: 1 })
+    await board.updateGrant(grant.id, { can: { 'ada/': ['read'] } })
+    expect(await run.inbox.items()).toMatchObject({ items: [{ thread: root.id, unread: 1, first: { channel: 'ada/vault/notes' } }], unread: 1 })
   })
 
   it('goes by the path a channel has when its reader asks: a mention written before the rename is theirs where they read the new path', async () => {
-    const { run, ada, me } = await partly('ops/')
+    const { run, ada, me } = await partly({ 'ops/': ['read'], 'ops/vault/': [] })
     const root = await ada.post('ada/notes', `@[${me}] the plan`)
     await ada.renameChannel('ada/notes', 'ops/notes')
     expect(await run.inbox.items()).toMatchObject({ items: [{ thread: root.id, reasons: ['mention'], unread: 1, first: { channel: 'ops/notes' } }], unread: 1 })
-    // And one written where they could read, in a channel that has since left: not theirs to see.
+    // And one written where they could read, in a channel that has since gone where they can't: not theirs to see.
     const gone = await ada.post('ops/plans', `@[${me}] another`)
-    await ada.renameChannel('ops/plans', 'ada/plans')
+    await ada.renameChannel('ops/plans', 'ops/vault/plans')
     expect((await run.inbox.items()).items.map((item) => item.thread)).toEqual([root.id])
     expect(gone.id).not.toBe(root.id)
   })

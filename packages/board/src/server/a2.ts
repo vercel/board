@@ -302,7 +302,16 @@ function build(options: A2Options, binding: BoardBinding) {
   })
   const session = server.session(BOARD_SESSION)
   const reads = createReads(store.tables, session, projection)
-  const writes: WriteContext = { session, reads }
+  const writes: WriteContext = {
+    session,
+    reads,
+    // The board's grants, made below: a rename writes a channel's lines at its new path through them.
+    grants: {
+      renaming: (identity, rename) => access.renaming(identity, rename),
+      renamed: (identity, rename) => access.renamed(identity, rename),
+      unrenamed: (identity, brought) => access.unrenamed(identity, brought),
+    },
+  }
 
   /** Sync's inbound: each platform event board()'s sync pushed here, one platform thread at a time. */
   const inbound = consumer({

@@ -22,6 +22,7 @@ import type { Via, WriteOrigin } from './origin.ts'
 export type { SyncTarget }
 
 import type { Identity } from './backend.ts'
+import type { Brought, Renaming } from './trust.ts'
 export type { Identity }
 
 /** A piece of the board's own deployment, writing as `actor` with full access. */
@@ -37,6 +38,12 @@ export type WriteContext = {
   session: BoardSession
   /** The board's tables, where writes check what they write to. */
   reads: BoardReads
+  /** The board's grants, as a rename keeps a channel's access through them: a board without them renames the channel alone. */
+  grants?: {
+    renaming(identity: Identity, rename: Renaming): Promise<Brought>
+    renamed(identity: Identity, rename: Renaming): Promise<void>
+    unrenamed(identity: Identity, brought: Brought): Promise<void>
+  }
 }
 
 
@@ -895,28 +902,60 @@ export async function writeChannel(ctx: WriteContext, input: { identity: Identit
  * A channel under another path, with everything in it. It needs `manage` where the channel is and
  * where it goes, refused alike whether either is there: who manages both may know. Only a channel
  * that's there is renamed (404 `channel_not_found`), and only to a path no channel has (409
- * `channel_exists`). Grants name paths, and stay where they are: the channel takes the access of
- * its new path.
+ * `channel_exists`).
+ *
+ * The channel keeps its access: grants name paths, so the lines that decided it are written at
+ * its new one, by `renamedGrants`' rule (409 `channel_granted` where it couldn't keep it). Grants
+ * are a log of their own, so it's three writes, in the order that never opens the channel: the
+ * new path's lines, then the channel, then the old path's lines out. Lines written for a channel
+ * that didn't move after all are taken back; a failure part way leaves a line too many.
  */
 export async function writeRename(ctx: WriteContext, input: { identity: Identity; from: string; to: string }): Promise<{ channel: Channel }> {
   const { access } = input.identity.principal
-  authorize(access, 'manage', input.from)
-  authorize(access, 'manage', input.to)
-  if (input.from === input.to) throw badRequest(`${input.from} is already its path`)
+  const { from, to } = input
+  authorize(access, 'manage', from)
+  authorize(access, 'manage', to)
+  if (from === to) throw badRequest(`${from} is already its path`)
   const seen = seenFor(input.identity, (await ctx.session.state(actorsReducer)).state)
   const events: Events = [
     ...(seen ? [seen] : []),
-    { type: 'channel.renamed', payload: { from: input.from, to: input.to, by: input.identity.author } },
+    { type: 'channel.renamed', payload: { from, to, by: input.identity.author } },
   ]
+  /** Whether a channel other than the renamed one is under each path. */
+  const under = (paths: string[]) => {
+    const others = paths.filter((path) => path !== from && path !== to)
+    return { from: others.some((path) => path.startsWith(`${from}/`)), to: others.some((path) => path.startsWith(`${to}/`)) }
+  }
+  const brought: Brought = []
+  /** Takes back the new path's lines a look wrote, for a channel that didn't move on them. */
+  const takeBack = async () => {
+    if (brought.length === 0) return
+    await ctx.grants!.unrenamed(input.identity, brought)
+    brought.length = 0
+  }
   const { channel, rows } = await whileHeadMoves(async () => {
+    // A look after one the board moved on under starts as that one did, without its lines: the
+    // rule then sees a channel made under the new path since, which they'd reach.
+    await takeBack()
     const { state, index } = await ctx.session.state(channelsReducer, { through: 'latest' })
-    const found = own(state.byPath, input.from)
-    if (!found) throw new HttpError(404, 'channel_not_found', `no channel ${input.from}`)
-    if (own(state.byPath, input.to)) throw new HttpError(409, 'channel_exists', `${input.to} is a channel already`)
+    const found = own(state.byPath, from)
+    if (!found) throw new HttpError(404, 'channel_not_found', `no channel ${from}`)
+    if (own(state.byPath, to)) throw new HttpError(409, 'channel_exists', `${to} is a channel already`)
+    // Its lines at the new path first, so the channel is never there without them.
+    if (ctx.grants) brought.push(...(await ctx.grants.renaming(input.identity, { from, to, under: under(Object.keys(state.byPath)) })))
     // Only while nothing has landed since it looked: a post in the channel, or a channel made at its new path.
-    return { channel: { ...found, path: input.to }, rows: await appendIfLast(ctx.session, index, events) }
+    return { channel: { ...found, path: to }, rows: await appendIfLast(ctx.session, index, events) }
+  }).catch(async (error: unknown) => {
+    // What the caller hears is why it didn't move: a line left behind here closes nothing that's there.
+    await takeBack().catch(() => undefined)
+    throw error
   })
   await untilApplied(ctx, rows)
+  if (ctx.grants) {
+    // As the channels are now: one made under its old path since keeps that path's lines.
+    const { state } = await ctx.session.state(channelsReducer, { through: 'latest' })
+    await ctx.grants.renamed(input.identity, { from, to, under: under(Object.keys(state.byPath)) })
+  }
   return { channel }
 }
 

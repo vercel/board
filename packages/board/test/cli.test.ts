@@ -629,6 +629,20 @@ describe('cli', () => {
     expect(await vb(['channels', 'rename', 'renamed/again', 'Not A Path'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: Can't rename renamed\/again\.\n/) })
     const refused = await vb(['channels', 'rename', 'renamed/before', 'renamed/elsewhere', '--json'])
     expect([refused.code, JSON.parse(refused.stderr || refused.stdout)]).toMatchObject([1, { status: 'error', reason: 'channel_not_found', message: "Couldn't find channel renamed/before.", next: [{ command: 'vb channels' }] }])
+    // A private channel keeps its grants: where one names the new path already, the board says so, and nothing moves.
+    expect((await vb(['channels', 'create', 'renamed/vault', '--private'])).code).toBe(0)
+    expect((await vb(['channels', 'create', 'renamed/safe', '--private'])).code).toBe(0)
+    expect(await vb(['channels', 'rename', 'renamed/vault', 'renamed/kept'])).toEqual({ code: 0, stdout: 'renamed renamed/vault to renamed/kept\n', stderr: '' })
+    expect((await vb(['grants'])).stdout).toMatch(/renamed\/kept\//)
+    expect((await vb(['grants'])).stdout).not.toMatch(/renamed\/vault\//)
+    expect(await vb(['channels', 'rename', 'renamed/kept', 'renamed/safe/inner'])).toEqual({ code: 0, stdout: 'renamed renamed/kept to renamed/safe/inner\n', stderr: '' })
+    await vb(['channels', 'create', 'renamed/open/thread'])
+    expect(await vb(['channels', 'rename', 'renamed/safe/inner', 'renamed/open'])).toEqual({
+      code: 1,
+      stdout: '',
+      stderr:
+        "error: Can't rename renamed/safe/inner.\n  a channel is under renamed/open/ already, which the grants of renamed/safe/inner would reach\n\n  See the grants:\n    vb grants\n",
+    })
     expect(await vb(['channels', 'rename', 'renamed/again'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: Missing renamed\/again's new path/) })
     expect(await vb(['channels', 'rename'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: Missing the channel to rename/) })
     expect(await vb(['channels', 'rename', 'a', 'b', 'c'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: channels rename takes a channel and its new path: c is one too many\./) })

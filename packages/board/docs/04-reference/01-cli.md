@@ -815,9 +815,24 @@ channels/
   channels/pinned  0 threads · 0 messages
 ```
 
-Grants, follows, watchers, sync, and schedules that start threads name a path
-and stay where they are: see [Channels](../01-board/04-messages.md#channels).
-A channel that isn't there and a path that's taken say so:
+The channel keeps its access: its grants' lines for it are written for the
+new path, so a private channel stays private, and one that leaves a folder
+keeps what the folder's grants gave it. Where it couldn't, nothing is renamed,
+and the board says why:
+
+```text
+$ vb channels rename incidents ops
+error: Can't rename incidents.
+  a channel is under ops/ already, which the grants of incidents would reach
+
+  See the grants:
+    vb grants
+```
+
+See [how grants combine](../01-board/09-access.md#how-grants-combine).
+Follows, watchers, sync, and schedules that start threads name a path and stay
+where they are: see [Channels](../01-board/04-messages.md#channels). A channel
+that isn't there and a path that's taken say so:
 
 ```text
 $ vb channels rename ada/notes channels/elsewhere
