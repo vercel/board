@@ -9,15 +9,16 @@ import { createTrust } from './trust.ts'
 import { createSchemas } from './schemas.ts'
 import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { actorsReducer, channelsReducer } from '../contract/reducers.ts'
-import { type Actor, type ExternalCopy, type Message } from '../contract/folds.ts'
-import { importedHandle, shownName, userIdOf } from '../contract/profiles.ts'
+import { type Actor, type ActorsState, type ExternalCopy, type Message } from '../contract/folds.ts'
+import { actorAbove, importedHandle, isProfileName, shownName, userIdOf } from '../contract/profiles.ts'
 import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, platformAvatar, RemoteWatcherId, type Labels } from '../contract/schemas.ts'
-import { CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, type Discovery, type SourceEvent, type Me, type ScheduleView } from '../api/routes.ts'
+import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, TYPING_LEASE_S, type Discovery, type SourceEvent, type Me, type ScheduleView, type TypingView } from '../api/routes.ts'
 import type { Protocol } from '../api/protocol.ts'
 import { FULL_ACCESS, parseCan, type Access, type Permission } from './access.ts'
 import { authenticates, type Granted } from './auth.ts'
-import { viaOf } from './actors.ts'
+import { avatarAbove, viaOf } from './actors.ts'
+import { actorDirectory, actorsPage, type ActorDirectory } from './actors-page.ts'
 import { SYNC, type Backend, type BackendRoute, type BoardBinding, type Caller, type ProtocolMethods, type SelfCaller, type Trust } from './backend.ts'
 import { BoardError } from '../client/client.ts'
 import { attachmentBody, attachmentNotFound, finishUpload, ownUpload, readUpload, startUpload, writeUpload, type BlobStore, type Uploader } from './blob.ts'
@@ -27,6 +28,7 @@ import { createReads, tablesConsumer } from './reads.ts'
 import { createdBy, createSchedules, type Schedule } from './schedules.ts'
 import { createTasks, taskLimits } from './tasks.ts'
 import { createInbox } from './inbox.ts'
+import { typingCursor, typingIn, typingState } from './typing.ts'
 import type { BoardStore, MessageFilter, ThreadPosition } from '../store/types.ts'
 import { compileWatcher, createWatchers, ID, registrantSession } from './watch.ts'
 import { ack, pull, pullInbox, type QueueSession } from './registered.ts'
@@ -153,7 +155,8 @@ function ownIdentity(caller: SelfCaller): Identity {
   if (origin.via?.kind === 'middleware') return deploymentIdentity(MIDDLEWARE_ACTOR, 'middleware')
   if (origin.via?.kind === 'engine') return deploymentIdentity(SYNC_ACTOR, 'sync')
   if (self === null) return deploymentIdentity(CLIENT_ACTOR, 'client')
-  if (!ID.test(self)) throw badRequest(`as: profiles use lowercase letters, numbers, - and _, got: ${self}`)
+  // A name, or a path of them (`claude/812`): each is a principal of its own here, and none is under another.
+  if (!ID.test(self) && !(self === self.toLowerCase() && isProfileName(self))) throw badRequest(`as: profiles use lowercase letters, numbers, - and _, with / between parts, got: ${self}`)
   return deploymentIdentity(`${CLIENT_ACTOR}:${self}`, self)
 }
 
@@ -248,6 +251,8 @@ function build(options: A2Options, binding: BoardBinding) {
   const identityOf = async (caller: Caller): Promise<Identity> => ('identity' in caller ? caller.identity : selfIdentity(caller))
   /** Its own code's handle, which reaches it in process. */
   let ownHandle: ReturnType<BoardBinding['handle']> | null = null
+  /** Who's typing: this process's to know, and no other's. */
+  const whoTypes = typingState()
   const tails = Object.fromEntries(
     Object.entries(binding.subscriptions).flatMap(([id, subscription]) => (subscription.kind === 'tail' ? [[id, { tail: subscription.tail }]] : [])),
   )
@@ -363,8 +368,38 @@ function build(options: A2Options, binding: BoardBinding) {
     return { filter: readableFilter(filter, Object.keys(state), access), through: index }
   }
 
-  /** Who wrote, was mentioned by actor ID (`@[actor-id]`), or reacted in the channels `access` reads, a page at a time. */
-  async function actorsIn(access: Access): Promise<Set<string>> {
+  /** Who `access` sees, as last worked out, and where the tables stood then: asked again there, it's the same answer. */
+  let seenIn: { access: Access; position: number; ids: ReadonlySet<string> } | null = null
+
+  /**
+   * Who wrote, was mentioned by actor ID (`@[actor-id]`), or reacted in the channels `access` reads, a page at a time.
+   * It reads every message `access` reads, so it's worked out once for a caller at one position of the tables:
+   * a write that lists actors more than once, a page and then the handles it names, reads them once.
+   */
+  async function actorsIn(access: Access): Promise<ReadonlySet<string>> {
+    const position = await reads.position()
+    if (seenIn && seenIn.access === access && seenIn.position === position) return seenIn.ids
+    const ids = await scanActorsIn(access)
+    seenIn = { access, position, ids }
+    return ids
+  }
+
+  /** The board's actors as last read, in the order a list of them has, and where the tables stood then. */
+  let actorsAt: { position: number; state: ActorsState; index: number; directory: ActorDirectory<Actor> } | null = null
+
+  /**
+   * The board's actors, read and put in order once for each position of the tables: a list read a page at a time,
+   * as a write that names a handle reads it, is one read of them however many pages it fills. An actor is met by
+   * a write, and a write waits for the tables, so whoever a read after it should list is here.
+   */
+  async function actorsNow(): Promise<NonNullable<typeof actorsAt>> {
+    const position = await reads.position()
+    if (actorsAt?.position === position) return actorsAt
+    const { state, index } = await session.state(actorsReducer)
+    return (actorsAt = { position, state, index, directory: actorDirectory(Object.values(state.byId)) })
+  }
+
+  async function scanActorsIn(access: Access): Promise<Set<string>> {
     const ids = new Set<string>()
     const { filter } = await readable({}, access)
     for (let before: number | undefined; ; ) {
@@ -454,6 +489,7 @@ function build(options: A2Options, binding: BoardBinding) {
       // A schedule's send, which only this board's own schedules make.
       ...(schedule && !fromRequest(caller) ? { schedule } : {}),
     })
+    whoTypes.posted(message.re ?? message.id, identity.actor.id)
     return { message }
   }
 
@@ -486,13 +522,15 @@ function build(options: A2Options, binding: BoardBinding) {
     },
     async me(caller) {
       const { principal, author, actor } = (await identityOf(caller))
+      // A profile under another that sends no avatar shows the nearest one above it, as its writes do.
+      const inherits = actor.avatar === null && actorAbove(actor.id) !== null
       const body: Me = {
         actor: actor.id,
         principal: principal.id,
         kind: actor.kind,
         handle: actor.handle,
         name: actor.name,
-        avatar: actor.avatar,
+        avatar: inherits ? avatarAbove((await session.state(actorsReducer)).state, actor.id) : actor.avatar,
         profile: author.profile,
         ...(actor.via ? { via: { ...actor.via } } : {}),
         expiresAt: principal.expiresAt?.toISOString() ?? null,
@@ -522,26 +560,28 @@ function build(options: A2Options, binding: BoardBinding) {
     async createChannel(caller, { path }) {
       return writeChannel(writes, { identity: await identityOf(caller), path })
     },
-    async actors(caller, { id: only }) {
+    async actors(caller, { id: only, handle: handles, prefix, after, limit = ACTORS_LIMIT_DEFAULT }) {
       const { principal, actor } = (await identityOf(caller))
-      const { state, index } = await session.state(actorsReducer)
+      const { state, index, directory } = await actorsNow()
       // A reader of every channel sees everyone; anyone else, who wrote, was mentioned by ID, or reacted where they read, and themselves.
-      let seen: ((id: string) => boolean) | null = null
+      let shown: ((found: { id: string }) => boolean) | undefined
       if (!principal.access.readsAll) {
         const ids = await actorsIn(principal.access)
-        ids.add(actor.id)
-        seen = (id) => ids.has(id)
+        shown = ({ id }) => id === actor.id || ids.has(id)
       }
-      const wanted = only ? new Set(only) : null
-      const actors = (wanted ? [...wanted].flatMap((id) => (Object.hasOwn(state.byId, id) ? [state.byId[id]!] : [])) : Object.values(state.byId))
-        .filter((a) => seen === null || seen(a.id))
-        .sort((a, b) => a.handle.localeCompare(b.handle))
-        .map((found) => {
-          const { host: _host, via: _via, ...a } = found
-          const via = viaOfRecord(found)
-          return { ...a, ...(via ? { via } : {}), ...(verifiedRecord(found) ? { verified: true as const } : {}) }
-        })
-      return { actors, cursor: ref(index) }
+      // Named by ID, or by a handle in full: whoever has it, since several can.
+      const having = (handle: string) => (Object.hasOwn(state.byHandle, handle.toLowerCase()) ? state.byHandle[handle.toLowerCase()]! : [])
+      const wanted = only || handles ? new Set([...(only ?? []), ...(handles ?? []).flatMap(having)]) : null
+      // By handle, a page at a time: what's under a profile only by a prefix that reaches it, or by name.
+      const page = wanted
+        ? actorsPage(actorDirectory([...wanted].flatMap((id) => (Object.hasOwn(state.byId, id) ? [state.byId[id]!] : []))), { prefix, after, limit, named: true, ...(shown ? { shown } : {}) })
+        : actorsPage(directory, { prefix, after, limit, ...(shown ? { shown } : {}) })
+      const actors = page.actors.map((found) => {
+        const { host: _host, via: _via, ...a } = found
+        const via = viaOfRecord(found)
+        return { ...a, ...(via ? { via } : {}), ...(verifiedRecord(found) ? { verified: true as const } : {}) }
+      })
+      return { actors, cursor: ref(index), next: page.next }
     },
     async channelMessages(caller, query) {
       const { principal } = (await identityOf(caller))
@@ -858,14 +898,34 @@ function build(options: A2Options, binding: BoardBinding) {
       return { events, cursor: ref(cursor) }
     },
 
-    async typing(caller, { id, status }, signal) {
+    async typing(caller, { id, status, lease }, signal) {
       // Typing is a reply about to come: `post` where the thread is, and the sync that runs here shows it.
-      const { principal } = await identityOf(caller)
+      const { principal, actor } = await identityOf(caller)
       const found = await reads.message(messageAt(id), signal)
       if (!found || found.deleted || !principal.access.readable(found.channel)) throw notFound(`message not found: #${id}`, 'message_not_found')
       if (!principal.access.can('post', found.channel)) throw forbidden(`this token can't post in ${found.channel}`)
+      const typing: TypingView = {
+        thread: ref(found.re ?? found.id),
+        channel: found.channel,
+        actor: { id: actor.id, kind: actor.kind, handle: actor.handle, name: actor.name, avatar: actor.avatar, ...(actor.via ? { via: { ...actor.via } } : {}) },
+        ...(status === undefined ? {} : { status }),
+      }
+      whoTypes.start(typing, lease ?? TYPING_LEASE_S)
       const { message, replies } = await methods.message(caller, { id }, signal)
       return { targets: await binding.typing([message, ...replies], status) }
+    },
+    async listTyping(caller, { channel, after, wait }, signal) {
+      const { principal } = await identityOf(caller)
+      const until = Date.now() + (wait ?? 0) * 1000
+      for (;;) {
+        const now = whoTypes.list()
+        const typing = now.typing.filter((one) => principal.access.readable(one.channel) && typingIn(channel, one.channel))
+        const cursor = await typingCursor(typing)
+        const left = until - Date.now()
+        // Held only while the caller has this very list: one it doesn't have is answered at once.
+        if (cursor !== after || left <= 0 || signal.aborted) return { typing, cursor }
+        await now.changed(left, signal)
+      }
     },
     async readSource(caller, { key, target, limit, after }) {
       // Only the board that runs a sync entry has its platform's app to read with.

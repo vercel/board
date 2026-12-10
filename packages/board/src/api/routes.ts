@@ -99,12 +99,28 @@ export const ChannelsQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(CHANNELS_LIMIT_MAX).optional(),
 })
 
-/** How many actors one read of them by ID names at most. */
+/** How many actors one read of them names at most, by ID or by handle. */
 export const ACTORS_BY_ID_MAX = 100
 
-/** The board's actors, or with `id`, only the ones it names: someone it doesn't have is left out. */
+/** How many actors a list answers without a `limit`, and with one at most: as for channels. */
+export const ACTORS_LIMIT_DEFAULT = 100
+export const ACTORS_LIMIT_MAX = 500
+/** How long a page's `next` is at most: as long as a cursor of Vercel's API, which one can be. */
+export const ACTORS_AFTER_MAX = 4096
+
+/**
+ * A page of the board's actors, by handle: those whose handle starts with `prefix`, `limit` of them,
+ * after a page's `next`. A profile under another (`julian/claude/812`) is listed only by a prefix
+ * that runs past the profile above it (`julian/claude/`), so a list with no prefix stops at the
+ * profiles directly under a principal. With `id` or `handle`, only the ones they name, at any
+ * depth: by ID, or by a handle in full, in any case. Someone the board doesn't have is left out.
+ */
 export const ActorsQuery = z.strictObject({
   id: repeated.pipe(z.array(z.string().min(1).max(300)).min(1).max(ACTORS_BY_ID_MAX)).optional(),
+  handle: repeated.pipe(z.array(z.string().min(1).max(300)).min(1).max(ACTORS_BY_ID_MAX)).optional(),
+  prefix: z.string().min(1).max(300).optional(),
+  after: z.string().min(1).max(ACTORS_AFTER_MAX).optional(),
+  limit: z.coerce.number().int().min(1).max(ACTORS_LIMIT_MAX).optional(),
 })
 
 /**
@@ -844,8 +860,28 @@ export type UploadTicket = { id: string; url: string; headers: Record<string, st
 
 export const EditBody = z.object({ text: SentText, revision: Revision.optional() })
 export const DeleteBody = z.object({ revision: Revision.optional() }).optional()
-/** `status`: what Slack shows in place of "Typing…" (other platforms ignore it). */
-export const TypingBody = z.object({ status: z.string().trim().min(1).max(50).optional() }).optional()
+/** How long typing is kept when a call asks for no `lease`, and at most, in seconds: as long as Slack keeps a status. */
+export const TYPING_LEASE_S = 120
+/**
+ * `status`: what's shown in place of "Typing…", on the board and on Slack (other platforms ignore it).
+ * `lease`: how many seconds the board keeps it, counted from this call, which replaces the last one's.
+ */
+export const TypingBody = z
+  .object({
+    status: z.string().trim().min(1).max(50).optional(),
+    lease: z.number().int().min(1).max(TYPING_LEASE_S).optional(),
+  })
+  .optional()
+/**
+ * Who's typing now, in the threads the caller can read: in `channel`, or with a trailing `/` in it
+ * and every channel under it. `after` is the `cursor` of a list the caller has: with `wait`, the
+ * read is held for that many seconds at most, until the list is another one.
+ */
+export const TypingQuery = z.strictObject({
+  channel: ChannelOrSubtree.optional(),
+  after: z.string().min(1).max(128).optional(),
+  wait: z.coerce.number().min(0).max(300).optional(),
+})
 export const ReactBody = z.object({ emoji: Emoji, remove: z.boolean().optional() })
 /**
  * A channel to make before anything posts to it, and nothing else: a key it doesn't know is a 400,
@@ -1238,6 +1274,10 @@ export type LeasedSourceEvent = {
 export type ChannelView = { path: string } & Partial<Omit<Channel, 'path'>>
 /** A page of channels. `next` reads the page after it, as `after`: null when this is the last. `cursor` is where the board is now. */
 export type ChannelsPage = { channels: ChannelView[]; cursor: string; next: string | null }
+/** An actor as `GET /actors` lists them. */
+export type ListedActor = Actor & Pick<ActorView, 'verified'>
+/** A page of actors, by handle. `next` reads the page after it, as `after`: null when this is the last. `cursor` is where the board is now. */
+export type ActorsPage = { actors: ListedActor[]; cursor: string; next: string | null }
 export type MessagesPage = { messages: MessageView[]; cursor: string }
 /**
  * Where a message's thread is synced: each target, the platform thread it is there, and this
@@ -1294,6 +1334,13 @@ export type EventsPage = { events: BoardEventView[]; cursor: string }
 
 /** The platform threads that now show typing: those the thread is synced to, minus any that failed. */
 export type TypingResult = { targets: string[] }
+/** Someone typing in a thread: `thread` is its first message, and `status` what they're doing, when they said. */
+export type TypingView = { thread: string; channel: string; actor: ActorView & { id: string }; status?: string }
+/**
+ * Everyone typing now where the caller reads, whoever started first first. `cursor` names this
+ * list: a read `after` it waits for the next one.
+ */
+export type TypingPage = { typing: TypingView[]; cursor: string }
 
 /** A platform message read on demand: nothing about it is stored on the board. */
 export type SourceMessage = {
@@ -1330,8 +1377,11 @@ export type SourceJoin = {
   joined: boolean
 }
 
-/** Why an item is in an inbox: its thread mentioned the reader, is in a channel they follow, is one they follow, or they added it. */
-export type InboxReason = 'mention' | 'channel' | 'thread' | 'added'
+/** Why an item is in an inbox: its thread mentioned the reader, its task is assigned to them, it's in a channel they follow, is one they follow, or they added it. */
+export type InboxReason = 'mention' | 'task' | 'channel' | 'thread' | 'added'
+
+/** What a thread's task did that reached a reader: it was `assigned` to them, made for them or given to them later, or it waited and turned `ready`. */
+export type InboxTaskNews = 'assigned' | 'ready'
 
 /**
  * One item of an inbox: a thread, however many of its messages arrived, or one message its reader
@@ -1350,8 +1400,14 @@ export type InboxItemView = {
   last: MessageView
   /** How many of the messages that arrived in it its reader hasn't read. */
   unread: number
-  /** The first of them, by its ID: where what's new starts in its thread. Null when nothing is unread. */
+  /** The first of them, by its ID: where what's new starts in its thread. Null when no message is unread. */
   unreadFrom: string | null
+  /**
+   * What its task last did that reached its reader and that they haven't read: null when nothing
+   * has, and once they read the item. An item with it is unread, whatever `unread` counts: `first`
+   * has the task as it is now.
+   */
+  unreadTask: InboxTaskNews | null
   reasons: InboxReason[]
   /** Until when it's snoozed: null for one that isn't. */
   snoozed: string | null
@@ -1372,8 +1428,8 @@ export type InboxItemView = {
 export type InboxPage = { items: InboxItemView[]; cursor: string; older: string | null; unread: number }
 
 /**
- * What last happened to an item: a message `arrived` in it, its reader `added` it, read it
- * (`read`), made it `unread`, or `snoozed` it, or a snooze ended and it `woke`.
+ * What last happened to an item: a message or its task's news `arrived` in it, its reader `added`
+ * it, read it (`read`), made it `unread`, or `snoozed` it, or a snooze ended and it `woke`.
  */
 export type InboxChange = 'arrived' | 'added' | 'read' | 'unread' | 'snoozed' | 'woke'
 
@@ -1444,8 +1500,10 @@ export const routes = {
   synced: { method: 'GET', path: '/messages/:id/sync' },
   /** The board message a platform link names, from what the board synced: 404 `message_not_found` for one it didn't, or that the caller can't read. */
   linked: { method: 'GET', path: '/links', query: LinkedQuery },
-  /** Ephemeral: shows typing in the thread's synced platform threads, and writes nothing to the log. Needs `post` where the thread is. */
+  /** Ephemeral: shows the caller typing in the thread, here and in its synced platform threads, and writes nothing to the log. Needs `post` where the thread is. */
   typing: { method: 'POST', path: '/messages/:id/typing', body: TypingBody },
+  /** Who's typing now, where the caller reads. Kept for as long as each said, and never in the log. */
+  listTyping: { method: 'GET', path: '/typing', query: TypingQuery },
   /** Posts a message later, as the caller: needs a scheduler. */
   schedule: { method: 'POST', path: '/schedules', body: ScheduleBody },
   schedules: { method: 'GET', path: '/schedules', query: SchedulesQuery },

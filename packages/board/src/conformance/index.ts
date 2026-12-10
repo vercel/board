@@ -1,5 +1,6 @@
+import { everyActor } from '../client/actors.ts'
 import { everyChannel } from '../client/channels.ts'
-import { INBOX_EVENT_ID_MAX, type Explanation, type GrantView, type InboxEventView, type InboxItemView, type Me, type MessageView, type RegistrationView } from '../api/routes.ts'
+import { INBOX_EVENT_ID_MAX, type Explanation, type GrantView, type InboxEventView, type InboxItemView, type Me, type MessageView, type RegistrationView, type TypingView } from '../api/routes.ts'
 import { BoardError, type ExplainPrincipal, type InboxQuery, type TaskInBatch, type TaskOptions } from '../client/client.ts'
 import { block } from '../contract/blocks.ts'
 import { canonical } from '../contract/data-schemas.ts'
@@ -18,7 +19,7 @@ import type { Board } from '../server/board.ts'
  */
 
 /** What a check is about, for the report's headings. */
-export type CheckGroup = 'core' | 'paging' | 'search' | 'schedules' | 'tasks' | 'inbox' | 'grants' | 'schemas' | 'attachments' | 'watchers' | 'sync'
+export type CheckGroup = 'core' | 'paging' | 'search' | 'schedules' | 'tasks' | 'inbox' | 'typing' | 'grants' | 'schemas' | 'attachments' | 'watchers' | 'sync'
 
 export type CheckResult = {
   group: CheckGroup
@@ -170,13 +171,13 @@ type Check = { group: CheckResult['group']; name: string; run: (ctx: Context) =>
 /**
  * The groups a board may keep none of, saying so with a 501: a board without a scheduler answers
  * `no_scheduler`, and without a blob store `no_files`; one that keeps no tasks answers `no_tasks`,
- * one that keeps no inboxes `no_inbox`,
+ * one that keeps no inboxes `no_inbox`, one that doesn't keep who's typing says so too,
  * a backend of one's own that keeps no grants `no_grants`, and one that keeps no schemas
  * `no_schemas`. `search` is finding threads by what their messages say, and reading every channel
  * under a pattern at once: a board with no index for one, as Vercel's has none for a pattern, answers
  * `not_supported`. A board that's meant to keep something and doesn't yet answers otherwise, and fails.
  */
-const OPTIONAL = new Set<CheckGroup>(['search', 'schedules', 'tasks', 'inbox', 'grants', 'schemas', 'attachments'])
+const OPTIONAL = new Set<CheckGroup>(['search', 'schedules', 'tasks', 'inbox', 'typing', 'grants', 'schemas', 'attachments'])
 
 const needRoot = (ctx: Context) => {
   check(ctx.root && ctx.reply, "posting failed, so there's nothing to read")
@@ -412,7 +413,7 @@ function unexpanded(ctx: Context): string | null {
   return null
 }
 
-/** A post that mentions no one, and one that mentions an agent under the caller that no one has written as: the caller's handle covers what's under its ID. */
+/** A post that mentions no one, and one that mentions an agent under the caller that no one has written as: the caller's handle with a trailing `/` is what's under its ID too. */
 async function agentMentioned(ctx: Context) {
   const decoy = await post(ctx, `conformance: pqn${ctx.labels.conformance} mentions no one`)
   const m = await post(ctx, `conformance: @[${ctx.me.actor}+pqg${ctx.labels.conformance}] look`)
@@ -548,6 +549,75 @@ async function leaveInbox(reader: Board, items: readonly string[], posts: readon
     await reader.inbox.unfollow({ thread: id }).catch(() => {})
   }
   for (const id of [...posts].reverse()) await reader.delete(id).catch(() => {})
+}
+
+/** Who `reader` is told is typing in `thread` now: the first list a read of who's typing answers. */
+async function typingIn(reader: Board, thread: MessageView): Promise<TypingView[]> {
+  for await (const typing of reader.listTyping({ channel: thread.channel })) return typing.filter((one) => one.thread === thread.id)
+  return []
+}
+
+/** The next list a reader that waits is told that `match` takes, within a few seconds. */
+async function told(lists: AsyncGenerator<TypingView[]>, match: (typing: TypingView[]) => boolean, what: string): Promise<TypingView[]> {
+  for (const deadline = Date.now() + 10_000; ; ) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<null>((resolve) => (timer = setTimeout(resolve, Math.max(0, deadline - Date.now()), null)))
+    const next = await Promise.race([lists.next(), late]).finally(() => clearTimeout(timer))
+    if (next === null || next.done) throw new Mismatch(`${what}, within a few seconds`)
+    if (match(next.value)) return next.value
+  }
+}
+
+/**
+ * The checks of a profile under another: this run's credential as its profile `conformance`, and as
+ * one of this run's own under it (`conformance/<run>`), each an actor under the run's principal. A
+ * board that takes no path as a profile's name yet says so with a 501, which is reported as not
+ * kept here.
+ */
+async function profileUnder(ctx: Context): Promise<{ above: Board; under: Board; name: string; actor: string; aboveActor: string } | string> {
+  const name = `conformance/${ctx.labels.conformance}`
+  const above = ctx.board.as('conformance')
+  const under = ctx.board.as(name)
+  let who: Me
+  try {
+    who = await under.me()
+  } catch (error) {
+    if (error instanceof BoardError && error.status === 501 && error.code === 'not_supported') return `not kept here: ${error.message}`
+    throw error
+  }
+  if (who.principal !== ctx.me.principal) return "this handle's profiles are principals of their own, so none is under another"
+  if (who.actor === ctx.me.actor) return 'this credential writes as one actor only, so no profile is under another'
+  return { above, under, name, actor: who.actor, aboveActor: (await above.me()).actor }
+}
+
+/**
+ * A post by this run's profile `conformance` and one by its own under it, each saying `word` with the
+ * run's ID after it and wearing a label of the check's alone, so no other check's posts by the same
+ * two match. Or why not, as `profileUnder` says.
+ */
+async function aboveAndUnder(ctx: Context, word: string) {
+  const made = await profileUnder(ctx)
+  if (typeof made === 'string') return made
+  const said = `${word}${ctx.labels.conformance}`
+  const labels = { ...ctx.labels, kind: word }
+  const by = async (poster: Board, text: string) => {
+    const message = await poster.post(ctx.channel, { text, labels, noSync: true })
+    ctx.posted.push(message.id)
+    return message
+  }
+  const upper = await by(made.above, `conformance: ${said} by a profile, above another`)
+  const lower = await by(made.under, `conformance: ${said} by a profile under another`)
+  // Posting follows a thread: each leaves its own, so its inbox is as the run found it.
+  await leaveInbox(made.above, [upper.id])
+  await leaveInbox(made.under, [lower.id])
+  return { ...made, said, labels, upper, lower }
+}
+
+/** Takes out of a reader's inbox the items of the run's own threads that a task of its brought there: nothing, where the board keeps none or the inbox isn't theirs to read. */
+async function leaveTasks(reader: Board, posted: readonly string[]) {
+  const own = new Set(posted)
+  const page = await reader.inbox.items({ limit: 500 }).catch(() => null)
+  for (const item of page?.items ?? []) if (item.message === null && own.has(item.thread)) await reader.inbox.remove(item.thread).catch(() => {})
 }
 
 /** That each claim that lost a race was told the task is claimed. */
@@ -857,15 +927,17 @@ const CHECKS: Check[] = [
   },
   {
     group: 'core',
-    name: 'finds a mention of an agent the board does not know under your actor ID by your handle, in a wait',
+    name: 'finds a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone, in a wait',
     run: async (ctx) => {
       const why = unexpanded(ctx)
       if (why) return why
       const { handle, actor } = ctx.me
       const { decoy, m } = await agentMentioned(ctx)
-      const events = await postedMentioning(ctx, handle, m.id)
-      check(events.includes(m.id), `the events that mention ${handle} should include ${m.id} being posted, which mentions an agent under ${actor}`)
-      check(!events.includes(decoy.id), `the events that mention ${handle} should leave out ${decoy.id}, which mentions no one`)
+      const events = await postedMentioning(ctx, `${handle}/`, m.id)
+      check(events.includes(m.id), `the events that mention ${handle}/ should include ${m.id} being posted, which mentions an agent under ${actor}`)
+      check(!events.includes(decoy.id), `the events that mention ${handle}/ should leave out ${decoy.id}, which mentions no one`)
+      const alone = await postedMentioning(ctx, handle, m.id)
+      check(!alone.includes(m.id), `the events that mention ${handle} should leave out ${m.id}, which mentions an agent under ${actor} and not ${handle}: a name is that actor alone`)
     },
   },
   {
@@ -885,15 +957,17 @@ const CHECKS: Check[] = [
   },
   {
     group: 'search',
-    name: 'finds threads by a mention of an agent the board does not know under your actor ID by your handle',
+    name: 'finds threads by a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone',
     run: async (ctx) => {
       const why = unexpanded(ctx)
       if (why) return why
       const { handle, actor } = ctx.me
       const { decoy, m } = await agentMentioned(ctx)
-      const read = await ctx.board.threads({ channel: ctx.channel, mentions: handle, label: ctx.labels })
-      check(read.threads.some((t) => t.message.id === m.id), `the threads that mention ${handle} should include ${m.id}, which mentions an agent under ${actor}, got ${show(read.threads.map((t) => t.message.id))}`)
-      check(!read.threads.some((t) => t.message.id === decoy.id), `the threads that mention ${handle} should leave out ${decoy.id}, which mentions no one`)
+      const read = await ctx.board.threads({ channel: ctx.channel, mentions: `${handle}/`, label: ctx.labels })
+      check(read.threads.some((t) => t.message.id === m.id), `the threads that mention ${handle}/ should include ${m.id}, which mentions an agent under ${actor}, got ${show(read.threads.map((t) => t.message.id))}`)
+      check(!read.threads.some((t) => t.message.id === decoy.id), `the threads that mention ${handle}/ should leave out ${decoy.id}, which mentions no one`)
+      const alone = await ctx.board.threads({ channel: ctx.channel, mentions: handle, label: ctx.labels })
+      check(!alone.threads.some((t) => t.message.id === m.id), `the threads that mention ${handle} should leave out ${m.id}, which mentions an agent under ${actor} and not ${handle}: a name is that actor alone`)
     },
   },
   {
@@ -945,6 +1019,11 @@ const CHECKS: Check[] = [
       const found = async (filters: Parameters<Board['threads']>[0], text = word) => (await ctx.board.threads({ channel: ctx.channel, text, ...filters })).threads.map((t) => t.message.id)
       alike(await found({ by: held.by.actor }), [root.id], `the threads ${word} by the reply's author finds`)
       alike(await found({ by: 'me' }), [], `the threads ${word} by the root's author finds, who didn't write it`)
+      // A name is that actor alone, and with a trailing `/`, everyone under it: the reply's author is an agent of its principal.
+      if (held.by.actor !== held.by.principal) {
+        alike(await found({ by: held.by.principal }), [], `the threads ${word} by the reply's author's principal alone finds`)
+        alike(await found({ by: `${held.by.principal}/` }), [root.id], `the threads ${word} by the reply's author's principal or anyone under it finds`)
+      }
       alike(await found({ from: 'board' }), [root.id], `the threads ${word} from board finds`)
       // Labels on the root count for its reply, every one of them, one of a label's values.
       alike(await found({ label: { ...ctx.labels, kind: 'nope|parity' } }), [root.id], `the threads ${word} with kind=nope|parity finds, by the labels on its root`)
@@ -1031,7 +1110,21 @@ const CHECKS: Check[] = [
   },
   {
     group: 'search',
-    name: 'finds threads by a mention in any message of theirs, a name covering what is under it, with and without text',
+    name: 'finds threads by text by an actor alone, and with a trailing / by the profiles under it too',
+    run: async (ctx) => {
+      const made = await aboveAndUnder(ctx, 'pqv')
+      if (typeof made === 'string') return made
+      const { upper, lower, said, labels, actor, aboveActor } = made
+      const found = async (by: string) => (await ctx.board.threads({ channel: ctx.channel, label: labels, text: said, by })).threads.map((t) => t.message.id).sort()
+      alike(await found(aboveActor), [upper.id], `the threads ${said} by ${aboveActor} alone finds`)
+      alike(await found(`${aboveActor}/`), [lower.id, upper.id].sort(), `the threads ${said} by ${aboveActor} or a profile under it finds`)
+      alike(await found(actor), [lower.id], `the threads ${said} by ${actor} alone finds`)
+      alike(await found(`${actor}/`), [lower.id], `the threads ${said} by ${actor} or a profile under it, which has none, finds`)
+    },
+  },
+  {
+    group: 'search',
+    name: 'finds threads by a mention in any message of theirs, a name alone or with a trailing / what is under it, with and without text',
     run: async (ctx) => {
       // No one goes by the word, so a mention of it stays as typed on every board.
       const word = `pqm${ctx.labels.conformance}`
@@ -1048,12 +1141,17 @@ const CHECKS: Check[] = [
       await reply(ctx, apart.id, `conformance: ${said} in a reply`)
       const found = async (filters: Parameters<Board['threads']>[0]) => (await ctx.board.threads({ channel: ctx.channel, ...filters })).threads.map((t) => t.message.id).sort()
       const all = [a.id, b.id, apart.id].sort()
-      alike(await found({ mentions: word }), all, `the threads that mention ${word} or what is under it`)
+      const alone = [b.id, apart.id].sort()
+      alike(await found({ mentions: word }), alone, `the threads that mention ${word} alone`)
+      alike(await found({ mentions: `${word}/` }), all, `the threads that mention ${word} or what is under it`)
       alike(await found({ mentions: `${word}/agent` }), [a.id], `the threads that mention ${word}/agent`)
       alike(await found({ mentions: `${word}x` }), [], `the threads that mention ${word}x`)
-      alike(await found({ mentions: word, text: said }), [a.id], `the threads that mention ${word} and say ${said} in the same message`)
+      alike(await found({ mentions: `${word}x/` }), [], `the threads that mention ${word}x or what is under it`)
+      alike(await found({ mentions: `${word}/`, text: said }), [a.id], `the threads that mention ${word} or what is under it and say ${said} in the same message`)
+      alike(await found({ mentions: word, text: said }), [], `the threads that mention ${word} alone and say ${said} in the same message`)
       alike(await found({ mentions: word, text: 'hello' }), [b.id], `the threads that mention ${word} and say "hello"`)
-      alike(await found({ channel: `${ctx.channel}/`, mentions: word }), all, `the threads under ${ctx.channel}/ that mention ${word}`)
+      alike(await found({ channel: `${ctx.channel}/`, mentions: word }), alone, `the threads under ${ctx.channel}/ that mention ${word} alone`)
+      alike(await found({ channel: `${ctx.channel}/`, mentions: `${word}/` }), all, `the threads under ${ctx.channel}/ that mention ${word} or what is under it`)
     },
   },
   {
@@ -1234,8 +1332,63 @@ const CHECKS: Check[] = [
       // A board counts what it keeps, and leaves out what it doesn't: Vercel's API keeps no counts.
       for (const field of ['lastIndex', 'messages', 'threads'] as const)
         check(found[field] === undefined || typeof found[field] === 'number', `a channel's ${field} should be a number or left out, got ${show(found[field])}`)
-      const actors = await ctx.board.actors()
+      const { actors } = await ctx.board.actors({ id: [ctx.me.actor] })
       check(actors.some((a) => a.id === ctx.me.actor), `the actors should include ${ctx.me.actor}`)
+    },
+  },
+  {
+    group: 'core',
+    name: 'lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names',
+    run: async (ctx) => {
+      needRoot(ctx)
+      const first = await ctx.board.actors({ limit: 1 })
+      same(first.actors.length, 1, 'how many actors a page of one has, on a board this run wrote to')
+      isRef(first.cursor, "the actors' cursor")
+      check(first.next === null || typeof first.next === 'string', `a page's next should be a string, or null on the last, got ${show(first.next)}`)
+      if (first.next !== null) {
+        const second = await ctx.board.actors({ limit: 1, after: first.next })
+        same(second.actors.length, 1, 'how many actors the page after a page of one has')
+        const [a, b] = [first.actors[0]!, second.actors[0]!]
+        check(a.id !== b.id, `the page after one should hold another actor, got ${a.id} twice`)
+        check(a.handle.toLowerCase() <= b.handle.toLowerCase(), `actors should list by handle, got ${show(a.handle)} before ${show(b.handle)}`)
+      }
+      // Whoever this run writes as has its handle, so a list by that handle has them, whatever else starts with it.
+      const mine = await everyActor(ctx.board, ctx.me.handle)
+      check(mine.some((actor) => actor.id === ctx.me.actor), `the actors whose handle starts with ${show(ctx.me.handle)} should include ${ctx.me.actor}`)
+      const starting = mine.filter((actor) => !actor.handle.toLowerCase().startsWith(ctx.me.handle.toLowerCase()))
+      check(starting.length === 0, `every actor a prefix lists should have a handle that starts with it, got ${show(starting.map((actor) => actor.handle))}`)
+      // A handle in full names whoever has it, in any case, and no one whose handle only starts with it.
+      const named = (await ctx.board.actors({ handle: [ctx.me.handle.toUpperCase()] })).actors
+      check(named.some((actor) => actor.id === ctx.me.actor), `the actors named by the handle ${show(ctx.me.handle)}, in capitals, should include ${ctx.me.actor}`)
+      const others = named.filter((actor) => actor.handle.toLowerCase() !== ctx.me.handle.toLowerCase())
+      check(others.length === 0, `every actor a handle names should have that handle in full, got ${show(others.map((actor) => actor.handle))}`)
+      await rejects(ctx.board.actors({ after: `conformance:no-actor-${ctx.labels.conformance}` }), 400, 'invalid_cursor', 'a page after an actor the board has none of')
+    },
+  },
+  {
+    group: 'core',
+    name: 'lists a profile under another only by a prefix that runs past the one above it, by its ID, or by its handle',
+    run: async (ctx) => {
+      const found = await profileUnder(ctx)
+      if (typeof found === 'string') return found
+      const { above, under, actor, aboveActor } = found
+      // It's met once it writes, and so is the one above it.
+      const posted = await under.post(ctx.channel, { text: 'conformance: a profile under another, to list', labels: ctx.labels, noSync: true })
+      ctx.posted.push(posted.id)
+      await leaveInbox(under, [posted.id])
+      const { handle } = await above.me()
+      const has = (actors: { id: string }[], id: string) => actors.some((listed) => listed.id === id)
+      const beside = await everyActor(ctx.board, handle)
+      check(has(beside, aboveActor), `the actors whose handle starts with ${show(handle)} should include ${aboveActor}`)
+      check(!has(beside, actor), `the actors whose handle starts with ${show(handle)} shouldn't include ${actor}, a profile under it: the prefix stops at the one above it`)
+      const beneath = await everyActor(ctx.board, `${handle}/`)
+      check(has(beneath, actor), `the actors whose handle starts with ${show(`${handle}/`)} should include ${actor}`)
+      check(!has(beneath, aboveActor), `the actors whose handle starts with ${show(`${handle}/`)} shouldn't include ${aboveActor}`)
+      check(has((await ctx.board.actors({ id: [actor] })).actors, actor), `the actors named by ID should include ${actor}, whatever it's under`)
+      const whole = `${handle}/${ctx.labels.conformance}`
+      const byHandle = (await ctx.board.actors({ handle: [whole] })).actors
+      check(has(byHandle, actor), `the actors named by the handle ${show(whole)} should include ${actor}, whatever it's under`)
+      check(!has((await ctx.board.actors({ handle: [handle] })).actors, actor), `the actors named by the handle ${show(handle)} shouldn't include ${actor}, whose handle only starts with it`)
     },
   },
   {
@@ -1330,6 +1483,82 @@ const CHECKS: Check[] = [
         check((await ctx.board.thread(message.id)).message.deleted, "a profile's message, once its principal deletes it, should be deleted")
       }
       await profile.delete((await by(profile, "conformance: a profile's own, to delete")).id)
+    },
+  },
+  {
+    group: 'core',
+    name: "takes a path as a profile's name: an actor of its own, shown by the path's first part, with the profile above it met",
+    run: async (ctx) => {
+      const found = await profileUnder(ctx)
+      if (typeof found === 'string') return found
+      const { under, name, actor, aboveActor } = found
+      same(actor, `${ctx.me.principal}+${name}`, "the actor of a profile under another: its principal's ID, a +, and the whole path")
+      const posted = await under.post(ctx.channel, { text: 'conformance: as a profile under another', labels: ctx.labels, noSync: true })
+      ctx.posted.push(posted.id)
+      // Posting follows a thread: the profile leaves it, so its inbox is as the run found it.
+      await leaveInbox(under, [posted.id])
+      const { message } = await ctx.board.thread(posted.id)
+      same(message.by.actor, actor, 'who a post as a profile under another is by')
+      same(message.by.principal, ctx.me.principal, "its principal, this run's")
+      same(message.by.profile, name, 'its profile, the whole path')
+      same(message.author?.kind, 'agent', 'its kind')
+      same(message.author?.name, 'conformance', "its name, the path's first part")
+      // The profile above it is someone from then on, whether or not it ever wrote: it has a handle to be mentioned by.
+      const met = (await ctx.board.actors({ id: [aboveActor] })).actors.find((known) => known.id === aboveActor)
+      check(met, `the actors should have ${aboveActor}, the profile above one that wrote`)
+      same(message.author?.handle, `${met.handle}/${ctx.labels.conformance}`, 'its handle: the one above it, a /, and its last part')
+    },
+  },
+  {
+    group: 'core',
+    name: 'finds in the feed by an actor what it wrote alone, and with a trailing / what the profiles under it wrote too',
+    run: async (ctx) => {
+      const made = await aboveAndUnder(ctx, 'pqu')
+      if (typeof made === 'string') return made
+      const { upper, lower, labels, actor, aboveActor } = made
+      /** The run's channel's posts since its start by `by`, read on a page at a time (20 at most) until the feed has no more. */
+      const posted = async (by: string) => {
+        const ids: string[] = []
+        let after = ctx.start
+        for (let pages = 0; pages < 20; pages++) {
+          const page = await ctx.board.poll({ channel: ctx.channel, by, label: labels, after })
+          ids.push(...page.events.flatMap((event) => (event.type === 'message.posted' && event.message ? [event.message.id] : [])))
+          if (page.cursor === after) break
+          after = page.cursor
+        }
+        return ids.sort()
+      }
+      alike(await posted(aboveActor), [upper.id], `the posts by ${aboveActor} alone`)
+      alike(await posted(`${aboveActor}/`), [lower.id, upper.id].sort(), `the posts by ${aboveActor} or a profile under it`)
+      alike(await posted(actor), [lower.id], `the posts by ${actor} alone`)
+      alike(await posted(`${actor}/`), [lower.id], `the posts by ${actor} or a profile under it, which has none`)
+    },
+  },
+  {
+    group: 'core',
+    name: 'lets a profile change what the profiles under it wrote, and never what the one above it wrote',
+    run: async (ctx) => {
+      const found = await profileUnder(ctx)
+      if (typeof found === 'string') return found
+      const { above, under } = found
+      const by = async (poster: Board, text: string) => {
+        const message = await poster.post(ctx.channel, { text, labels: ctx.labels, noSync: true })
+        ctx.posted.push(message.id)
+        return message
+      }
+      const upper = await by(above, 'conformance: by a profile, above another')
+      const lower = await by(under, 'conformance: by a profile under another')
+      // Posting follows a thread: each leaves its own, so its inbox is as the run found it.
+      await leaveInbox(above, [upper.id])
+      await leaveInbox(under, [lower.id])
+      await refused(under.edit(upper.id, 'conformance: not its own'), 403, 'an edit, by a profile, of what the one above it wrote')
+      await refused(under.delete(upper.id), 403, 'a delete, by a profile, of what the one above it wrote')
+      await above.edit(lower.id, 'conformance: by a profile under another, edited by the one above it')
+      const edited = (await ctx.board.thread(lower.id)).message
+      same(edited.text, 'conformance: by a profile under another, edited by the one above it', "a profile's message, once the one above it edits it")
+      same(edited.by.actor, lower.by.actor, "who a profile's message is by, once the one above it edits it")
+      await above.delete(lower.id)
+      check((await ctx.board.thread(lower.id)).message.deleted, "a profile's message, once the one above it deletes it, should be deleted")
     },
   },
   {
@@ -1875,15 +2104,68 @@ const CHECKS: Check[] = [
       if (assignee.principal !== ctx.me.principal) return "this handle's profiles are principals of their own, so none is its principal's actor"
       if (assignee.actor === ctx.me.actor) return 'this credential writes as one actor only, so no other actor of its principal can try'
       const { task: root } = await task(ctx, 'conformance: a task for one profile', { for: assignee.actor })
-      same(root.task?.for, assignee.actor, 'who the task is for')
-      await rejects(ctx.board.tasks.claim(root.id), 409, 'task_assigned', 'claiming a task assigned to another actor')
-      const claim = await fixer.tasks.claim(root.id, { lease: 60 })
-      same(claim.task.task?.claim?.actor, assignee.actor, 'who holds it')
-      await claim.release()
-      // Back in the pool, anyone who may claims it.
-      same((await ctx.board.tasks.assign(root.id, null)).task?.for, null, 'who the task is for, back in the pool')
-      await (await ctx.board.tasks.claim(root.id, { lease: 60 })).release()
-      await rejects(ctx.board.tasks.assign(root.id, 'conformance:not-an-actor-of-its-owner'), 400, 'invalid_request', "assigning a task to an actor that isn't its owner's")
+      try {
+        same(root.task?.for, assignee.actor, 'who the task is for')
+        await rejects(ctx.board.tasks.claim(root.id), 409, 'task_assigned', 'claiming a task assigned to another actor')
+        const claim = await fixer.tasks.claim(root.id, { lease: 60 })
+        same(claim.task.task?.claim?.actor, assignee.actor, 'who holds it')
+        await claim.release()
+        // Back in the pool, anyone who may claims it.
+        same((await ctx.board.tasks.assign(root.id, null)).task?.for, null, 'who the task is for, back in the pool')
+        await (await ctx.board.tasks.claim(root.id, { lease: 60 })).release()
+        await rejects(ctx.board.tasks.assign(root.id, 'conformance:not-an-actor-of-its-owner'), 400, 'invalid_request', "assigning a task to an actor that isn't its owner's")
+      } finally {
+        // A task assigned to a profile reaches its inbox, where the board keeps one: the inbox checks read as the same profile, and find it as they left it.
+        await fixer.inbox.remove(root.id).catch(() => {})
+      }
+    },
+  },
+  {
+    group: 'tasks',
+    name: 'takes a task for a profile under another, which claims it as itself, as the profile above it may',
+    run: async (ctx) => {
+      // A board that keeps no tasks says so first, whatever it takes as a profile's name.
+      const { task: pooled } = await task(ctx, 'conformance: a task to give a profile under another')
+      const found = await profileUnder(ctx)
+      if (typeof found === 'string') return found
+      const { above, under, actor, aboveActor } = found
+      try {
+        same((await ctx.board.tasks.assign(pooled.id, actor)).task?.for, actor, 'who the task is for')
+        if (ctx.me.actor !== aboveActor) await rejects(ctx.board.tasks.claim(pooled.id), 409, 'task_assigned', 'claiming a task assigned to a profile under another, by neither it nor one above it')
+        const claim = await under.tasks.claim(pooled.id, { lease: 60 })
+        same(claim.task.task?.claim?.actor, actor, 'who holds it: the profile itself, and not the one above it')
+        await claim.release()
+        const upper = await above.tasks.claim(pooled.id, { lease: 60 })
+        same(upper.task.task?.claim?.actor, aboveActor, 'who holds it, claimed by the profile above the one it is for')
+        await upper.release()
+      } finally {
+        // A task assigned to a profile reaches its inbox, where the board keeps one: the profile's is left as the run found it.
+        await under.inbox.remove(pooled.id).catch(() => {})
+      }
+    },
+  },
+  {
+    group: 'tasks',
+    name: 'lists the tasks for an actor alone, and with a trailing / those for the profiles under it too',
+    run: async (ctx) => {
+      // A board that keeps no tasks says so first, whatever it takes as a profile's name.
+      const { task: pooled } = await task(ctx, 'conformance: a task to list for a profile under another')
+      const found = await profileUnder(ctx)
+      if (typeof found === 'string') return found
+      const { above, under, actor, aboveActor } = found
+      const { task: upper } = await task(ctx, 'conformance: a task to list for a profile, above another', { for: aboveActor })
+      try {
+        await ctx.board.tasks.assign(pooled.id, actor)
+        const listed = async (who: string) => (await ctx.board.tasks.list({ channel: ctx.channel, label: ctx.labels, for: who })).tasks.map((t) => t.message.id).filter((id) => id === pooled.id || id === upper.id).sort()
+        alike(await listed(aboveActor), [upper.id], `the tasks for ${aboveActor} alone`)
+        alike(await listed(`${aboveActor}/`), [pooled.id, upper.id].sort(), `the tasks for ${aboveActor} or a profile under it`)
+        alike(await listed(actor), [pooled.id], `the tasks for ${actor} alone`)
+        alike(await listed(`${actor}/`), [pooled.id], `the tasks for ${actor} or a profile under it, which has none`)
+      } finally {
+        // Each task reaches the inbox of the profile it is for, where the board keeps one: the inbox checks read as the profile above, and find it as they left it.
+        await above.inbox.remove(upper.id).catch(() => {})
+        await under.inbox.remove(pooled.id).catch(() => {})
+      }
     },
   },
   {
@@ -2365,6 +2647,55 @@ const CHECKS: Check[] = [
   },
   {
     group: 'inbox',
+    name: "puts a task in the inbox of whoever follows its thread when it waited and turns ready, and of who it's assigned to, with nothing posted",
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor, principal } = inbox
+      // A board that keeps no tasks says so first.
+      const { task: first } = await task(ctx, 'conformance: a task another waits for')
+      const { task: waits } = await task(ctx, 'conformance: a task that waits for it', { needs: [first.id] })
+      const brought = [waits.id]
+      const made: string[] = []
+      try {
+        // Its reader follows the thread by asking: nothing in it was written to them.
+        await reader.inbox.follow({ thread: waits.id })
+        check(!(await inboxItem(reader, waits.id)), "a thread its reader follows shouldn't be in their inbox before anything arrives in it")
+        await (await ctx.board.tasks.claim(first.id, { lease: 60 })).complete()
+        const ready = await arrives(ctx, reader, waits.id, (found) => found.unreadTask === 'ready', `#${waits.id}, a task that waited and turned ready, should be in the inbox of who follows its thread, as ready`)
+        check(ready.reasons.includes('thread'), `its reasons should include thread, got ${show(ready.reasons)}`)
+        same(ready.unread, 0, 'how many messages are unread in an item only its task reached')
+        same(ready.unreadFrom, null, 'where its unread messages start')
+        same(ready.first.task?.state, 'ready', "its first message's task")
+        check(await inboxItem(reader, waits.id, { unread: true }), 'an item whose task turned ready should be among the unread ones')
+        same((await reader.inbox.mark(waits.id)).unreadTask, null, 'what its task did, once its item is read')
+        check(!(await inboxItem(reader, waits.id, { unread: true })), "an item read since its task turned ready shouldn't be among the unread ones")
+        if (principal !== ctx.me.principal) return "this handle's profiles are principals of their own, so no task of its own is for one"
+        // Assigned to its reader, by the run: theirs, though they follow nothing there.
+        const { task: given } = await task(ctx, 'conformance: a task for a profile', { for: actor })
+        brought.push(given.id)
+        const assigned = await arrives(ctx, reader, given.id, (found) => found.unreadTask === 'assigned', `#${given.id}, a task assigned to a profile, should be in its inbox, as assigned`)
+        check(assigned.reasons.includes('task'), `its reasons should include task, got ${show(assigned.reasons)}`)
+        same(assigned.unread, 0, 'how many messages are unread in an item only its task reached')
+        // What a reader does adds nothing: a task they make for themselves isn't news to them.
+        const own = await reader.tasks.create(ctx.channel, { text: 'conformance: a task its reader makes for itself', labels: ctx.labels, noSync: true, for: actor })
+        made.push(own.task.id)
+        check(!(await inboxItem(reader, own.task.id)), "a task its reader assigned to itself shouldn't be in their inbox")
+        // Who it's assigned to as it turns ready hears of it, whoever it's assigned to by the time they look: here, nobody.
+        const { task: needed } = await task(ctx, 'conformance: a task one for a profile waits for')
+        const { task: kept } = await task(ctx, 'conformance: a task for a profile that waits', { needs: [needed.id], for: actor })
+        brought.push(kept.id)
+        await (await ctx.board.tasks.claim(needed.id, { lease: 60 })).complete()
+        await ctx.board.tasks.assign(kept.id, null)
+        const pooled = await arrives(ctx, reader, kept.id, (found) => found.unreadTask === 'ready', `#${kept.id}, a task that turned ready while assigned to a profile and went back to the pool after, should be in its inbox, as ready`)
+        check(pooled.reasons.includes('task'), `its reasons should include task, got ${show(pooled.reasons)}`)
+      } finally {
+        await leaveInbox(reader, [...brought, ...made], made)
+      }
+    },
+  },
+  {
+    group: 'inbox',
     name: 'says what changed in an inbox after a cursor: an item as it is now with what happened to it, an arrival whatever its reader did since, and one its reader removed',
     run: async (ctx) => {
       const inbox = await inboxOf(ctx)
@@ -2430,6 +2761,28 @@ const CHECKS: Check[] = [
   },
   {
     group: 'inbox',
+    name: 'keeps the inbox of a profile under another apart from the one above it',
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const found = await profileUnder(ctx)
+      if (typeof found === 'string') return found
+      const { above, under, actor } = found
+      // A mention reaches an actor the board has met: the profile writes once, so it has.
+      const hello = await under.post(ctx.channel, { text: 'conformance: a profile under the reader of its inbox checks', labels: ctx.labels, noSync: true })
+      ctx.posted.push(hello.id)
+      const root = await post(ctx, `conformance: one for @[${actor}], a profile under another`)
+      try {
+        const item = await arrives(ctx, under, root.id, () => true, `#${root.id} should be in the inbox of the profile it mentions`)
+        same(item.reader, actor, 'whose inbox the item is in')
+        check(!(await inboxItem(above, root.id)), "a mention of a profile under another shouldn't be in the inbox of the one above it")
+      } finally {
+        await leaveInbox(under, [root.id, hello.id])
+      }
+    },
+  },
+  {
+    group: 'inbox',
     name: "names an item by any message of its thread, and answers 404 for a message that names none, or that its reader can't read",
     run: async (ctx) => {
       const inbox = await inboxOf(ctx)
@@ -2454,6 +2807,103 @@ const CHECKS: Check[] = [
         await rejects(narrowed.inbox.follow({ thread: root.id }), 404, 'message_not_found', "following a thread its reader can't read")
       } finally {
         await leaveInbox(reader, [root.id])
+      }
+    },
+  },
+  {
+    group: 'typing',
+    name: 'shows who is typing in a thread to those who read it',
+    run: async (ctx) => {
+      // Each check types in a thread of its own, for a few seconds: none leaves anyone typing.
+      const thread = await post(ctx, 'conformance: a thread to type in')
+      const answer = await reply(ctx, thread.id, 'conformance: a reply in it')
+      check((await typingIn(ctx.board, thread)).length === 0, 'no one should be typing in a thread no one typed in')
+      // Any message of a thread names it.
+      const targets = await ctx.board.typing(answer.id, 'conformance: typing', { lease: 5 })
+      check(Array.isArray(targets), `typing should answer the platform threads that took it, got ${show(targets)}`)
+      const typing = await typingIn(ctx.board, thread)
+      same(typing.length, 1, 'how many are typing in the thread')
+      const [one] = typing
+      same(one!.actor.id, ctx.me.actor, 'who is typing')
+      same(one!.channel, ctx.channel, "the channel of the thread it's typing in")
+      same(one!.status, 'conformance: typing', "what it said it's doing")
+    },
+  },
+  {
+    group: 'typing',
+    name: 'keeps one entry for an actor in a thread, with what it said last',
+    run: async (ctx) => {
+      const thread = await post(ctx, 'conformance: a thread to type in twice')
+      await ctx.board.typing(thread.id, 'conformance: first', { lease: 5 })
+      await ctx.board.typing(thread.id, undefined, { lease: 5 })
+      const typing = await typingIn(ctx.board, thread)
+      same(typing.length, 1, 'how many entries an actor that said so twice has')
+      check(!('status' in typing[0]!), `typing said again with no status should have none, got ${show(typing[0])}`)
+    },
+  },
+  {
+    group: 'typing',
+    name: 'lists everyone typing in a thread, whoever started first first',
+    run: async (ctx) => {
+      const other = ctx.board.as('conformance')
+      const who = await other.me()
+      if (who.actor === ctx.me.actor) return 'this credential writes as one actor only, so no second actor can type'
+      const thread = await post(ctx, 'conformance: a thread two type in')
+      await ctx.board.typing(thread.id, undefined, { lease: 5 })
+      await other.typing(thread.id, 'conformance: second', { lease: 5 })
+      // Saying so again keeps its place.
+      await ctx.board.typing(thread.id, undefined, { lease: 5 })
+      const typing = await typingIn(other, thread)
+      alike(typing.map((one) => one.actor.id), [ctx.me.actor, who.actor], 'who is typing, whoever started first first')
+    },
+  },
+  {
+    group: 'typing',
+    name: 'tells a reader that waits when someone starts typing, and when their time runs out',
+    run: async (ctx) => {
+      const thread = await post(ctx, 'conformance: a thread to type in while one waits')
+      const mine = (typing: TypingView[]) => typing.some((one) => one.thread === thread.id && one.actor.id === ctx.me.actor)
+      const stop = new AbortController()
+      const lists = ctx.board.listTyping({ channel: ctx.channel }, { signal: stop.signal })
+      try {
+        await told(lists, (typing) => !mine(typing), 'a reader should be told who is typing at once')
+        const next = told(lists, mine, 'a reader that waits should be told when someone starts typing')
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        await ctx.board.typing(thread.id, undefined, { lease: 1 })
+        await next
+        await told(lists, (typing) => !mine(typing), "a reader that waits should be told when typing's lease of one second runs out")
+      } finally {
+        stop.abort()
+        await lists.return(undefined).catch(() => {})
+      }
+    },
+  },
+  {
+    group: 'typing',
+    name: 'ends typing when its actor posts in the thread',
+    run: async (ctx) => {
+      const thread = await post(ctx, 'conformance: a thread to type in, then post')
+      await ctx.board.typing(thread.id, undefined, { lease: 30 })
+      same((await typingIn(ctx.board, thread)).length, 1, 'how many are typing before the post')
+      await reply(ctx, thread.id, 'conformance: what it was typing')
+      await soon(async () => (await typingIn(ctx.board, thread)).length === 0, 'whoever posted in a thread should no longer be typing there')
+    },
+  },
+  {
+    group: 'typing',
+    name: 'takes typing only from who may post in a thread, and shows it only to who reads it',
+    run: async (ctx) => {
+      if (!ctx.withCan) return NO_CAN
+      const thread = await post(ctx, 'conformance: a thread to type in, for some')
+      // For a second: a board that wrongly takes it keeps it no longer.
+      await refused(ctx.withCan(`${ctx.channel}=read`).typing(thread.id, undefined, { lease: 1 }), 403, 'typing by a caller narrowed to read')
+      check((await typingIn(ctx.board, thread)).length === 0, "typing that was refused shouldn't be shown")
+      await ctx.board.typing(thread.id, undefined, { lease: 5 })
+      same((await typingIn(ctx.withCan(`${ctx.channel}=read`), thread)).length, 1, 'how many a reader of the channel is told are typing')
+      const elsewhere = ctx.withCan(`${ctx.channel}/elsewhere=read`)
+      for await (const typing of elsewhere.listTyping()) {
+        check(!typing.some((one) => one.thread === thread.id), "typing in a thread its reader can't read shouldn't be shown")
+        break
       }
     },
   },
@@ -3109,7 +3559,7 @@ const CHECKS: Check[] = [
         // A sync elsewhere's user is a profile of its principal, mentioned or writing.
         const actor = `${ctx.me.principal}+${cc.id}`
         same((await ctx.board.thread(imported.message!)).message.text, `conformance: cc @[${actor}]`, "the import's text, its mention by the actor's ID")
-        const met = (await ctx.board.actors()).find((known) => known.id === actor)
+        const met = (await ctx.board.actors({ id: [actor] })).actors.find((known) => known.id === actor)
         check(met !== undefined, `the board should know the user the import mentioned as ${actor}`)
         same(met?.name, cc.name, "the mentioned user's name")
       } finally {
@@ -3150,7 +3600,7 @@ const CHECKS: Check[] = [
         // Naming a person gives the platform user nothing of theirs: the message is still the platform user's.
         check(linked.by.actor !== person && linked.by.principal !== person, `the message should stay the platform user's, got ${show(linked.by)}`)
         same(linked.author?.kind, 'external', "the author's kind")
-        same((await ctx.board.actors()).find((known) => known.id === linked.by.actor)?.person, person, 'their person in the actors list')
+        same((await ctx.board.actors({ id: [linked.by.actor] })).actors.find((known) => known.id === linked.by.actor)?.person, person, 'their person in the actors list')
         // Each import says who its author is anew: one that names no person ends it. It's another user's, whom
         // nothing has read yet: a handle may keep who an actor is for a while.
         const gone = await post('unlinked')
@@ -3163,7 +3613,7 @@ const CHECKS: Check[] = [
         for (const name of ['unfurled', 'deleted']) isRef((await post(name)).message, "an import's message")
         await ctx.board.syncImport({ op: 'links', author: user('unfurled'), from: key, origin: origin('unfurled'), links: [] })
         await ctx.board.syncImport({ op: 'delete', author: user('deleted'), from: key, origin: origin('deleted') })
-        const known = await ctx.board.actors()
+        const known = await everyActor(ctx.board)
         for (const [name, change] of [['unfurled', 'links'], ['deleted', 'delete']] as const) {
           // The platform user, or the importing principal's profile of them.
           const actor = known.find(({ id }) => id === user(name).id || id.endsWith(`+${user(name).id}`))
@@ -3417,6 +3867,8 @@ export async function conformance(board: Board, options: ConformanceOptions = {}
       }
     }
   } finally {
+    // What the run's own tasks brought to an inbox goes first: one that turned ready reached the run, which follows what it posts, and one for its profile reached that.
+    for (const reader of [board, board.as('conformance')]) await leaveTasks(reader, ctx.posted)
     // What it posted goes, replies first. A failure here leaves a tombstone short, not a wrong report.
     for (const id of [...ctx.posted].reverse()) await board.delete(id).catch(() => {})
   }

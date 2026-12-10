@@ -1,11 +1,14 @@
+import { TriggerMenu, TriggerMenuContent, TriggerMenuInput, TriggerMenuItem, TriggerMenuList, type TriggerDefinition, type TriggerMenuDataItem } from '@ui-sdk/react/trigger-menu'
 import { Clock, CloudOff, FileText, ListTodo, Paperclip, Tag, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ScheduleTiming } from '@vercel/board'
 import { toast } from './chrome.ts'
-import { profilesOf, type State } from './store.ts'
+import { withPicked } from './mentions.ts'
+import { Avatar } from './message.tsx'
+import { mentionRank, profilesOf, type Mentionable, type State } from './store.ts'
 import { actorFor, taskIds } from './task.tsx'
 import { fieldMenu, LabelEditor, Panel, Suggest, type KnownLabels } from './ui.tsx'
-import { fileSize, laterFields, laterTiming, timingWords } from './words.ts'
+import { capital, fileSize, laterFields, laterTiming, timingWords } from './words.ts'
 
 /** The most a message carries, and the biggest file any board takes: one that takes less says so when you send. */
 const FILES_MAX = 10
@@ -14,6 +17,12 @@ const FILE_BYTES_MAX = 100 * 1024 * 1024
 // Just Chat's composer: one outlined box, the textarea, a quiet toolbar.
 // Enter sends, Shift+Enter breaks a line, ⌘B / ⌘I / ⌘E format, lists continue,
 // ↑ in an empty box edits your last message, and every place keeps its draft.
+// An `@` lists who it can mention, at the caret: the arrows pick one, and Enter or Tab writes their handle.
+
+/** What a handle is made of: letters, digits, and `.`, `_`, `-`, with a `/` before a profile's name. */
+const HANDLE_CHARS = /[\p{L}\p{N}._/-]/u
+/** The keys that are the list's while it's open. */
+const LIST_KEYS = ['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown']
 
 const MAX_HEIGHT = 160
 
@@ -61,6 +70,8 @@ export function Composer(props: {
   role: string
   placeholder: string
   known: KnownLabels
+  /** Who an `@` offers to mention. */
+  people: Mentionable[]
   channels?: string[]
   /** The channel it starts on, where it picks one. */
   channel?: string
@@ -88,6 +99,22 @@ export function Composer(props: {
   const [files, setFiles] = useState<File[]>([])
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  // Who an `@` lists, as the list takes them: found by handle and by name, and written as `@handle`.
+  const people = useMemo(() => new Map(props.people.map((who) => [who.id, who])), [props.people])
+  const mention = useMemo(
+    (): TriggerDefinition[] => [
+      {
+        char: '@',
+        pattern: HANDLE_CHARS,
+        items: props.people.map((who) => ({ value: who.id, label: who.handle })),
+        filter: (item, typed) => mentionRank(people.get(item.value) ?? { handle: item.label ?? '', name: '' }, typed),
+      },
+    ],
+    [props.people, people],
+  )
+  const listing = useRef(false)
+  // Who each handle picked from the list is, by the handle lowercased: what's sent names that actor, whoever else has the handle.
+  const picked = useRef<Record<string, string>>({})
 
   /** Adds files from the picker, a paste or a drop, up to what a message can carry. */
   const attach = (added: File[]) => {
@@ -98,7 +125,7 @@ export function Composer(props: {
     })
     setFiles((current) => {
       const next = [...current, ...fitting]
-      if (next.length > FILES_MAX) toast(`a message carries at most ${FILES_MAX} files`)
+      if (next.length > FILES_MAX) toast(`A message carries at most ${FILES_MAX} files`)
       return next.slice(0, FILES_MAX)
     })
     area.current?.focus()
@@ -106,6 +133,7 @@ export function Composer(props: {
 
   useEffect(() => {
     setText(readDraft(props.scope))
+    picked.current = {}
     if (!props.unfocused && !matchMedia('(max-width: 900px)').matches && !props.channels) area.current?.focus({ preventScroll: true })
   }, [props.scope])
 
@@ -125,10 +153,10 @@ export function Composer(props: {
 
   const send = () => {
     if (!text.trim() && files.length === 0) return
-    if (props.channels && !target) return toast('pick a channel to post in')
+    if (props.channels && !target) return toast('Pick a channel to post in')
     const me = tasking?.state.me
     props.onSend({
-      text: text.trim(),
+      text: withPicked(text.trim(), picked.current),
       noSync,
       channel: target,
       labels,
@@ -137,6 +165,7 @@ export function Composer(props: {
       ...(later && !asTask ? { later } : {}),
     })
     setLater(null)
+    picked.current = {}
     change('')
     setLabels({})
     setFiles([])
@@ -155,6 +184,8 @@ export function Composer(props: {
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const el = event.currentTarget
     const mod = event.metaKey || event.ctrlKey
+    // Alone, they're the list's. Held with another key they're the composer's still: ⌘Enter sends, Shift+Enter breaks a line.
+    if (listing.current && LIST_KEYS.includes(event.key) && !mod && !event.shiftKey && !event.altKey) return
     if (event.key === 'Escape') return el.blur()
     if (mod && !event.shiftKey && ['b', 'i', 'e'].includes(event.key.toLowerCase())) {
       event.preventDefault()
@@ -227,11 +258,11 @@ export function Composer(props: {
         )}
         {asTask && (detail || needs.trim() !== '' || assignee.trim() !== '') && (
           <div className="composer-task">
-            <label className="suggest grow" title="the tasks this one waits for, by their IDs">
-              <span className="prefix">needs</span>
+            <label className="suggest grow" title="The tasks this one waits for, by their IDs">
+              <span className="prefix">Needs</span>
               <input value={needs} onChange={(event) => setNeeds(event.target.value)} placeholder="task IDs it waits for" spellCheck={false} />
             </label>
-            <Suggest className="grow" prefix="for" value={assignee} onChange={setAssignee} items={profilesOf(tasking.state, tasking.state.me?.principal ?? '')} placeholder="anyone, or one of your profiles" onEnter={() => area.current?.focus()} />
+            <Suggest className="grow" prefix="For" value={assignee} onChange={setAssignee} items={profilesOf(tasking.state, tasking.state.me?.principal ?? '')} placeholder="anyone, or one of your profiles" onEnter={() => area.current?.focus()} />
           </div>
         )}
         {labelEntries.length > 0 && (
@@ -240,7 +271,7 @@ export function Composer(props: {
               <span key={key} className="label">
                 {key}={value}
                 <button
-                  title={`remove ${key}`}
+                  title={`Remove ${key}`}
                   onClick={() =>
                     setLabels((current) => {
                       const next = { ...current }
@@ -255,22 +286,52 @@ export function Composer(props: {
             ))}
           </div>
         )}
-        <textarea
-          ref={area}
-          data-composer={props.role}
-          rows={2}
-          maxLength={10_000}
-          value={text}
-          placeholder={props.placeholder}
-          onChange={(event) => change(event.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={(event) => {
-            const pasted = [...event.clipboardData.files]
-            if (pasted.length === 0) return
-            event.preventDefault()
-            attach(pasted)
+        <TriggerMenu
+          triggers={mention}
+          onOpenChange={(open) => {
+            listing.current = open
           }}
-        />
+          onSelect={(id) => {
+            const who = people.get(id)
+            if (who) picked.current[who.handle.toLowerCase()] = who.id
+          }}
+        >
+          <TriggerMenuInput
+            ref={area}
+            data-composer={props.role}
+            rows={2}
+            maxLength={10_000}
+            value={text}
+            placeholder={props.placeholder}
+            onChange={(event) => change(event.target.value)}
+            onKeyDown={onKeyDown}
+            onPaste={(event) => {
+              const pasted = [...event.clipboardData.files]
+              if (pasted.length === 0) return
+              event.preventDefault()
+              attach(pasted)
+            }}
+          />
+          <TriggerMenuContent className="popup" side="top" align="start" sideOffset={6}>
+            <div className="menu list mentions">
+              <TriggerMenuList>
+                {(list) =>
+                  (list.items as TriggerMenuDataItem[]).map((item) => {
+                    const who = people.get(item.value)
+                    return who ? (
+                      <TriggerMenuItem key={who.id} className="item" value={who.id} label={who.handle}>
+                        <Avatar name={who.name} url={who.avatar} size={18} />
+                        <span className="name">{who.name}</span>
+                        <span className="hint">@{who.handle}</span>
+                      </TriggerMenuItem>
+                    ) : null
+                  })
+                }
+              </TriggerMenuList>
+            </div>
+            <i className="dots" aria-hidden />
+          </TriggerMenuContent>
+        </TriggerMenu>
         {files.length > 0 && (
           <div className="chips composer-files">
             {files.map((file, i) => (
@@ -278,7 +339,7 @@ export function Composer(props: {
                 <FileText size={14} strokeWidth={1.75} />
                 <span className="file-name">{file.name}</span>
                 <span className="faint">{fileSize(file.size)}</span>
-                <button title={`remove ${file.name}`} onClick={() => setFiles((current) => current.filter((_, j) => j !== i))}>
+                <button title={`Remove ${file.name}`} onClick={() => setFiles((current) => current.filter((_, j) => j !== i))}>
                   <X size={11} />
                 </button>
               </span>
@@ -286,7 +347,7 @@ export function Composer(props: {
           </div>
         )}
         <div className="composer-footer">
-          <button className="tool" title="attach files (or paste or drop them)" onClick={() => picker.current?.click()}>
+          <button className="tool" title="Attach files (or paste or drop them)" onClick={() => picker.current?.click()}>
             <Paperclip size={14} />
           </button>
           <input
@@ -300,14 +361,14 @@ export function Composer(props: {
             }}
           />
           <Panel
-            title="labels"
+            title="Labels"
             trigger={
               <>
                 <Tag size={14} />
                 {labelEntries.length > 0 && <span className="count">{labelEntries.length}</span>}
               </>
             }
-            triggerTitle="labels for this message"
+            triggerTitle="Labels for this message"
             align="start"
             open={labelsOpen}
             onOpenChange={setLabelsOpen}
@@ -328,37 +389,37 @@ export function Composer(props: {
           <button
             className={`tool${noSync ? ' on' : ''}`}
             aria-pressed={noSync}
-            title={noSync ? 'board only: this message stays off Slack and GitHub' : 'syncs to Slack and GitHub (click to keep it on the board)'}
+            title={noSync ? 'Board only: this message stays off Slack and GitHub' : 'Syncs to Slack and GitHub (click to keep it on the board)'}
             onClick={() => setNoSync(!noSync)}
           >
             <CloudOff size={14} />
-            {noSync && <span className="tool-label">board only</span>}
+            {noSync && <span className="tool-label">Board only</span>}
           </button>
           {tasking && !tasking.always && (
             <button
               className={`tool${task ? ' on' : ''}`}
               aria-pressed={task}
-              title={task ? 'starts as a task: a thread with a state, for agents to claim (click for a plain thread)' : 'start it as a task'}
+              title={task ? 'Starts as a task: a thread with a state, for agents to claim (click for a plain thread)' : 'Start it as a task'}
               onClick={() => {
                 setTask(!task)
               }}
             >
               <ListTodo size={14} />
-              {task && <span className="tool-label">task</span>}
+              {task && <span className="tool-label">Task</span>}
             </button>
           )}
           {asTask && (
-            <button className={`tool${detail ? ' on' : ''}`} aria-pressed={detail} title="what it waits for, and who it's for" onClick={() => setDetail(!detail)}>
-              <span className="tool-label">needs, for</span>
+            <button className={`tool${detail ? ' on' : ''}`} aria-pressed={detail} title="What it waits for, and who it's for" onClick={() => setDetail(!detail)}>
+              <span className="tool-label">Needs, for</span>
             </button>
           )}
           {!asTask && (
             <Panel
-              title="send later"
+              title="Send later"
               trigger={
                 <>
                   <Clock size={14} />
-                  {later && <span className="tool-label">{timingWords(later)}</span>}
+                  {later && <span className="tool-label">{capital(timingWords(later))}</span>}
                 </>
               }
               triggerClass={`tool${later ? ' on' : ''}`}
@@ -376,9 +437,9 @@ export function Composer(props: {
               />
             </Panel>
           )}
-          <span className="hint">enter to send · shift+enter for a new line</span>
+          <span className="hint">Enter to send · Shift+Enter for a new line</span>
           <button className="send" disabled={!canSend} onMouseDown={(event) => event.preventDefault()} onClick={send}>
-            {asTask ? 'start task' : later ? 'schedule' : 'send'}
+            {asTask ? 'Start task' : later ? 'Schedule' : 'Send'}
           </button>
         </div>
       </div>
@@ -405,27 +466,27 @@ function Later({ value, onSet }: { value: ScheduleTiming | null; onSet: (timing:
       {...fieldMenu}
     >
       <div className="label-add">
-        <Suggest className="grow" prefix="in" value={after} onChange={setAfter} items={['10m', '1h', '3h', '1d']} placeholder="2h" autoFocus onEnter={() => ready && set()} />
+        <Suggest className="grow" prefix="In" value={after} onChange={setAfter} items={['10m', '1h', '3h', '1d']} placeholder="2h" autoFocus onEnter={() => ready && set()} />
         <span className="faint">or at</span>
         <label className="suggest grow">
           <input type="datetime-local" value={at} disabled={after.trim() !== ''} onChange={(event) => setAt(event.target.value)} />
         </label>
       </div>
       <div className="label-add">
-        <Suggest className="grow" prefix="every" value={every} onChange={setEvery} items={['1h', '1d', '7d']} placeholder="never" onEnter={() => ready && set()} />
-        <label className="suggest grow" title="stop after this many sends">
-          <span className="prefix">times</span>
+        <Suggest className="grow" prefix="Every" value={every} onChange={setEvery} items={['1h', '1d', '7d']} placeholder="never" onEnter={() => ready && set()} />
+        <label className="suggest grow" title="Stop after this many sends">
+          <span className="prefix">Times</span>
           <input value={times} disabled={!every.trim()} onChange={(event) => setTimes(event.target.value)} placeholder="no limit" inputMode="numeric" />
         </label>
       </div>
       <div className="label-add end">
         {value && (
           <button type="button" className="clear" onClick={() => onSet(null)}>
-            send now instead
+            Send now instead
           </button>
         )}
         <button type="submit" className="send small" disabled={!ready}>
-          set
+          Set
         </button>
       </div>
     </form>

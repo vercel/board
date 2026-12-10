@@ -270,7 +270,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         name: 'snooze',
         description: 'hide an item until a time, or until something arrives in it',
         arguments: [id('any message of its thread, or the message added by itself')],
-        options: [option('until', 'when it comes back: a time, or how long from now (3h, 1d)', 'time|duration')],
+        options: [option('until', 'when it comes back: a time, or how long from now (3h, 1d)')],
         examples: [
           { name: 'snooze a thread for three hours', value: 'inbox snooze 790 --until 3h' },
           { name: 'snooze it until a time', value: 'inbox snooze 790 --until 2026-11-27T09:00:00Z' },
@@ -390,7 +390,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     options: [],
     examples: [
       { name: "list the team's boards", value: 'list' },
-      { name: "another team's", value: 'ls --scope acme' },
+      { name: "another team's", value: 'list --scope acme' },
     ],
   },
   {
@@ -467,10 +467,13 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
   {
     group: 'the board',
     name: 'actors',
-    description: 'actors and their handles',
-    arguments: [],
-    options: [],
-    examples: [{ name: 'list who has written here', value: 'actors' }],
+    description: 'actors and their handles, a page at a time: people and their profiles, or with a prefix, whoever it reaches',
+    arguments: [{ name: 'prefix', required: false, description: 'only the actors whose handle starts with it: julian/claude/ is the profiles under claude' }],
+    options: [option('limit'), option('after', 'after a cursor an earlier page printed', 'cursor')],
+    examples: [
+      { name: 'list who has written here', value: 'actors' },
+      { name: 'the profiles under an agent, one for each of its sessions', value: 'actors julian/claude/' },
+    ],
   },
   {
     group: 'messages',
@@ -595,10 +598,13 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
   {
     group: 'messages',
     name: 'typing',
-    description: "show typing in the thread's synced platform threads",
-    arguments: [id(), { name: 'status', required: false, description: 'what Slack shows instead of "Typing…"' }],
-    options: [],
-    examples: [{ name: 'show typing while you work', value: 'typing 812 "looking into it"' }],
+    description: "show that you're typing in a thread, on the board and where it's synced",
+    arguments: [id(), { name: 'status', required: false, description: 'what shows instead of "Typing…"' }],
+    options: [option('lease', 'how long it lasts unless you post or say so again: 1s to 2m (default: 2m)')],
+    examples: [
+      { name: 'show typing while you work', value: 'typing 812 "looking into it"' },
+      { name: 'for the next ten seconds', value: 'typing 812 --lease 10s' },
+    ],
   },
   {
     group: 'messages',

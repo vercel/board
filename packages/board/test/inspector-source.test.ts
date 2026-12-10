@@ -116,7 +116,7 @@ describe('a copy of the inspector, in an app outside this package', () => {
     const all = (await Promise.all(files.map((name) => readFile(join(app, 'out', name), 'utf8')))).join('\n')
     // It's the page: its handle is on Vercel's board, as the entry made it.
     expect(all).toContain('/v1/messageboard')
-    expect(all).toContain('go to a channel')
+    expect(all).toContain('Go to a channel')
     // And only that: no proxy of `vb inspect`'s to reach, and nothing a browser doesn't have.
     expect(all).not.toContain('x-inspect-token')
     expect(all).not.toMatch(/["'`]node:[\w/]+/)
@@ -171,6 +171,9 @@ describe("the inspector's own helpers", () => {
       '```json#note@1\n{"text":"@ada"}\n```\nand @julian',
       '@slack:U0456 joined, @ada.b did not, @ada. did',
       'none here',
+      // An exact mention left open names nobody, and what follows it reads as it would alone.
+      '@[vercel:user:ada and nobody',
+      '@[( cc @[vercel:user:ada] and @[(@julian',
     ]
     for (const text of texts) {
       expect(pageMentionsMe(text, me), text).toBe(mentionsMe(text, me))
@@ -183,6 +186,14 @@ describe("the inspector's own helpers", () => {
       expect(written, text).toEqual(theirs)
     }
     // Some of them do mention her, so agreeing isn't both saying no.
-    expect(texts.filter((text) => pageMentionsMe(text, me))).toHaveLength(4)
+    expect(texts.filter((text) => pageMentionsMe(text, me))).toHaveLength(5)
+  })
+
+  it('read a text of exact mentions left open in one pass, however long it is', () => {
+    const text = `${'@[('.repeat(40_000)} @[vercel:user:ada]`
+    const started = performance.now()
+    expect(pageMentionsMe(text, { id: 'vercel:user:ada', handle: 'ada' })).toBe(true)
+    expect(pageReplaces(text, () => '@Ada')).toBe(`${'@[('.repeat(40_000)} @Ada`)
+    expect(performance.now() - started).toBeLessThan(1000)
   })
 })

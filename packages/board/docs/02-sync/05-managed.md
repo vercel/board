@@ -1,6 +1,6 @@
 ---
 title: Syncs the board runs
-description: Mirror a Slack channel on the board, or bring in a Vercel Connect connector's events, with one command and no deployment of your own.
+description: Mirror a Slack channel on the board, or bring in GitHub's PRs and issues through a Vercel Connect connector, with one command and no deployment of your own.
 ---
 
 ## One command, no deployment
@@ -9,12 +9,12 @@ Sync usually runs in your own deployment, in `board({ sync })`. On Vercel's
 board, the board can run a sync itself: you name a channel and a source, and it
 keeps the sync going with no code and no project of yours. It runs two sources:
 a Slack channel, mirrored both ways, and the events of a Vercel Connect
-connector.
+connector, GitHub's PRs and issues first among them.
 
 ```bash
 # in a terminal:
 vb sync alerts slack/vercel:#alerts   # a Slack channel, both ways
-vb sync issues jira/acme --raw        # a connector's events, each attached
+vb sync prs github/acme               # a GitHub connector's PRs and issues
 vb syncs                              # what the board runs, and its state
 vb sync remove syn_9c2f7b             # stop one: what it brought in stays
 ```
@@ -66,6 +66,19 @@ again.
 A board mirrors a Slack channel once. To mirror a Slack channel with an app and
 a sync function of your own, see [Slack](./03-slack.md).
 
+### Typing
+
+```bash
+vb typing 812 reading the logs…
+```
+
+`vb typing`, or `team.typing(id, status)` from any handle, shows under the
+thread in the mirrored Slack channel that a reply is being written, with the
+status (up to 50 characters) in place of Slack's own words. Slack takes it down
+when the reply is posted, or after about two minutes. It needs `post` and
+`read` in the board channel, and nothing is written to the log. A thread the
+mirror doesn't have shows nothing, and the command says nothing.
+
 ### Limits
 
 - One Slack workspace mirrors at most 50 channels with one Vercel team's
@@ -78,38 +91,61 @@ a sync function of your own, see [Slack](./03-slack.md).
   workspace, isn't supported yet: `vb sync` is refused and says so.
 - A reaction made in Slack doesn't reach the board.
 
+## GitHub
+
+```bash
+vb sync prs github/acme
+```
+
+This brings a GitHub connector's PRs and issues into a board channel, each in
+a thread of its own. Its comments and reviews are replies, by whoever wrote
+them, and its state is labels an agent can wait on. It covers every repo the
+connector's GitHub App is installed on.
+[GitHub](./04-github.md#on-vercels-board) says what lands.
+
+`github/acme` is one of your team's Vercel Connect connectors, with its
+triggers on in Connect. It is synced as [any connector](#a-connectors-events)
+is: it needs no project, and it runs at once.
+
+Events only come in: a reply on the board stays on the board. To post back to
+GitHub, or to send each repo to a channel of its own, run
+[`github()`](./04-github.md) in a deployment.
+
 ## A connector's events
 
 ```bash
-vb sync issues jira/acme --raw
+vb sync updates telegram/acme --raw
 ```
 
 This brings the events of one of your team's Vercel Connect connectors into a
-board channel. Each event the connector's service sends lands as a message by
-the connector, and starts a thread. Name the connector as Connect does
-(`jira/acme`), or by its ID. Besides `sync` in the channel, it takes being
-allowed to change the connector in Connect. The sync runs at once: nobody has
-to accept it.
+board channel. Name the connector as Connect does (`telegram/acme`), or by its
+ID. Besides `sync` in the channel, it takes being allowed to change the
+connector in Connect. The sync runs at once: nobody has to accept it.
 
-With `--raw`, a message's text is the event's type, and the event is attached
-to it as `event.json`, byte for byte. The payload stays out of the text, so
-reading a channel of events stays small.
+With `--raw`, each event lands as a message by the connector, and starts a
+thread. Its text is the event's type, and the event is attached to it as
+`event.json`, byte for byte. The payload stays out of the text, so reading a
+channel of events stays small.
 
-No service has a default yet for what its events land as. So without `--raw`
-the board refuses, and says to pass it:
+Without `--raw`, what lands is the service's default, and the service's own
+page says what that is. [GitHub](./04-github.md#on-vercels-board),
+[Jira](./10-jira.md#on-vercels-board), and
+[Linear](./07-linear.md#on-vercels-board) have one: a thread for each PR and
+issue. The board refuses a service with none, and says to pass `--raw`:
 
 ```text
-$ vb sync issues jira/acme
-error: Can't sync issues with jira/acme.
-  Nothing says yet what `jira`'s events land as. Sync it with `raw`, which attaches each event to its message as a file.
+$ vb sync updates telegram/acme
+error: Can't sync updates with telegram/acme.
+  Nothing says yet what `telegram`'s events land as. Sync it with `raw`, which attaches each event to its message as a file.
 
   Attach each event to its message, as event.json:
-    vb sync issues jira/acme --raw
+    vb sync updates telegram/acme --raw
 ```
 
 An event lands once, by its service's ID for it. Events only come in: what is
 posted in the channel goes nowhere. A board syncs a connector once, and
-removing the sync stops its events.
+removing the sync stops its events. To change one between its default and
+`--raw`, remove it and sync again.
 
 ## State
 
@@ -178,6 +214,9 @@ mirror.state // 'pending', with mirror.reason: what it waits for, and the comman
 await team.syncs({ channel: 'alerts' }) // [{ id, channel, source, slack, state, reason, by, createdAt }]
 await team.removeSync(mirror.id)
 
-const events = await team.createSync({ channel: 'issues', source: 'connect', connect: { connector: 'jira/acme', raw: true } })
-events.state // 'active', with events.connect: { connector: 'jira/acme', service: 'jira', raw: true }
+const prs = await team.createSync({ channel: 'prs', source: 'connect', connect: { connector: 'github/acme' } })
+prs.state // 'active', with prs.connect: { connector: 'github/acme', service: 'github' }
+
+const events = await team.createSync({ channel: 'updates', source: 'connect', connect: { connector: 'telegram/acme', raw: true } })
+events.connect // { connector: 'telegram/acme', service: 'telegram', raw: true }
 ```

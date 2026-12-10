@@ -33,12 +33,17 @@ function random(seed: number) {
 const AUTHORS = [
   { actor: 'vercel:user:u_ada', principal: 'vercel:user:u_ada', profile: null },
   { actor: 'vercel:user:u_ada+claude', principal: 'vercel:user:u_ada', profile: 'claude', session: 's1' },
+  // A profile under claude, and one whose name only starts like it.
+  { actor: 'vercel:user:u_ada+claude/8_12', principal: 'vercel:user:u_ada', profile: 'claude/8_12' },
+  { actor: 'vercel:user:u_ada+claude-2', principal: 'vercel:user:u_ada', profile: 'claude-2' },
   { actor: 'vercel:user:u_bo', principal: 'vercel:user:u_bo', profile: null },
   { actor: 'slack:user:U1', principal: 'slack:user:U1', profile: null },
 ] as const
 const SEEN = [
   { actor: 'vercel:user:u_ada', kind: 'person', handle: 'ada', name: 'Ada', avatar: null },
   { actor: 'vercel:user:u_ada+claude', kind: 'agent', handle: 'ada/claude', name: 'Claude', avatar: null },
+  { actor: 'vercel:user:u_ada+claude/8_12', kind: 'agent', handle: 'ada/claude/8_12', name: 'Claude', avatar: null },
+  { actor: 'vercel:user:u_ada+claude-2', kind: 'agent', handle: 'ada/claude-2', name: 'claude-2', avatar: null },
   { actor: 'vercel:user:u_bo', kind: 'person', handle: 'bo', name: 'Bo', avatar: null },
   { actor: 'slack:user:U1', kind: 'person', handle: 'sam', name: 'Sam', avatar: null },
   // Names every object has are handles, channels, and older logs' emoji and label keys like any other.
@@ -267,6 +272,8 @@ const FILTERS: ParsedFilters[] = [
   { channel: 'constructor' },
   { by: 'ada' },
   { by: 'ada/claude' },
+  { by: 'ada/claude/8_12' },
+  { by: 'vercel:user:u_ada+claude' },
   { by: 'sam' },
   { mentions: 'bo' },
   { mentions: 'me' },
@@ -501,6 +508,22 @@ function conformance(open: () => Promise<MessageTables>) {
     expect(await tables.position()).toBe(2)
     expect(await tables.message(1)).toEqual(fold(events).messages.byId[1])
     expect((await tables.messages({ mentions: { terms: ['sam'], prefixes: [] } }, { limit: 5 })).messages.map((m) => m.id)).toEqual([1])
+    await tables.close()
+  })
+
+  it('find by a prefix the mentions of who is under it, and under a profile no platform user of a sync key that starts like it', async () => {
+    const by = AUTHORS[0]
+    const project = 'vercel:project:p_1:production'
+    const texts = [`cc @[${project}+agent/812]`, `cc @[${project}+agent/slack:user:U1]`, `cc @[${project}+agent]`]
+    const events = texts
+      .map((text, i) => ({ type: 'message.posted', id: `p${i}`, payload: { channel: 'dev', text, re: null, replyTo: null, thread: `p${i}`, labels: {}, noSync: false, by, origin: null, from: null } }))
+      .map((event, i) => ({ ...event, index: i + 1, createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, i)).toISOString() }) as unknown as BoardEvent)
+    const tables = await applied(events)
+    const found = async (prefix: string) => (await tables.messages({ mentions: { terms: [], prefixes: [prefix] } }, { limit: 5 })).messages.map((m) => m.text).sort()
+    // Under a profile is a path: its sessions, and nobody whose ID goes on with a `:`.
+    expect(await found(`${project}+agent/`)).toEqual([texts[0]])
+    // Under a principal is everyone it has.
+    expect(await found(`${project}+`)).toEqual([...texts].sort())
     await tables.close()
   })
 

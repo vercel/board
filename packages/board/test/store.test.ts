@@ -3,7 +3,7 @@ import type { BoardEventView, InboxEventView, InboxItemView, MessageView, Schedu
 import { block } from '../src/contract/blocks.ts'
 import * as store from '../inspector/store.ts'
 import { continues } from '../inspector/store.ts'
-import { boardWords, cadence, clock, laterFields, laterTiming, localInput, principalName, refusal, span, timingWords, until } from '../inspector/words.ts'
+import { boardWords, cadence, clock, grantedTo, laterFields, laterTiming, localInput, principalName, refusal, span, timingWords, until } from '../inspector/words.ts'
 
 const ME = 'vercel:user:u_julian'
 
@@ -490,6 +490,15 @@ describe('the inspector store', () => {
     expect(principalName({ kind: 'everyone' })).toBe('everyone')
   })
 
+  it('starts a grant row with a capital only where it starts with a word', () => {
+    expect(grantedTo([{ kind: 'all-users' }, { kind: 'all-apps' }])).toBe('Every user, every app')
+    expect(grantedTo([{ kind: 'all-projects', environments: ['production'] }])).toBe('Every project (production)')
+    expect(grantedTo([{ kind: 'everyone' }])).toBe('Everyone')
+    expect(grantedTo([{ kind: 'user', userId: 'u_1', email: 'ada@acme.com' }, { kind: 'everyone' }])).toBe('ada@acme.com, everyone')
+    expect(grantedTo([{ kind: 'app', clientId: 'cl_1', name: null }])).toBe('cl_1')
+    expect(grantedTo([])).toBe('')
+  })
+
   // --- schedules ---
 
   it("finds a thread's pending scheduled replies, soonest first, and says when and how often each sends", () => {
@@ -518,7 +527,7 @@ describe('the inspector store', () => {
     expect(boardWords({ url: 'https://board.acme.com/api/board' })).toEqual({ name: 'board.acme.com', at: '/api/board' })
     expect(boardWords({ url: 'http://localhost:4000/' })).toEqual({ name: 'localhost:4000', at: null })
     // Before it has answered.
-    expect(boardWords(null)).toEqual({ name: 'board', at: null })
+    expect(boardWords(null)).toEqual({ name: 'Board', at: null })
   })
 
   it("keeps a post to send later through a message that lands saying the same", () => {
@@ -629,6 +638,7 @@ describe("the inspector's inbox", () => {
     last: message(thread),
     unread: 1,
     unreadFrom: String(thread),
+    unreadTask: null,
     reasons: ['mention'],
     snoozed: null,
     at: `2026-10-01T00:00:${String(thread).padStart(2, '0')}.000Z`,
@@ -726,6 +736,15 @@ describe("the inspector's inbox", () => {
     state = store.merge(state, [message(1, { text: 'said better', version: 2 }), message(11, { re: '1', deleted: true, text: '', version: 12 })])
     expect(store.threadItem(state, '1')).toMatchObject({ first: { text: 'message 1' }, last: { deleted: false } })
     expect(store.itemShows(state, store.threadItem(state, '1')!)).toMatchObject({ first: { text: 'said better' }, last: { deleted: true } })
+  })
+
+  it('counts an item whose task was assigned or turned ready as unread, though no message in it is, and says which in its row', () => {
+    const state = store.takeInbox(mine, [item(1, { unread: 0, unreadFrom: null, unreadTask: 'ready' }), item(2, { unread: 0, unreadFrom: null }), item(3, { unread: 2, unreadTask: 'assigned' })])
+    expect(threads(state, 'unread')).toEqual(['3', '1'])
+    expect(threads(state, 'read')).toEqual(['2'])
+    expect(store.unreadIn(state, NOW).total).toBe(2)
+    expect(store.nextUnread(state, store.threadItem(state, '3')!, NOW)?.thread).toBe('1')
+    expect(['1', '2', '3'].map((thread) => store.itemNews(store.threadItem(state, thread)!))).toEqual([['ready'], [], ['assigned', '2 new']])
   })
 
   it('lists what is unread, read, or snoozed, the item something last arrived in first, and a snoozed one again once its time comes', () => {

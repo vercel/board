@@ -488,15 +488,21 @@ describe('the embedded CLI', () => {
       const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
       const syncsMade = () => api.requests.filter((request) => request.startsWith('POST ') && request.includes('/syncs')).length
       expect((await run('channels', 'create', 'issues')).code).toBe(0)
-      // The board has no default for what Jira's events land as: it says so, and the way out is the same command with --raw.
-      const refused = await run('sync', 'issues', 'jira/acme')
+      // The board has no default for what Telegram's events land as: it says so, and the way out is the same command with --raw.
+      const refused = await run('sync', 'issues', 'telegram/bot')
       expect([refused.code, refused.stdout]).toEqual([2, ''])
-      expect(refused.stderr).toContain("Can't sync issues with jira/acme.")
-      expect(refused.stderr).toContain("Nothing says yet what `jira`'s events land as.")
-      expect(refused.stderr).toContain('  vercel board sync issues jira/acme --scope acme --raw')
+      expect(refused.stderr).toContain("Can't sync issues with telegram/bot.")
+      expect(refused.stderr).toContain("Nothing says yet what `telegram`'s events land as.")
+      expect(refused.stderr).toContain('  vercel board sync issues telegram/bot --scope acme --raw')
       expect(api.managedSyncs.size).toBe(0)
-      const refusedJson = JSON.parse((await run('sync', 'issues', 'jira/acme', '--json')).stderr)
+      const refusedJson = JSON.parse((await run('sync', 'issues', 'telegram/bot', '--json')).stderr)
       expect(refusedJson).toMatchObject({ reason: 'connect_no_default' })
+      // A service the board has a default for is synced with no --raw, and its row says none.
+      const defaulted = await run('sync', 'issues', 'jira/acme')
+      const [, defaultId] = /^syncing (syn_\w+)  issues  jira\/acme\n$/.exec(defaulted.stdout) ?? []
+      expect([defaulted.code, defaulted.stderr, typeof defaultId]).toEqual([0, '', 'string'])
+      expect((await run('syncs')).stdout).toBe(`${defaultId}  issues  jira/acme\n`)
+      expect((await run('sync', 'remove', defaultId!)).stdout).toBe(`removed ${defaultId}  issues  jira/acme\n`)
       // With --raw it runs at once: nobody has to agree, as someone in a Slack channel does.
       const made = await run('sync', 'issues', 'jira/acme', '--raw')
       const [, id] = /^syncing (syn_\w+)  issues  jira\/acme --raw\n$/.exec(made.stdout) ?? []
@@ -1300,6 +1306,38 @@ describe('the embedded CLI', () => {
     }
   })
 
+  it('asks for no actor apart where the API names who a text mentions with the read', async () => {
+    const home = await isolated()
+    const api = fakeMessageboard({ slug: 'acme', inlineActors: true, inlineThreadMessages: true, mentionNames: true })
+    const on = (principal: string) => board({ backend: vercel({ team: 'team_test', api: 'http://localhost', fetch: as(api, principal) }) })
+    // Val is on the board, but wrote nothing in general.
+    await on('user:u_val').post('dev', { text: 'elsewhere' })
+    const root = await on('user:u_ada').post('general', { text: 'can @[vercel:user:u_val] look?' })
+    const lists: string[][] = []
+    const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/actors')) lists.push(url.searchParams.getAll('id'))
+      return api.fetch(input, init)
+    })
+    const cwd = process.cwd()
+    process.chdir(home)
+    try {
+      vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')
+      for (const target of ['general', root.id]) {
+        // A process that has read nothing, as each run of the CLI is.
+        const app = createApp({ appName: 'vercel board' })
+        lists.length = 0
+        const read = await capture(() => app.run(['read', target, '--scope', 'acme']))
+        expect(read).toMatchObject({ code: 0, stdout: expect.stringContaining('can @u_val look?') })
+        expect(lists).toEqual([])
+      }
+    } finally {
+      fetching.mockRestore()
+      process.chdir(cwd)
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('shows a deployment by its project, with its environment outside production, or by its ID where the API names it by that', async () => {
     for (const [projectIdHandles, production, preview] of [
       [false, 'www', 'www (preview)'],
@@ -1320,9 +1358,11 @@ describe('the embedded CLI', () => {
         expect(read.stdout.split('\n').filter((line) => line.includes(' · ')).map((line) => line.replace(/^.*?_\d+  /, '').replace(/ · .*$/, ''))).toEqual([production, preview])
         // In every environment, a deployment goes by its project's name.
         const handle = projectIdHandles ? 'prj_www@preview' : 'www'
+        // Listed by handle, and those who share one by ID: `prj_www` comes before `prj_www@preview`.
+        const rows = [`@${handle}  ${preview}  vercel:project:prj_www:preview\n`, `@${production}  ${production}  vercel:project:prj_www:production\n`]
         expect(await capture(() => app.run(['actors', '--scope', 'acme']))).toMatchObject({
           code: 0,
-          stdout: `@${handle}  ${preview}  vercel:project:prj_www:preview\n@${production}  ${production}  vercel:project:prj_www:production\n`,
+          stdout: (projectIdHandles ? rows.reverse() : rows).join(''),
         })
       } finally {
         fetching.mockRestore()

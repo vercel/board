@@ -157,10 +157,15 @@ function clauses(filter: MessageFilter, p: Params): string[] {
     out.push(`(m.id = ${re} or m.re = ${re})`)
   }
   if (filter.by) {
-    const { actors, principals } = filter.by
+    const { actors, principals, under = [] } = filter.by
     const either = [
       ...(actors.length ? [`m.by_actor in (${p.list(actors)})`] : []),
       ...(principals.length ? [`m.by_principal in (${p.list(principals)})`] : []),
+      // Compared, not matched with `like`: a profile's name may hold `_`. What's after it is a path, so it has no `:`, which a platform user's profile would.
+      ...under.map((prefix) => {
+        const at = `cast(${p.add(prefix)} as text)`
+        return `(substr(m.by_actor, 1, length(${at})) = ${at} and substr(m.by_actor, length(${at}) + 1) not like '%:%')`
+      }),
     ]
     out.push(either.length ? `(${either.join(' or ')})` : '1 = 0')
   }
@@ -168,9 +173,11 @@ function clauses(filter: MessageFilter, p: Params): string[] {
     const { terms, prefixes } = filter.mentions
     const either = [
       ...(terms.length ? [`t.value in (${p.list(terms)})`] : []),
+      // As an author is under one (`leads`): under a principal (`…+`) is everyone it has, and under a profile a path, with no `:`.
       ...prefixes.map((prefix) => {
         const at = `cast(${p.add(prefix)} as text)`
-        return `substr(t.value, 1, length(${at})) = ${at}`
+        const starts = `substr(t.value, 1, length(${at})) = ${at}`
+        return prefix.endsWith('+') ? starts : `(${starts} and substr(t.value, length(${at}) + 1) not like '%:%')`
       }),
     ]
     out.push(either.length ? `exists (select 1 from board_terms t where t.message_id = m.id and t.term = '${MENTION}' and (${either.join(' or ')}))` : '1 = 0')
