@@ -12,11 +12,12 @@ const g1: Stored = { id: 'g1', principals: [{ kind: 'all-users' }], can: { '*': 
 const mine: Stored = { id: 'g4', principals: [{ kind: 'user', userId: 'ada' }], can: { 'security/': 'all' } }
 const lock: Stored = { id: 'g5', principals: [{ kind: 'everyone' }], can: { 'security/': [] } }
 
-/** What `caller` may do in `channel` under `grants`: null for one nothing lets in. */
-const may = (grants: readonly Stored[], caller: Caller, channel: string) => {
+/** What `caller` may do in each channel under `grants`, read once: null for one nothing lets in. */
+const mayIn = (grants: readonly Stored[], caller: Caller) => {
   const access = grantAccess({ caller, grants, member: caller.kind === 'user' })
-  return access === null ? null : PERMISSIONS.filter((permission) => access.caller.can(permission, channel)).join(',')
+  return (channel: string) => (access === null ? null : PERMISSIONS.filter((permission) => access.caller.can(permission, channel)).join(','))
 }
+const may = (grants: readonly Stored[], caller: Caller, channel: string) => mayIn(grants, caller)(channel)
 /** `grants` with each changed one's `can` replaced. */
 const written = (grants: readonly Stored[], changed: GrantsRenamed['first']): Stored[] =>
   grants.map((grant) => ({ ...grant, can: changed.find((one) => one.id === grant.id)?.can ?? grant.can }))
@@ -144,14 +145,14 @@ describe('renamedGrants', () => {
       // Whoever a line of the old path decided for keeps what it had; anyone else gets what the new path gave.
       const decided = explainGrants(facts, from).pattern
       const kept = decided !== null && covers(decided, from) && !covers(decided, to)
-      const expected = kept ? may(grants, caller, from) : may(grants, caller, to)
+      const [before, between, after] = [grants, first, then].map((state) => mayIn(state, caller)) as [ReturnType<typeof mayIn>, ReturnType<typeof mayIn>, ReturnType<typeof mayIn>]
+      const expected = kept ? before(from) : before(to)
       // Written first, nothing changes for a channel that's there; with the channel at its new path, it's as promised.
-      if (may(first, caller, from) !== may(grants, caller, from)) throw new Error(`${caller.kind} at ${from} before the rename: ${say()}`)
-      if (may(first, caller, to) !== expected) throw new Error(`${caller.kind} at ${to} before the old lines go: ${say()}`)
-      if (may(then, caller, to) !== expected) throw new Error(`${caller.kind} at ${to}: ${say()}`)
+      if (between(from) !== before(from)) throw new Error(`${caller.kind} at ${from} before the rename: ${say()}`)
+      if (between(to) !== expected) throw new Error(`${caller.kind} at ${to} before the old lines go: ${say()}`)
+      if (after(to) !== expected) throw new Error(`${caller.kind} at ${to}: ${say()}`)
       for (const channel of others)
-        for (const state of [first, then])
-          if (may(state, caller, channel) !== may(grants, caller, channel)) throw new Error(`${caller.kind} at ${channel}, another channel: ${say()}`)
+        for (const state of [between, after]) if (state(channel) !== before(channel)) throw new Error(`${caller.kind} at ${channel}, another channel: ${say()}`)
     }
     // Whoever renames needs manage wherever a line changes: each is named.
     for (const state of [result.first, result.then])
