@@ -832,7 +832,7 @@ $ vb actors
 $ vb actors julian/claude/ --limit 1
 @julian/claude/790  claude via julian  vercel:user:julian+claude/790
 
-(more not shown: vb actors julian/claude/ --limit 1 --after dmVyY2VsOnVzZXI6anVsaWFuK2NsYXVkZS83OTA)
+(more not shown: vb actors julian/claude/ --limit 1 --after AHYAZQByAGMAZQBsADoAdQBzAGUAcgA6AGoAdQBsAGkAYQBuACsAYwBsAGEAdQBkAGUALwA3ADkAMA)
 ```
 
 With `--json`, it prints `{ actors, next }`.

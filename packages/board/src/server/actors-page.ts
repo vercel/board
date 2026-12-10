@@ -9,24 +9,28 @@ const byHandle = (a: { id: string; handle: string }, b: { id: string; handle: st
 }
 
 /**
- * A page's `next`: the ID of its last actor, as base64url. A sync names a platform user by any ID
- * it likes, and a `next` goes into the command the CLI prints to read on, so it holds nothing a
- * shell reads.
+ * A page's `next`: the ID of its last actor, as base64url of its UTF-16 code units. A sync names a
+ * platform user by any ID it likes, and a `next` goes into the command the CLI prints to read on,
+ * so it holds nothing a shell reads. Every ID reads back as it was, half a character (a lone
+ * surrogate) included, which UTF-8 would replace, and none makes a `next` longer than `after` takes.
  */
-const nextAfter = (id: string): string =>
-  btoa(String.fromCharCode(...new TextEncoder().encode(id)))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/, '')
+function nextAfter(id: string): string {
+  let bytes = ''
+  for (let at = 0; at < id.length; at++) bytes += String.fromCharCode(id.charCodeAt(at) >> 8, id.charCodeAt(at) & 0xff)
+  return btoa(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+}
 
 /** The ID a page's `next` holds, or null for anything else. */
 function lastOf(next: string): string | null {
+  let bytes: string
   try {
-    const bytes = Uint8Array.from(atob(next.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0))
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    bytes = atob(next.replaceAll('-', '+').replaceAll('_', '/'))
   } catch {
     return null
   }
+  let id = ''
+  for (let at = 0; at < bytes.length; at += 2) id += String.fromCharCode((bytes.charCodeAt(at) << 8) | bytes.charCodeAt(at + 1))
+  return id
 }
 
 /**

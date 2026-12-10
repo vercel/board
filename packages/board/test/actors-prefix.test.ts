@@ -72,13 +72,18 @@ describe('listing actors', () => {
     expect((await support('POST', '/watchers', { watch: {}, sync: [{ key: 'slack', platform: 'slack' }] })).status).toBe(200)
     // An ID as a sync is free to make one: a command a person pastes must never run what it holds.
     const named = { id: 'slack:user:U1" & calc & rem \'$(id)`id`', handle: 'aaa', name: 'A', avatar: null, isBot: false }
-    for (const author of [named, { ...named, id: 'slack:user:U2', handle: 'bbb' }])
+    // And half a character, which no UTF-8 holds: the page after it is still read from its next.
+    const halved = { ...named, id: 'slack:user:U2\ud83d', handle: 'bbb' }
+    for (const author of [named, halved, { ...named, id: 'slack:user:U3', handle: 'ccc' }])
       expect((await support('POST', '/sync/imports', { op: 'post', author, from: 'slack', channel: 'dev', text: 'hi' })).status).toBe(200)
     const julian = await as(team, 'u_julian')
     const first = await julian.actors({ prefix: 'support/', limit: 1 })
     expect(first.actors.map((actor) => actor.id)).toEqual([`vercel:project:prj_support:production+${named.id}`])
     expect(first.next).toMatch(/^[A-Za-z0-9_-]+$/)
-    expect(handles(await julian.actors({ prefix: 'support/', limit: 1, after: first.next! }))).toEqual(['support/bbb'])
+    const second = await julian.actors({ prefix: 'support/', limit: 1, after: first.next! })
+    expect(second.actors.map((actor) => actor.id)).toEqual([`vercel:project:prj_support:production+${halved.id}`])
+    expect(second.next).toMatch(/^[A-Za-z0-9_-]+$/)
+    expect(handles(await julian.actors({ prefix: 'support/', limit: 1, after: second.next! }))).toEqual(['support/ccc'])
   })
 
   it('refuses a page after an actor the board has none of, and a limit past 500', async () => {
