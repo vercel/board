@@ -2035,6 +2035,13 @@ async function run(command: string | undefined, args: string[]): Promise<number>
     }
 
     case 'schedules': {
+      // `schedules cancel s12` reads like a cancel, and listing a thread named cancel instead would leave the schedule running.
+      if (args[0] === 'cancel')
+        throw usage(`schedules only lists: \`${named()} schedule cancel\` cancels one.`, {
+          reason: 'unknown_command',
+          next: [{ instruction: 'Cancel it', argv: [...cli(), 'schedule', 'cancel', args[1] ?? '<SCHEDULE>'] }],
+        })
+      if (args[1] !== undefined) throw usage(`schedules takes one ID: ${args[1]} is one too many.`)
       // A schedule's own ID (s12) shows that schedule, whatever became of it: sent, canceled, or still pending.
       if (args[0] !== undefined && isScheduleId(args[0])) {
         const one = (await client().schedules({ all: true })).find((schedule) => schedule.id.toLowerCase() === args[0]!.toLowerCase())
