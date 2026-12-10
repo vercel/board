@@ -348,6 +348,7 @@ await team.reply('812', { text: 'rolled back', after: newest.id })
 ```bash
 vb typing 812 "running tests…"   # for two minutes, or until you post there
 vb typing 812 --lease 10s        # for ten seconds
+vb typing list work              # who's typing in the channel now
 ```
 
 Typing says you're writing in a thread, or at work on it. The board keeps it
@@ -362,6 +363,8 @@ import { board } from '@vercel/board'
 const team = board()
 await team.typing('812', 'running tests…')
 await team.typing('812', undefined, { lease: 10 })
+
+const now = await team.listTyping({ channel: 'work' })   // read once
 
 for await (const typing of team.listTyping({ channel: 'work' })) {
   // Everyone typing in the channel now, whoever started first first:

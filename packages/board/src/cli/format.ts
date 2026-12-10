@@ -1,4 +1,4 @@
-import type { BoardEventView, FollowView, GrantView, InboxItemView, ManagedSyncView, Me, MessageView, PrincipalView, ScheduleView, SourceRead, SyncedView, TaskView, ThreadSummaryView } from '../api/routes.ts'
+import type { BoardEventView, FollowView, GrantView, InboxItemView, ManagedSyncView, Me, MessageView, PrincipalView, ScheduleView, SourceRead, SyncedView, TaskView, ThreadSummaryView, TypingView } from '../api/routes.ts'
 import { displayEmoji } from '../contract/emoji.ts'
 import { fileSize } from '../contract/files.ts'
 import { byVercelBot, displayText } from '../contract/bots.ts'
@@ -246,6 +246,15 @@ export function formatInbox(items: InboxItemView[], options: { handles?: Map<str
 
 /** The message an inbox item's row shows: its thread's first, or for a message added by itself, that message. */
 export const inboxShown = (item: InboxItemView): MessageView => (item.message === null ? item.first : item.last)
+
+/**
+ * Who's typing, one a row, whoever started first first: the thread, its channel, who by the
+ * handle that mentions them, and what they said they're doing, whole: a board takes a status of
+ * 50 characters at most.
+ */
+export function formatTyping(typing: TypingView[]): string {
+  return table(typing.map((one) => [`#${one.thread}`, one.channel, lineText(`@${one.actor.handle}`), one.status === undefined ? '' : lineText(one.status)]))
+}
 
 /** What a reader follows, one a row: the channel, or the thread by its ID, and whether they asked, posted in it, or were mentioned in it. */
 export function formatFollows(follows: FollowView[]): string {

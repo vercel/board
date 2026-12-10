@@ -172,6 +172,41 @@ describe('typing', () => {
     }
   })
 
+  it('reads who is typing once when a handle awaits it: the list as it is now, and what went wrong when the board cannot be read', async () => {
+    const { team, ada, root } = await setup()
+    let down = false
+    let asked = 0
+    const token = await personToken('u_julian')
+    const handle = board({
+      backend: http(BOARD_URL, {
+        fetch: bearer(async (input, init) => {
+          if (new URL(new Request(input).url).pathname.endsWith('/typing') && new Request(input, init).method === 'GET') asked++
+          if (down) throw new TypeError('fetch failed')
+          return team.fetch(new Request(input, init))
+        }, async () => token),
+      }),
+    }).as(null)
+    const who = (typing: TypingView[]) => typing.map((one) => [one.actor.handle, one.status])
+
+    expect(await handle.listTyping({ channel: 'work' })).toEqual([])
+    await handle.typing(root, 'reading', { lease: 30 })
+    await ada('POST', `/messages/${root}/typing`, { lease: 30 })
+    expect(who(await handle.listTyping({ channel: 'work' }))).toEqual([['u_julian', 'reading'], ['u_ada', undefined]])
+    expect(who(await handle.listTyping())).toEqual([['u_julian', 'reading'], ['u_ada', undefined]])
+    expect(await handle.listTyping({ channel: 'elsewhere' })).toEqual([])
+    // One request a read, and none held: nothing follows the list.
+    expect(asked).toBe(4)
+
+    // A board that can't be read says so: one read isn't asked again, and names no one by guessing.
+    down = true
+    await expect(handle.listTyping({ channel: 'work' })).rejects.toMatchObject({ code: 'unreachable' })
+    expect(asked).toBe(5)
+
+    // A board from before typing was kept, mounted with no base path, answers a GET it doesn't know with its discovery.
+    const old = board({ backend: http(BOARD_URL, { fetch: async () => Response.json({ board: '0.70.0' }) }) }).as(null)
+    await expect(old.listTyping()).rejects.toMatchObject({ status: 501, code: 'not_supported' })
+  })
+
   it("stops a handle's read of who is typing when its signal aborts, and says what a board that keeps none answered", async () => {
     const { team } = await setup()
     const stop = new AbortController()
