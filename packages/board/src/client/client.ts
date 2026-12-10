@@ -1064,6 +1064,8 @@ export function createBoardClient(options: ClientOptions) {
      * it's the live list: the whole list at once, then again each time it's another one. Each
      * list replaces the last, so there's nothing to merge or to time out. While the board can't
      * be read the live list is empty, and `onState` says so; one read throws what the board said.
+     * A promise unwraps it, so an `async` function that returns it resolves to one read: return
+     * the live list from a plain function.
      */
     listTyping: (query: { channel?: string } = {}, opts: EventsOptions = {}): TypingList =>
       Object.assign(followTyping(query, opts), {

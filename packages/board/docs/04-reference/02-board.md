@@ -387,6 +387,10 @@ list, and `onState` says `retrying`, as for [`events`](#events). One read
 throws what went wrong. A board that doesn't keep who's typing throws a 501
 either way.
 
+A promise unwraps what it resolves to, so an `async` function that returns
+`team.listTyping()` hands its caller one read. Return the live list from a
+plain function.
+
 ### schedule
 
 ```ts
