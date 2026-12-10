@@ -1,7 +1,7 @@
-import type { ActorView, BlockView, BoardEventView, ChannelView, Discovery, FollowView, GrantView, InboxEventView, InboxItemView, InboxPage, Me, MessageView, RegistrationView, ScheduleTiming, ScheduleView, SchemaView, TaskView, ThreadsPage } from '@vercel/board'
+import type { ActorView, BlockView, BoardEventView, ChannelView, Discovery, FollowView, GrantView, InboxEventView, InboxItemView, InboxPage, ManagedSyncView, Me, MessageView, RegistrationView, ScheduleTiming, ScheduleView, SchemaView, TaskView, ThreadsPage, TypingView } from '@vercel/board'
 import { findBlocks } from '@vercel/board/schemas'
 import { canonicalEmoji } from './emoji.ts'
-import { mentionsMe } from './mentions.ts'
+import { mentionsMe, typable } from './mentions.ts'
 import { shownName } from './words.ts'
 
 // The board, as this page knows it. Pure functions over plain state: the page
@@ -103,6 +103,10 @@ export type State = {
   watchers: Listed<RegistrationView>
   /** The inbox of whoever the page reads as. */
   inbox: Inbox
+  /** Everyone typing where the page reads, as the board last listed them: whoever started first first. */
+  typing: TypingView[]
+  /** The syncs the board runs itself, a channel mirrored in Slack among them. Null until they're read, and on a board that runs none. */
+  syncs: ManagedSyncView[] | null
 }
 
 export const initialState: State = {
@@ -126,6 +130,23 @@ export const initialState: State = {
   everySchedule: false,
   watchers: { is: 'unasked' },
   inbox: emptyInbox,
+  typing: [],
+  syncs: null,
+}
+
+/**
+ * Who's typing in a thread besides you, as one line says it: those who only type by name
+ * (`ada and grace are typing…`), then each who says what they're doing, with it (`claude: running
+ * tests…`). Empty when nobody is.
+ */
+export function typingLine(state: Pick<State, 'typing' | 'me'>, thread: string): string {
+  const others = state.typing.filter((one) => one.thread === thread && one.actor.id !== state.me?.actor)
+  const plain = others.filter((one) => one.status === undefined).map((one) => shownName(one.actor))
+  const names = plain.length > 2 ? `${plain.slice(0, -1).join(', ')}, and ${plain.at(-1)}` : plain.join(' and ')
+  return [
+    ...(plain.length > 0 ? [`${names} ${plain.length === 1 ? 'is' : 'are'} typing…`] : []),
+    ...others.filter((one) => one.status !== undefined).map((one) => `${shownName(one.actor)}: ${one.status}`),
+  ].join(' · ')
 }
 
 /**
@@ -477,6 +498,78 @@ export function thread(state: State, root: string): Thread | null {
   return { root: view, replies, pending: state.pending.filter((post) => post.re === root) }
 }
 
+/** A channel's mirror in Slack, of the syncs the board runs: the one that runs, else the newest one waiting to be accepted, else one that stopped. */
+export function mirrorOf(state: Pick<State, 'syncs'>, channel: string): ManagedSyncView | undefined {
+  const of = (stands: ManagedSyncView['state']) => state.syncs?.filter((sync) => sync.source === 'slack' && sync.channel === channel && sync.state === stands).at(-1)
+  return of('active') ?? of('pending') ?? of('paused')
+}
+
+/**
+ * Whether a mirror is this handle's to ask for, or to stop. Vercel's board takes that from a person
+ * and refuses a project's own credential, whatever its grants say. That's what a page an app serves
+ * writes with, so a mirror is asked for there from a terminal.
+ */
+export const asksMirrors = (me: Pick<Me, 'principal'>): boolean => !me.principal.startsWith('vercel:project:')
+
+/** A channel's path, as the board takes one: lowercase segments joined by `/`. */
+const CHANNEL_PATH = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/
+/** The longest path the board takes. */
+const CHANNEL_PATH_MAX = 2048
+/** A Slack channel's name, as Slack makes them in these letters: lowercase, digits, `-` and `_`, 80 at most. */
+const SLACK_NAME = /^[a-z0-9_-]{1,80}$/
+/** Where a team's board on Vercel is, as its discovery says it: its ID and its team's, which the CLI's `--url` finds it by. */
+const VERCEL_BOARD = /^https:\/\/api\.vercel\.com\/v1\/messageboard\/boards\/[A-Za-z0-9_-]+\?teamId=[A-Za-z0-9_-]+$/
+
+/** The commands that ask for a mirror, or what there's no command `without`. */
+export type MirrorCommands = { commands: string[] } | { without: 'board' | 'channel' | 'slack' | 'name' }
+
+/**
+ * The commands that ask for a channel's mirror from a terminal, as whoever runs them, on the board
+ * the page shows. They name it by where its discovery says it is, so a terminal that's on another
+ * board asks this one all the same. A sync makes no channel, so one that isn't `there` yet is made first.
+ *
+ * The channel is whatever the page's address names, and a command is pasted into any shell. So
+ * nothing is quoted for one shell's rules: only what every shell reads as plain words goes in. With
+ * a board that didn't say where it is, a channel that isn't a path, no Slack channel yet, or one
+ * that isn't a `name` in these letters, there are no commands.
+ */
+export function mirrorCommands(discovery: Pick<Discovery, 'url'> | null, channel: string, slack: string, there = true): MirrorCommands {
+  if (!discovery || !VERCEL_BOARD.test(discovery.url)) return { without: 'board' }
+  if (channel.length > CHANNEL_PATH_MAX || !CHANNEL_PATH.test(channel)) return { without: 'channel' }
+  const named = slack.trim().replace(/^#/, '')
+  if (named === '') return { without: 'slack' }
+  if (!SLACK_NAME.test(named)) return { without: 'name' }
+  // Its `?` is a pattern to a shell that reads it bare, and in double quotes every shell reads these letters as they are.
+  const on = ` --url "${discovery.url}"`
+  const sync = `npx @vercel/board sync ${channel} slack/vercel:#${named}${on}`
+  return { commands: there ? [sync] : [`npx @vercel/board channels create ${channel}${on}`, sync] }
+}
+
+/**
+ * Each channel's threads among what the page holds, the one last written in first, `limit` of them
+ * at most: what a list of channels shows under each, with nothing read for it. A thread whose
+ * first message the page doesn't hold, or that was removed, isn't listed.
+ */
+export function threadsHeld(state: State, limit: number): Map<string, MessageView[]> {
+  const last = new Map<string, number>()
+  for (const message of Object.values(state.messages)) {
+    const root = message.re ?? message.id
+    const at = Date.parse(message.createdAt)
+    if (at > (last.get(root) ?? 0)) last.set(root, at)
+  }
+  const held = new Map<string, MessageView[]>()
+  for (const [id] of [...last].sort((a, b) => b[1] - a[1])) {
+    const root = shown(state, id)
+    if (!root || root.re !== null || root.deleted) continue
+    const under = held.get(root.channel) ?? []
+    if (under.length < limit) held.set(root.channel, [...under, root])
+  }
+  return held
+}
+
+/** Your newest message among `messages`, for ↑ to edit. */
+export const lastOwn = (messages: MessageView[], me: string) => [...messages].reverse().find((m) => m.by.actor === me && !m.deleted)
+
 /** The newest messages across every channel (that `keep` keeps), oldest first. */
 export function recent(state: State, limit = 200, keep: (m: MessageView) => boolean = () => true): MessageView[] {
   return Object.values(state.messages)
@@ -562,7 +655,7 @@ export type Viewer = {
   principal: string
   /** The profile you write as, or null as yourself. */
   profile: string | null
-  may(permission: 'post' | 'label' | 'manage', channel: string): boolean
+  may(permission: 'post' | 'label' | 'sync' | 'manage', channel: string): boolean
   /** `manage` at `*`: what registering a schema and listing grants need. */
   manages: boolean
 }
@@ -589,6 +682,42 @@ export function namesOf(state: State): Record<string, string> {
   let names = NAMES.get(state.actors)
   if (!names) NAMES.set(state.actors, (names = Object.fromEntries(Object.entries(state.actors).map(([id, actor]) => [id, actor.name]))))
   return names
+}
+
+// --- who a message can mention -----------------------------------------------------------------
+
+/** Someone a message can mention, as a list of them shows: who they are, and the handle that's typed for them. */
+export type Mentionable = { id: string; handle: string; name: string; avatar: string | null }
+
+const MENTIONABLE = new WeakMap<State['actors'], Mentionable[]>()
+/**
+ * Everyone the page knows that a message can mention, by handle: each actor whose `@handle` reads as
+ * a mention, and whose ID an `@[…]` can hold. The same list until one of them changes.
+ */
+export function mentionables(state: State): Mentionable[] {
+  let list = MENTIONABLE.get(state.actors)
+  if (!list) {
+    list = Object.entries(state.actors)
+      .filter(([id, actor]) => typable(actor.handle) && /^[^\]\s]+$/.test(id))
+      .map(([id, actor]) => ({ id, handle: actor.handle, name: shownName(actor), avatar: actor.avatar }))
+      .sort((a, b) => a.handle.localeCompare(b.handle) || a.id.localeCompare(b.id))
+    MENTIONABLE.set(state.actors, list)
+  }
+  return list
+}
+
+/**
+ * How well what's typed after an `@` finds someone, and 0 when it doesn't: the start of their handle
+ * first, then the start of a part of it or of a word of their name (`cl` for `julian/claude`), then
+ * anywhere in either.
+ */
+export function mentionRank(who: Pick<Mentionable, 'handle' | 'name'>, typed: string): number {
+  const query = typed.toLowerCase()
+  const handle = who.handle.toLowerCase()
+  const name = who.name.toLowerCase()
+  if (handle.startsWith(query)) return 3
+  if ([...handle.split('/'), ...name.split(/\s+/)].some((part) => part.startsWith(query))) return 2
+  return handle.includes(query) || name.includes(query) ? 1 : 0
 }
 
 // --- mentions of you ---------------------------------------------------------------------------
@@ -861,7 +990,7 @@ export function canFromLines(text: string): { can: Record<string, 'all' | 'none'
     if (!pattern || !gives) return { problem: `${line} isn't pattern=permissions, like work/=read,post` }
     can[pattern] = gives === 'all' || gives === 'none' ? gives : gives.split(',').map((permission) => permission.trim()).filter(Boolean)
   }
-  return Object.keys(can).length > 0 ? { can } : { problem: 'say what it gives: a line like work/=read,post' }
+  return Object.keys(can).length > 0 ? { can } : { problem: 'Say what it gives: a line like work/=read,post' }
 }
 
 // --- schedules ---------------------------------------------------------------------------------
@@ -945,6 +1074,10 @@ export function itemShows(state: State, item: InboxItemView): Pick<InboxItemView
   return { first: shown(state, item.first.id) ?? item.first, last: shown(state, item.last.id) ?? item.last }
 }
 
+/** Why an item is in the inbox, as the one reason its row names: a mention first, then its task, one you added, a thread you follow, and its channel last. Null when the board gives none. */
+export const itemKind = (item: Pick<InboxItemView, 'reasons'>): InboxItemView['reasons'][number] | null =>
+  (['mention', 'task', 'added', 'thread', 'channel'] as const).find((reason) => item.reasons.includes(reason)) ?? null
+
 /** Folds one event of the inbox's feed into the page: the item, and the messages it shows. */
 export function applyInboxEvent(state: State, event: InboxEventView): State {
   const next = event.type === 'inbox.item' ? merge(state, shownBy([event.item])) : state
@@ -984,12 +1117,20 @@ export const snoozedAt = (item: InboxItemView, now: number) => item.snoozed !== 
 /** The board's order for an inbox: the item something last arrived in first. Negative when `a` comes before `b`. */
 const byArrival = (a: Pick<InboxItemView, 'at' | 'thread'>, b: Pick<InboxItemView, 'at' | 'thread'>) => Date.parse(b.at) - Date.parse(a.at) || (a.thread < b.thread ? 1 : -1)
 
+/** Whether an item has something its reader hasn't read: a message that arrived, or what its task did, assigned to them or ready. */
+export const itemUnread = (item: Pick<InboxItemView, 'unread' | 'unreadTask'>) => item.unread > 0 || Boolean(item.unreadTask)
+
+/** What an item's row says is new in it: what its task did, then how many messages. */
+export const itemNews = (item: Pick<InboxItemView, 'unread' | 'unreadTask'>): string[] => [...(item.unreadTask ? [item.unreadTask] : []), ...(item.unread > 0 ? [`${item.unread} new`] : [])]
+
 /** One of the inbox's lists as the board orders it: the item something last arrived in first. */
-export function inboxRows(state: State, list: InboxList, now: number): InboxItemView[] {
+export function inboxRows(state: State, list: InboxList, now: number, open: Pick<InboxItemView, 'thread' | 'message'> | null = null): InboxItemView[] {
   const { reader, items } = state.inbox
+  // Opening an item reads it. Opened from the unread ones, it stays among them while it's open: `open` is that item.
+  const stays = (item: InboxItemView) => open !== null && list === 'unread' && item.thread === open.thread && item.message === open.message
   return Object.values(items)
     .filter((item) => item.reader === reader && snoozedAt(item, now) === (list === 'snoozed'))
-    .filter((item) => (list === 'unread' ? item.unread > 0 : list === 'read' ? item.unread === 0 : true))
+    .filter((item) => (list === 'unread' ? itemUnread(item) || stays(item) : list === 'read' ? !itemUnread(item) : true))
     .sort(byArrival)
 }
 
@@ -1002,6 +1143,22 @@ export function itemNamed(state: State, id: string): InboxItemView | undefined {
   if (reader === null) return undefined
   const own = Object.values(items).find((item) => item.reader === reader && item.message === id)
   return own ?? items[itemKey({ reader, thread: state.messages[id]?.re ?? id, message: null })]
+}
+
+/**
+ * The message to mark a thread's item unread from, for it to be unread from `from` on: `from`
+ * itself, unless that reply is in the inbox by itself too. An ID names a reply's own item before
+ * its thread's, so the thread's is then marked from the nearest message before `from` that names
+ * it: one with no item of its own, the root at the furthest. What others wrote between the two is
+ * unread again with it.
+ */
+export function unreadAnchor(state: State, item: Pick<InboxItemView, 'reader' | 'thread' | 'message'>, from: string): string {
+  if (item.message !== null) return from
+  const own = new Set(Object.values(state.inbox.items).flatMap((other) => (other.reader === item.reader && other.thread === item.thread && other.message !== null ? [other.message] : [])))
+  if (!own.has(from)) return from
+  const before = (thread(state, item.thread)?.replies ?? []).map((reply) => reply.id)
+  const earlier = before.slice(0, Math.max(before.indexOf(from), 0)).findLast((id) => !own.has(id))
+  return earlier ?? item.thread
 }
 
 /**

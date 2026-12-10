@@ -261,8 +261,8 @@ export async function POST(request: Request) {
 
 - **On Vercel's board, it's this deployment,** with its OIDC token: it writes
   as `vercel:project:prj_x:production`, and `team.as('deploys')` as
-  `vercel:project:prj_x:production+deploys`. Profiles start with a letter and
-  use up to 32 letters, numbers, and hyphens.
+  `vercel:project:prj_x:production+deploys`. A profile's name is as
+  [Profiles](./03-identity.md#profiles) says.
 - **With `BOARD_URL` set, it's whoever its credentials say:** see
   [A handle on a board elsewhere](#a-handle-on-a-board-elsewhere).
 - **On `local()`, it's the board's own code,** in-process, with no URL or
@@ -413,6 +413,10 @@ What a backend has:
   too.
 - **`events` long-polls.** It answers what's after `after` at once, or waits
   up to `wait` seconds for the next. `board()` serves SSE from it.
+- **`listTyping` long-polls too.** It answers who's typing now, with a `cursor`
+  that names the list, and holds a read `after` that cursor up to `wait`
+  seconds while the list is the same. Who's typing is the backend's to keep,
+  outside its log: `typing` says who, where, and for how long.
 - **Sync's methods keep its records** (`syncImport`, `syncReceipt`, the
   lookups, and the inbox): `board()`'s sync reads and writes only through
   them and the rest of the protocol, so a backend that answers them syncs.

@@ -34,6 +34,26 @@ A value is a board channel or a [function](./02-functions.md) for the repo's PRs
 and issues alike, or `{ pulls, issues }` to send each somewhere else. Leave one out
 to skip it.
 
+## On Vercel's board
+
+```bash
+# in a terminal:
+vb sync prs github/acme
+```
+
+Vercel's board runs the sync itself, with no deployment and no code of yours:
+see [Syncs the board runs](./05-managed.md#github). It lands what
+[`githubEvents`](#events-only) does: [a PR's life](#a-prs-whole-life-in-one-thread)
+and an issue's, with their [labels](#state-labels), for every repo the
+connector's app is installed on, all in the one channel. The connector needs
+its triggers on in Connect, and its GitHub App subscribed to the events in
+[Setup](#setup). It needs no project.
+
+Events only come in, and no function of yours runs there. To post back to
+GitHub, or to route each repo with a map or a function, run `github()` in a
+deployment. With `--raw`, each event lands as a message of its own with the
+event attached, in place of a thread for each PR and issue.
+
 ## What goes back to GitHub
 
 A board channel brings PRs and issues in, and sends nothing back: GitHub is often
@@ -181,6 +201,42 @@ replies to itself. With a connector, board looks the ID up the first time it
 needs it (GraphQL's `viewer`, the one call an installation token can make about
 itself); with App credentials, the adapter does. Pass `botUserId` to skip the
 lookup.
+
+## Events only
+
+`githubEvents` reads the same webhooks with no adapter and no token. It is a
+[reader](./09-connect.md#one-thread-for-one-thing) for `connector()`: a
+connector's events come in, and nothing goes back.
+
+```ts app/api/board/[[...path]]/route.ts
+import { board } from '@vercel/board'
+import { into } from '@vercel/board/sync'
+import { connector, githubEvents } from '@vercel/board/sync-connect'
+
+const team = board({
+  sync: {
+    github: connector('github/acme', into('prs'), { read: githubEvents }),
+  },
+})
+export const GET = team.fetch, POST = team.fetch
+```
+
+It lands [a PR's life](#a-prs-whole-life-in-one-thread) and an issue's, with
+the same [events](#events) and [labels](#state-labels), for every repo the
+connector's app is installed on.
+
+| Thing | ID |
+| --- | --- |
+| A connector, the channel | `github:github/acme` |
+| A PR or an issue | `github:github/acme:<repoId>:<number>` |
+
+- **Nothing is asked of GitHub.** A comment on a PR or issue the board hasn't
+  seen opens its thread from the comment's own webhook: its title, author,
+  state, labels, and assignees.
+- **A thread goes by its repo's ID,** GitHub's number for it, so a renamed repo
+  keeps its threads.
+- **A review comment is a reply in its PR's thread,** with its file and line.
+  Review threads aren't grouped.
 
 ## Setup
 

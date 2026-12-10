@@ -21,6 +21,7 @@ import {
   type SourceEvent,
   type SyncedView,
   type TaskView,
+  type TypingView,
 } from '@vercel/board'
 import { compileAccess } from '@vercel/board/access'
 import { toast } from './chrome.ts'
@@ -107,11 +108,14 @@ export async function setProfile(next: Profile | null | undefined): Promise<bool
     const me = await handle.me()
     team = handle
     profile = next
+    // A read on its way is the last reader's: nothing this one asks waits for it.
+    opening.clear()
     set((s) => ({ ...s, me }))
-    // The inbox shown is that actor's.
+    // The inbox shown is that actor's, and who's typing is read as them.
     void openInbox()
+    openTyping()
   } catch (error) {
-    toast(`couldn't switch: ${said(error)}`)
+    toast(`Couldn't switch: ${said(error)}`)
     return false
   }
   if (next) {
@@ -188,6 +192,21 @@ async function everyChannel(): Promise<ChannelView[]> {
   return channels
 }
 
+/** The most actors a board lists in one read. */
+const ACTORS = 500
+
+/** Every actor the board lists, a page at a time: people, and the profiles directly under them. */
+async function everyActor() {
+  const actors: Awaited<ReturnType<Board['actors']>>['actors'] = []
+  let after: string | undefined
+  do {
+    const page = await team.actors({ limit: ACTORS, ...(after !== undefined ? { after } : {}) })
+    actors.push(...page.actors)
+    after = page.next ?? undefined
+  } while (after !== undefined)
+  return actors
+}
+
 /** How many of the feed's newest events fill the activity view: the most one read of them answers. */
 const RECENT = 100
 
@@ -213,6 +232,7 @@ export async function boot() {
   // The handle the page was given may be a profile already: who it is says so.
   person = shared ? null : (unprofiled ?? (me.profile === null ? me : await yourself.me()))
   void openInbox()
+  openTyping()
   const latest = await recent
   // Folded as live events are, oldest first, so an edit or a delete among them leaves its message as it is now.
   if ('page' in latest) {
@@ -235,11 +255,12 @@ export async function boot() {
       if (queue.push(event) === 1) requestAnimationFrame(flush)
     },
     (feed) => set((s) => ({ ...s, live: feed === 'live' ? 'live' : 'reconnecting' })),
-  ).catch((error) => toast(`live updates stopped: ${said(error)}`))
+  ).catch((error) => toast(`Live updates stopped: ${said(error)}`))
   // Who's who, for the names of a task's owner and holder; and the open tasks, for their count.
-  void team.actors().then((actors) => set((s) => ({ ...s, actors: { ...Object.fromEntries(actors.map((actor) => [actor.id, actor])), ...s.actors } })), () => {})
+  void everyActor().then((actors) => set((s) => ({ ...s, actors: { ...Object.fromEntries(actors.map((actor) => [actor.id, actor])), ...s.actors } })), () => {})
   void loadSchemas()
   void loadSchedules()
+  void loadSyncs()
   void loadTasks({ state: 'open', label: [] }).then((listed) => 'cursor' in listed && !listed.more && set((s) => ({ ...s, tasksCounted: true })))
 }
 
@@ -353,6 +374,52 @@ export const loadFiltered = (channel: string | undefined, filter: store.Filter) 
   })
 }
 
+// --- who's typing: everyone the board says is, and you while you write -----------------------
+
+// #region guide inspector/typing.ts
+/** How long one call keeps you typing, in seconds. */
+const TYPING_LEASE = 8
+
+/**
+ * Everyone typing where you read, whoever started first first: the whole list, and again each time
+ * it changes. There's nothing to merge and no timer to run: a list replaces the last. While the
+ * board can't be read it's empty, since nobody can be known to be typing.
+ */
+async function followTyping(each: (typing: TypingView[]) => void, signal: AbortSignal) {
+  for await (const typing of team.listTyping({}, { signal })) each(typing)
+}
+
+/**
+ * Says you're typing in a thread, by any message in it. Nothing stops it: it ends when the lease
+ * runs out, or when you post there, so a composer says so again while its writer goes on.
+ */
+const sayTyping = (thread: string) => team.typing(thread, undefined, { lease: TYPING_LEASE })
+// #endregion
+
+/** The list being followed: stopped when the page reads as someone else. */
+let typingFollow: AbortController | null = null
+
+/** Follows who's typing as whoever the page reads as. A board that keeps none has no list: the page shows nobody. */
+function openTyping() {
+  typingFollow?.abort()
+  const run = (typingFollow = new AbortController())
+  followTyping((typing) => run === typingFollow && set((s) => ({ ...s, typing })), run.signal).catch(() => {})
+}
+
+/** How often a thread hears you're typing while you go on, in ms: under the lease, so it never lapses between two. */
+const TYPING_EVERY_MS = 4000
+const told = new Map<string, number>()
+
+/**
+ * You're writing in a thread. A composer calls this at every change, and the board hears it once
+ * every few seconds. A thread you can't post in, or a board that keeps no typing, is nothing to say.
+ */
+export function typing(thread: string) {
+  if (Date.now() - (told.get(thread) ?? 0) < TYPING_EVERY_MS) return
+  told.set(thread, Date.now())
+  sayTyping(thread).catch(() => {})
+}
+
 // --- your inbox: what reached you, and what you follow ----------------------------------------
 
 // #region guide inspector/inbox.ts
@@ -369,8 +436,8 @@ async function followInbox(after: string, each: (event: InboxEventView) => void,
   for await (const event of team.inbox.events({ after }, { signal })) each(event)
 }
 
-/** Reads an item up to a message, all of it by its thread's root, or with `unread` makes it unread from that message on. */
-const markItem = (id: string, unread: boolean) => team.inbox.mark(id, { unread })
+/** Reads an item up to a message, all of it by its thread's root, or with `unread` makes it unread from that message on. `on` is the handle whose inbox it's in. */
+const markItem = (id: string, unread: boolean, on = team) => on.inbox.mark(id, { unread })
 
 /** Hides an item until a time, or until something arrives in it. `null` ends a snooze. */
 const snoozeItem = (id: string, until: Date | null) => team.inbox.snooze(id, until)
@@ -378,8 +445,8 @@ const snoozeItem = (id: string, until: Date | null) => team.inbox.snooze(id, unt
 /** Puts a thread in your inbox by its root, or a reply by itself. Adding follows nothing. */
 const addItem = (id: string) => team.inbox.add(id)
 
-/** Takes an item out. Its thread stays followed, so what arrives next brings it back. */
-const removeItem = (id: string) => team.inbox.remove(id)
+/** Takes an item out of the inbox of `on`. Its thread stays followed, so what arrives next brings it back. */
+const removeItem = (id: string, on = team) => on.inbox.remove(id)
 
 /** A channel (`dev`, or `www/` for it and every channel under it), or a thread by any message in it. */
 export type Followed = { channel: string } | { thread: string }
@@ -466,7 +533,7 @@ export async function openInbox() {
     countAgain(run)
   }
   followInbox(cursor, heard, run.signal).catch((error) => {
-    if (run === reading) toast(`inbox updates stopped: ${said(error)}`)
+    if (run === reading) toast(`Inbox updates stopped: ${said(error)}`)
   })
   // What's unread past the first page, for the sidebar's dots; and what's followed, for each channel's and thread's toggle.
   void loadInboxList('unread')
@@ -544,9 +611,8 @@ async function loadFollows(run: AbortController) {
   }
 }
 
-/** A write to the inbox: the item it answers goes in the store, unless the page holds a newer version of it, and a refusal is said. */
-async function inboxWrite(write: () => Promise<InboxItemView>): Promise<boolean> {
-  const run = reading
+/** A write to the inbox: the item it answers goes in the store, unless the page holds a newer version of it, and a refusal is said. `run` is the read of the inbox it was asked in, when that was before now. */
+async function inboxWrite(write: () => Promise<InboxItemView>, run = reading): Promise<boolean> {
   try {
     const item = await write()
     if (run === reading) set((s) => store.takeInbox(s, [item]))
@@ -558,6 +624,8 @@ async function inboxWrite(write: () => Promise<InboxItemView>): Promise<boolean>
 }
 
 export const markRead = (id: string) => inboxWrite(() => markItem(id, false))
+/** The reads of an opened item that are still on their way, by item: whether one of them was made. */
+const opening = new Map<string, Promise<boolean>>()
 /**
  * Reads a thread's item because its thread was opened: your own. Looking at a thread as one of your
  * profiles isn't that agent reading it, so its item stays unread until you mark it. Served from an
@@ -565,20 +633,45 @@ export const markRead = (id: string) => inboxWrite(() => markItem(id, false))
  */
 export async function readOpened(id: string): Promise<boolean> {
   if (person !== null && state.me?.actor !== person.actor) return false
-  return markRead(id)
+  const read = markRead(id)
+  const all = Promise.all([opening.get(id), read]).then((made) => made.includes(true))
+  opening.set(id, all)
+  void all.then(() => {
+    if (opening.get(id) === all) opening.delete(id)
+  })
+  return read
 }
 export const markUnread = (id: string) => inboxWrite(() => markItem(id, true))
+/**
+ * Back to unread an item that opening read, from the message `from` on. A read of it that's still
+ * on its way is waited for: the board keeps what it's told last, and that has to be this. It's the
+ * inbox of whoever asked: a profile picked while this waits doesn't change whose. A thread's item
+ * whose `from` is in the inbox by itself too is marked from a message that names the thread's.
+ */
+export async function keepUnread(id: string, from: string): Promise<void> {
+  const mine = team
+  const run = reading
+  const item = store.itemNamed(state, id)
+  const at = item ? store.unreadAnchor(state, item, from) : from
+  if ((await opening.get(id)) === true || (item !== undefined && !store.itemUnread(item))) await inboxWrite(() => markItem(at, true, mine), run)
+}
 export const snooze = (id: string, until: Date | null) => inboxWrite(() => snoozeItem(id, until))
 export async function addToInbox(id: string) {
-  if (await inboxWrite(() => addItem(id))) toast('added to your inbox')
+  if (await inboxWrite(() => addItem(id))) toast('Added to your inbox')
 }
 
 /** Takes an item out, by the message it is or by its thread. */
 export async function removeFromInbox(item: InboxItemView) {
+  // The inbox of whoever asked: a profile picked while this waits doesn't change whose.
+  const mine = team
   const run = reading
+  // A read of it that's still on its way goes first: after this there's no item for it to read.
+  // What's taken out is then the item as that read left it, which is how the page holds it by now.
+  const read = opening.get(store.itemId(item))
+  const held = read !== undefined && (await read) && run === reading ? (state.inbox.items[store.itemKey(item)] ?? item) : item
   try {
-    await removeItem(item.message ?? item.thread)
-    if (run === reading) set((s) => ({ ...s, inbox: store.removed(s.inbox, item) }))
+    await removeItem(item.message ?? item.thread, mine)
+    if (run === reading) set((s) => ({ ...s, inbox: store.removed(s.inbox, held) }))
   } catch (error) {
     toast(refusal(error))
   }
@@ -643,6 +736,8 @@ export async function send(
 ) {
   const files = post.files ?? outgoing.get(key) ?? []
   outgoing.set(key, files)
+  // A post ends your typing in its thread: what you write there next says so again at once.
+  if (post.re !== null) told.delete(post.re)
   const pending: store.Pending = {
     channel: post.channel,
     re: post.re,
@@ -674,7 +769,7 @@ export async function send(
       scheduledHere.add(scheduled.id)
       outgoing.delete(key)
       set((s) => ({ ...s, pending: s.pending.filter((p) => p.key !== key) }))
-      toast(`scheduled for ${new Date(scheduled.next ?? scheduled.first).toLocaleString()}`)
+      toast(`Scheduled for ${new Date(scheduled.next ?? scheduled.first).toLocaleString()}`)
       void loadSchedules()
       return
     }
@@ -748,7 +843,7 @@ export async function saveAttachment(attachment: Attachment) {
     link.download = attachment.name
     link.click()
   } catch (error) {
-    toast(`couldn't download ${attachment.name}: ${said(error)}`)
+    toast(`Couldn't download ${attachment.name}: ${said(error)}`)
   }
 }
 
@@ -870,6 +965,95 @@ export const cancelTask = (id: string, reason: string) => work(id, () => team.ta
 /** Makes the thread `re` roots a task, as it is. */
 export const makeTask = (re: string, options: { needs: string[]; for: string | null }) => work(re, async () => (await team.tasks.create({ re }, options)).task)
 
+// --- mirrors: a channel the board itself syncs with a Slack channel ------------------------
+
+/** False once the board said it runs no syncs itself (a local one, a backend of your own): it isn't asked again. */
+let managed = true
+/** How long until a first read that failed is tried again, and the timer that waits for it. */
+let syncsWait = 2_500
+let syncsRetry: ReturnType<typeof setTimeout> | undefined
+/** How many of the page's own writes to the syncs the board has answered. A read asked before one of them and answered after it may be from before it. */
+let syncsWritten = 0
+
+/** Whether the board may run syncs itself: true until it says it doesn't. */
+export const runsSyncs = () => managed
+
+/**
+ * The syncs the board runs itself, in one read: a board keeps a hundred at most. A board that runs
+ * none refuses (`no_managed_sync`), and the page then offers no mirror. Any other failure is a read
+ * to try again: one that fails later leaves what the page already knows, and one that fails before
+ * the page knows any is asked again by itself, a little later each time, up to a minute apart.
+ */
+export async function loadSyncs(): Promise<void> {
+  if (!managed) return
+  const written = syncsWritten
+  try {
+    const syncs = await team.syncs()
+    // The page wrote meanwhile: what this read says may be from before, so it's left, and the syncs are read again.
+    if (written !== syncsWritten) return loadSyncs()
+    set((s) => ({ ...s, syncs }))
+  } catch (error) {
+    if (error instanceof BoardError && error.code === 'no_managed_sync') managed = false
+    else if (state.syncs === null && syncsRetry === undefined) {
+      syncsWait = Math.min(syncsWait * 2, 60_000)
+      syncsRetry = setTimeout(() => {
+        syncsRetry = undefined
+        void loadSyncs()
+      }, syncsWait)
+    }
+  }
+}
+
+/** The page's ask of where the board is, while it's out. */
+let discovering: Promise<void> | null = null
+
+/**
+ * Asks the board where it is again, when the page's first ask of that failed: a command the page
+ * hands out names the board by what its discovery says, and by nothing else. One ask at a time,
+ * and one that fails leaves it unknown, to be asked again.
+ */
+export function loadDiscovery(): Promise<void> {
+  if (state.discovery !== null) return Promise.resolve()
+  discovering ??= team
+    .discovery()
+    .then(
+      (discovery) => set((s) => (s.discovery === null ? { ...s, discovery } : s)),
+      () => {},
+    )
+    .finally(() => {
+      discovering = null
+    })
+  return discovering
+}
+
+/**
+ * Asks the board to mirror `channel` in a Slack channel, through Vercel's Slack app. It waits there
+ * until someone in the Slack channel accepts it. What the board refuses is thrown, for whoever asked to say.
+ */
+export async function mirror(channel: string, slack: string): Promise<void> {
+  // A sync makes no channel: one nothing was posted in yet is made first, and one that's there is left as it is.
+  if (!state.channels[channel]) {
+    const made = (await team.createChannel(channel)).channel
+    set((s) => (s.channels[made.path] ? s : { ...s, channels: { ...s.channels, [made.path]: made } }))
+  }
+  const sync = await team.createSync({ channel, source: 'slack', slack: { app: 'slack/vercel', channel: slack } })
+  syncsWritten++
+  set((s) => ({ ...s, syncs: [...(s.syncs ?? []).filter((known) => known.id !== sync.id), sync] }))
+  // One that wasn't running gives way to the one asked for: the list says which are left.
+  void loadSyncs()
+}
+
+/** Stops a mirror, or takes back one nobody accepted. What it brought in stays. */
+export async function unmirror(id: string) {
+  try {
+    await team.removeSync(id)
+    syncsWritten++
+    set((s) => ({ ...s, syncs: (s.syncs ?? []).filter((sync) => sync.id !== id) }))
+  } catch (error) {
+    toast(said(error))
+  }
+}
+
 // --- schemas: what a message's blocks hold -------------------------------------------------
 
 /** The board's registry: the built-ins, then its own. It says what each block's fields mean. */
@@ -944,7 +1128,7 @@ export async function revokeGrant(id: string) {
     await askingFirst((options) => team.revokeGrant(id, options))
   } catch (error) {
     // A lockout they said no to is no failure: nothing was asked of the board again.
-    if (!lockout(error)) toast(`couldn't revoke ${id}: ${said(error)}`)
+    if (!lockout(error)) toast(`Couldn't revoke ${id}: ${said(error)}`)
   }
   await loadGrants()
 }
@@ -970,7 +1154,7 @@ export async function cancelSchedule(id: string) {
   try {
     await team.cancelSchedule(id)
   } catch (error) {
-    toast(`couldn't cancel ${id}: ${said(error)}`)
+    toast(`Couldn't cancel ${id}: ${said(error)}`)
   }
   await loadSchedules()
 }
@@ -1006,7 +1190,7 @@ export async function createChannel(path: string, options: { private?: boolean }
     if (!created) toast(`#${path} is there already`)
     return true
   } catch (error) {
-    toast(`couldn't make #${path}: ${said(error)}`)
+    toast(`Couldn't make #${path}: ${said(error)}`)
     return false
   }
 }

@@ -1,15 +1,22 @@
 import { findBlocks } from './blocks.ts'
+import { leads } from './profiles.ts'
 const FENCED_CODE = /```[\s\S]*?```/g
 const INLINE_CODE = /`[^`\n]*`/g
 const NAME = '[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?'
-// `@ada` and `@julian/claude`; never part of an email or a longer token. A colon ends one when
-// it's punctuation (`@ada: can you look?`), and not when it joins it to more (`@slack:U0456`).
+// `@ada`, `@julian/claude`, and `@julian/claude/812`, a profile's name being a path; never part of
+// an email or a longer token. A colon ends one when it's punctuation (`@ada: can you look?`), and
+// not when it joins it to more (`@slack:U0456`).
 const MENTION = new RegExp(
-  `(?<![\\w@.-])@(${NAME}(?:/${NAME})?)(?!:\\S|[a-z0-9_/-]|\\.(?=[a-z0-9]))`,
+  `(?<![\\w@.-])@(${NAME}(?:/${NAME})*)(?!:\\S|[a-z0-9_/-]|\\.(?=[a-z0-9]))`,
   'gi',
 )
-// `@[slack:T0123:U0456]` names an exact actor.
-const EXACT = /(?<![\w@.-])@\[([^\]\s]+)\]/g
+// `@[slack:T0123:U0456]` names an exact actor. One left open (`@[slack:T0123`) names nobody and
+// matches too, with nothing in its second group: taken whole, a text of openers is read once, not
+// once for each of them.
+const EXACT = /(?<![\w@.-])@\[([^\]\s]+)(\]?)/g
+
+/** `prose` with each exact mention blanked out, so nothing inside one reads as a handle. */
+const withoutExact = (prose: string): string => prose.replace(EXACT, (match, _actor, closed) => (closed ? ' '.repeat(match.length) : match))
 
 /**
  * Blanks out code so mentions inside it never count. A block's fence is code whatever it's fenced
@@ -32,14 +39,14 @@ export function extractMentions(text: string): MentionToken[] {
   const found: { index: number; token: MentionToken; key: string }[] = []
   for (const match of prose.matchAll(EXACT)) {
     const actor = match[1]
-    if (actor !== undefined)
+    if (actor !== undefined && match[2])
       found.push({
         index: match.index,
         token: { kind: 'actor', actor },
         key: `actor:${actor}`,
       })
   }
-  for (const match of prose.replace(EXACT, (m) => ' '.repeat(m.length)).matchAll(MENTION)) {
+  for (const match of withoutExact(prose).matchAll(MENTION)) {
     const handle = match[1]?.toLowerCase()
     if (handle !== undefined)
       found.push({
@@ -77,9 +84,13 @@ export const meTerms = (me: { id: string; handle?: string | null | undefined }):
 /** What a `--mentions` filter matches: these terms, and any term under one of these prefixes. */
 export type MentionMatch = { terms: readonly string[]; prefixes: readonly string[] }
 
-/** Whether `text` mentions what a `--mentions` filter matches. */
+/**
+ * Whether `text` mentions what a `--mentions` filter matches. A term is under a prefix as an author is
+ * (`leads`): under a profile are only the profiles its name leads, so a platform user's ID is under
+ * none, whatever its sync key holds.
+ */
 export const mentionsIn = (text: string, match: MentionMatch): boolean =>
-  mentionTerms(text).some((term) => match.terms.includes(term) || match.prefixes.some((prefix) => term.startsWith(prefix)))
+  mentionTerms(text).some((term) => match.terms.includes(term) || match.prefixes.some((prefix) => leads(prefix, term)))
 
 /** Whether `text` mentions the caller, as `--mentions me` matches. */
 export const mentionsMe = (text: string, me: { id: string; handle: string }): boolean => mentionsIn(text, { terms: meTerms(me), prefixes: [] })
@@ -93,8 +104,8 @@ export function replaceMentions(text: string, replace: (token: MentionToken, wri
   const prose = proseOnly(text)
   const found: { index: number; length: number; token: MentionToken }[] = []
   for (const match of prose.matchAll(EXACT))
-    found.push({ index: match.index, length: match[0].length, token: { kind: 'actor', actor: match[1]! } })
-  for (const match of prose.replace(EXACT, (m) => ' '.repeat(m.length)).matchAll(MENTION))
+    if (match[2]) found.push({ index: match.index, length: match[0].length, token: { kind: 'actor', actor: match[1]! } })
+  for (const match of withoutExact(prose).matchAll(MENTION))
     found.push({ index: match.index, length: match[0].length, token: { kind: 'handle', handle: match[1]!.toLowerCase() } })
   let out = ''
   let at = 0

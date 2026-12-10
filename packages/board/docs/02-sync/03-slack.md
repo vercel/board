@@ -87,6 +87,10 @@ most once a minute, while the other channels sync.
 
 - **Messages, replies, edits, deletes, and reactions,** both ways. Slack's mrkdwn
   arrives as markdown, and the board's markdown posts back as Slack formatting.
+- **In Slack's order.** A thread's messages land in the order Slack sent them.
+  The board queues each event as it arrives and asks Slack who is in it
+  afterwards, so a message Slack is slow to describe isn't overtaken by a
+  quick reply.
 - **Who wrote it.** A person's message comes in under their Slack name, handle,
   and picture. An app that posts with no user of its own, as it answers a slash
   command or through an incoming webhook, is named as its message names it, then
@@ -112,7 +116,10 @@ most once a minute, while the other channels sync.
 - **Typing:** `team.typing('812', 'running tests…')`, or
   `vb typing 812 running tests…`, sets the thread's status in Slack, under the
   thread, until the app posts or about two minutes pass. The status is at most
-  50 characters; without one, Slack shows "Typing…".
+  50 characters; without one, Slack shows "Typing…". With a connector, a
+  status gets one try: when Slack refuses it or says to wait, its thread is
+  left out of the threads `typing` answers. An adapter of your own shows it
+  through its own client, with that client's retries.
 
 ## Messages post under their author's name
 

@@ -93,6 +93,8 @@ import type {
   ThreadQuery,
   ThreadsQuery,
   ThreadView,
+  TypingPage,
+  TypingQuery,
   TypingBody,
   UploadStartBody,
   UploadTicket,
@@ -137,7 +139,8 @@ export type Protocol = {
   /** The channel under its new path. 404 `channel_not_found` for no channel at `from`; 409 `channel_exists` for one at `to`. */
   renameChannel: { input: Input<typeof RenameChannelBody>; output: { channel: ChannelView } }
   /** Everyone, or with `id`, only those: a board that doesn't narrow by ID may answer everyone. */
-  actors: { input: Input<typeof ActorsQuery>; output: { actors: (Actor & Pick<ActorView, 'verified'>)[]; cursor: string } }
+  /** `next`: what `after` takes for the page after this one, or null at the last. A board from before pages answers none, and everyone at once. */
+  actors: { input: Input<typeof ActorsQuery>; output: { actors: (Actor & Pick<ActorView, 'verified'>)[]; cursor: string; next?: string | null } }
   /** One channel's messages across its threads, oldest first: the newest `limit`, or those after one of the channel's cursors. */
   channelMessages: { input: Input<typeof ChannelMessagesQuery>; output: MessagesPage }
   threads: { input: Input<typeof ThreadsQuery>; output: ThreadsPage }
@@ -226,8 +229,14 @@ export type Protocol = {
   ack: { input: Id & Input<typeof AckBody>; output: { ok: true } }
   /** Long-polls with `wait`. board() serves SSE from it, so a backend has one way to read events. */
   events: { input: Input<typeof EventsQuery>; output: EventsPage }
-  /** Typing in the platform threads the message's thread is synced to: needs `post` there. Answers the threads that took it. */
+  /**
+   * The caller is typing in the message's thread, for `lease` seconds from now or until it posts
+   * there: needs `post` there. It's shown in the platform threads the thread is synced to, and the
+   * answer is those that took it.
+   */
   typing: { input: Id & Input<typeof TypingBody>; output: { targets: string[] } }
+  /** Who's typing now where the caller reads. Long-polls with `wait`, from the list `after` names. */
+  listTyping: { input: Input<typeof TypingQuery>; output: TypingPage }
   /** A platform channel or thread, read with sync entry `key`'s app where that sync runs: needs `manage` everywhere. */
   readSource: { input: Key & Input<typeof SourceReadQuery>; output: SourceRead }
   /** Adds sync entry `key`'s app to a public channel, where that sync runs and opted in: needs `manage` everywhere. */

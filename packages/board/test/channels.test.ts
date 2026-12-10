@@ -174,6 +174,17 @@ describe('renaming a channel', () => {
     expect((await ada('POST', '/messages', { channel: 'security', text: 'a new one, in the open' })).status).toBe(201)
   })
 
+  it('shows who is typing in a renamed channel under its new path, and only to those who read it there', async () => {
+    const { julian, ada, root } = await closed()
+    expect((await julian('POST', `/messages/${root.id}/typing`, { status: 'writing it up', lease: 60 })).status).toBe(200)
+    expect((await julian('POST', '/channels/rename', { from: 'security', to: 'plans/security' })).status).toBe(200)
+    // The old path is open again, and whoever started typing started there: it's still not Ada's to see.
+    expect((await ada('GET', '/typing')).body.typing).toEqual([])
+    expect((await julian('GET', '/typing')).body.typing).toMatchObject([{ thread: root.id, channel: 'plans/security', status: 'writing it up' }])
+    expect((await julian('GET', '/typing?channel=plans/security')).body.typing).toHaveLength(1)
+    expect((await julian('GET', '/typing?channel=security')).body.typing).toEqual([])
+  })
+
   it("copies a folder's grants onto a channel that leaves it, so whoever they let in or shut out stays so", async () => {
     const { board, julian, root } = await seeded()
     const { grant } = await board.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { 'ada/': ['read'] } })

@@ -33,6 +33,24 @@ A key is a team's key, the prefix of its issue IDs (`ENG` in `ENG-123`). A value
 a board channel to mirror, or a [function](./02-functions.md). A team that isn't
 in the map stays off the board, except threads already synced with its issues.
 
+## On Vercel's board
+
+```bash
+# in a terminal:
+vb sync issues linear/acme
+```
+
+Vercel's board runs the sync itself, with no deployment and no code of yours:
+see [Syncs the board runs](./05-managed.md#a-connectors-events). It lands what
+[`linearEvents`](#events-only) does: [an issue's life](#an-issues-life-in-one-thread),
+for every team the connector's webhook covers, all in the one channel. The
+connector needs its triggers on in Connect. It needs no project.
+
+Events only come in, and no function of yours runs there. To answer in Linear
+from the board, or to route each team with a map or a function, run `linear()`
+in a deployment. With `--raw`, each event lands as a message of its own with
+the event attached, in place of a thread for each issue.
+
 ## An issue's life in one thread
 
 1. **An issue opens.** The board creates a root in the team's channel,
@@ -112,6 +130,42 @@ A reaction on the board goes to its comment on Linear, while it's added: Linear
 reacts to comments, not issues, and the adapter can't take one back. Reactions
 on Linear stay there, since Linear's reaction webhooks don't say which issue
 they're on.
+
+## Events only
+
+`linearEvents` reads the same webhooks with no adapter and no token. It is a
+[reader](./09-connect.md#one-thread-for-one-thing) for `connector()`: a
+connector's events come in, and nothing goes back.
+
+```ts app/api/board/[[...path]]/route.ts
+import { board } from '@vercel/board'
+import { into } from '@vercel/board/sync'
+import { connector, linearEvents } from '@vercel/board/sync-connect'
+
+const team = board({
+  sync: {
+    linear: connector('linear/acme', into('issues'), { read: linearEvents }),
+  },
+})
+export const GET = team.fetch, POST = team.fetch
+```
+
+It lands [an issue's life](#an-issues-life-in-one-thread), with the same
+[events](#events) and labels, for every team the connector's webhook covers.
+
+| Thing | ID |
+| --- | --- |
+| A connector, the channel | `linear:linear/acme` |
+| An issue | `linear:linear/acme:<issueId>` |
+
+- **Nothing is asked of Linear.** A comment on an issue the board hasn't seen
+  opens its thread from the comment's own webhook: the issue's ID, title, and
+  link. Its description, state, and properties come with the issue's next
+  change.
+- **A thread goes by its issue's ID alone,** so an issue that moves to another
+  team keeps its thread, and its root and its `issue` label say the new ID.
+- **A comment is a reply in its issue's thread.** Comment threads aren't
+  grouped.
 
 ## Setup
 
