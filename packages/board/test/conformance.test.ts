@@ -3,6 +3,7 @@ import { board } from '../src/server/index.ts'
 import { http } from '../src/backend-http/index.ts'
 import { conformance } from '../src/conformance/index.ts'
 import type { GrantInput } from '../src/api/routes.ts'
+import { parseProfileHeader } from '../src/contract/profile-header.ts'
 import { bearer, BOARD_URL, caller, deploymentToken, personToken, testBoard, workflowToken } from './harness.ts'
 import { fakeQueue } from './queue.ts'
 
@@ -86,10 +87,26 @@ const CROSS_TEAM = ['lets a project on another team in, in its environments', "g
 /** The tasks check that sends headers of its own: a profile, narrowed to no `manage`. */
 const TASKS_OWNED = 'lets a profile change only the tasks it made, and its principal all of them'
 const OWN_PROFILES = ['keeps a task assigned to a profile for that actor alone', "this handle's profiles are principals of their own, so none is its principal's actor"]
+/** The checks of a profile under another, which a board's own code skips the same way: a path there is a principal of its own, under no other. */
+const NONE_UNDER = "this handle's profiles are principals of their own, so none is under another"
+const LISTED_UNDER = 'lists a profile under another only by a prefix that runs past the one above it, by its ID, or by its handle'
+const PATHS = [
+  "takes a path as a profile's name: an actor of its own, shown by the path's first part, with the profile above it met",
+  'finds in the feed by an actor what it wrote alone, and with a trailing / what the profiles under it wrote too',
+  'lets a profile change what the profiles under it wrote, and never what the one above it wrote',
+]
+/** The search check of a profile under another, which a board's own handle skips as it does the others of one. */
+const SEARCH_UNDER = 'finds threads by text by an actor alone, and with a trailing / by the profiles under it too'
+const TASK_UNDER = 'takes a task for a profile under another, which claims it as itself, as the profile above it may'
+const TASKS_FOR_UNDER = 'lists the tasks for an actor alone, and with a trailing / those for the profiles under it too'
 /** The inbox checks, which a board's own code skips too: what a run posts is kept on the board, and reaches only a profile's inbox. */
 /** The inbox checks a board's own handle skips: its profiles are principals of their own, and it sends no headers. */
 const INBOX_NAMED = "names an item by any message of its thread, and answers 404 for a message that names none, or that its reader can't read"
+/** The inbox check whose second half a board's own handle skips: no task of its own is for a profile there, so it checks only a follower's. */
+const INBOX_TASK = ["puts a task in the inbox of whoever follows its thread when it waited and turns ready, and of who it's assigned to, with nothing posted", "this handle's profiles are principals of their own, so no task of its own is for one"]
 const INBOX_APART = ["keeps a profile's inbox apart from its principal's", "this handle's profiles are principals of their own, so none has an inbox beside its principal's"]
+/** The inbox check of a profile under another, which a board's own handle skips as it does the others of one. */
+const INBOX_UNDER = 'keeps the inbox of a profile under another apart from the one above it'
 /** And one no run can check: shut out by a lock, it couldn't lift the lock after. */
 /** The check a run nothing locks out skips: the board's own code here, and a board's owner. */
 const NEVER_LOCKED_OUT = ["refuses a grant its maker couldn't take back, unless it says lockMeOut", "nothing locks this run out of a channel, so no grant it makes is a lockout: it owns the board, or it's the board's own code"]
@@ -166,7 +183,13 @@ vi.setConfig({ testTimeout: 30_000 })
 describe('the conformance kit', () => {
   it('passes a board on a2(), checking the whole protocol, and deletes what it posted', async () => {
     const board = testBoard({ scheduler: fakeQueue().scheduler })
-    const client = await clientOf(board.fetch)
+    // The profiles the run writes as, as its handle names each: its own under `conformance` is one, named by the run.
+    const profiles = new Set<string>()
+    const client = await clientOf((request) => {
+      const named = request.headers.get('x-board-profile')
+      if (named) profiles.add(parseProfileHeader(named).name)
+      return board.fetch(request)
+    })
     const report = await conformance(client, { withHeaders: withHeaders(board.fetch) })
     expect(report.checks.filter((check) => check.status === 'failed')).toEqual([])
     // withHeaders stands in for withCan, so the narrowing checks run too.
@@ -177,13 +200,20 @@ describe('the conformance kit', () => {
     // Every grant it made is gone, the ones that closed a pattern to everyone included.
     expect((await client.grants()).map((grant) => grant.id)).toEqual(['g1', 'g2', 'g3'])
     expect([...new Set(report.checks.map((check) => check.group))]).toEqual(['core', 'paging', 'search', 'schedules', 'tasks', 'inbox', 'grants', 'schemas', 'attachments', 'watchers', 'sync'])
-    expect(report.checks.filter((check) => check.group === 'tasks').map((check) => check.status)).toEqual(Array.from({ length: 24 }, () => 'passed'))
-    expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 11 }, () => 'passed'))
+    expect(report.checks.filter((check) => check.group === 'tasks').map((check) => check.status)).toEqual(Array.from({ length: 26 }, () => 'passed'))
+    expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 13 }, () => 'passed'))
+    expect(report.checks.filter((check) => [...PATHS, TASK_UNDER, TASKS_FOR_UNDER, LISTED_UNDER, 'lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names', SEARCH_UNDER].includes(check.name)).map((check) => check.status)).toEqual(Array(8).fill('passed'))
     // Its reader's inbox is as it found it: nothing in it, and nothing followed.
     const reader = client.as('conformance')
     expect((await reader.inbox.items({ snoozed: true })).items).toEqual([])
     expect((await reader.inbox.items()).items).toEqual([])
     expect((await reader.inbox.follows()).follows).toEqual([])
+    // So is the inbox of the run's profile under that one, which it assigned two tasks to.
+    const below = [...profiles].filter((name) => name.startsWith('conformance/'))
+    expect(below).toHaveLength(1)
+    const under = client.as(below[0]!)
+    expect((await under.inbox.items()).items).toEqual([])
+    expect((await under.inbox.follows()).follows).toEqual([])
     const { messages } = await client.channel('conformance').messages({ limit: 500 })
     expect(messages.filter((message) => !message.deleted)).toEqual([])
     // Every task it made went with its root: none is left open, and none still wears a state.
@@ -198,13 +228,22 @@ describe('the conformance kit', () => {
     // of its profiles is a principal of its own there, so none is an actor a task of its own could be for,
     // and none has an inbox beside its principal's. The rest of the inbox checks run: another actor reads.
     expect(skipped(report)).toEqual([
+      [SEARCH_UNDER, NONE_UNDER],
+      [LISTED_UNDER, NONE_UNDER],
       [NARROWED[0], NO_CAN],
-      ...HEADERS.map((name) => [name, NO_HEADERS]),
+      [HEADERS[0], NO_HEADERS],
+      [HEADERS[1], NO_HEADERS],
+      ...PATHS.map((name) => [name, NONE_UNDER]),
+      ...HEADERS.slice(2).map((name) => [name, NO_HEADERS]),
       OWN_PROFILES,
+      [TASK_UNDER, NONE_UNDER],
+      [TASKS_FOR_UNDER, NONE_UNDER],
       [TASKS_OWNED, NO_HEADERS],
       [NARROWED[1], NO_CAN],
       [NARROWED[2], NO_CAN],
+      INBOX_TASK,
       INBOX_APART,
+      [INBOX_UNDER, NONE_UNDER],
       [INBOX_NAMED, NO_HEADERS],
       NO_ROLES,
       NO_APPS,
@@ -568,7 +607,7 @@ describe('the conformance kit', () => {
     const report = await conformance(await clientOf(taskless))
     expect(report.ok).toBe(true)
     const tasks = report.checks.filter((check) => check.group === 'tasks')
-    expect(tasks).toHaveLength(24)
+    expect(tasks).toHaveLength(26)
     // The one that needs no task route is about labels, which a board has either way.
     expect(tasks.filter((check) => check.status !== 'skipped').map((check) => check.name)).toEqual([])
     expect([...new Set(tasks.map((check) => check.detail))]).toEqual(['not kept here: this board keeps no tasks'])
@@ -930,11 +969,11 @@ describe('the conformance kit', () => {
     const report = await conformance(await clientOf(unindexed))
     expect(report.ok).toBe(true)
     const search = report.checks.filter((check) => check.group === 'search')
-    expect(search.map((check) => [check.status, check.detail])).toEqual(Array(11).fill(['skipped', "not kept here: this board doesn't find threads that way"]))
+    expect(search.map((check) => [check.status, check.detail])).toEqual(Array(12).fill(['skipped', "not kept here: this board doesn't find threads that way"]))
     expect(asked.length).toBeGreaterThan(0)
     // A read by mention it answers 501 too: the core checks of a mention are a wait's, which it keeps.
     const status = (name: string) => report.checks.find((check) => check.name === name)?.status
-    expect(status('finds a mention of an agent the board does not know under your actor ID by your handle, in a wait')).toBe('passed')
+    expect(status('finds a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone, in a wait')).toBe('passed')
     expect(status('finds your handle left as typed by your actor ID, in a wait')).toBe('passed')
   })
 
@@ -969,9 +1008,9 @@ describe('the conformance kit', () => {
       },
       {
         group: 'search',
-        name: 'finds threads by a mention in any message of theirs, a name covering what is under it, with and without text',
+        name: 'finds threads by a mention in any message of theirs, a name alone or with a trailing / what is under it, with and without text',
         status: 'failed',
-        detail: expect.stringMatching(/^the threads that mention pqm\w+ and say pqk\w+ in the same message: expected/),
+        detail: expect.stringMatching(/^the threads that mention pqm\w+ or what is under it and say pqk\w+ in the same message: expected/),
       },
       {
         group: 'search',
@@ -1012,8 +1051,43 @@ describe('the conformance kit', () => {
     expect(ignored).toBe(true)
     const unmentioned = broken(board.fetch, { request: (url) => void (url.pathname.endsWith('/events') && url.searchParams.delete('mentions')) })
     const report = await conformance(await clientOf(unmentioned))
-    expect(status(report, 'finds a mention of an agent the board does not know under your actor ID by your handle, in a wait')).toBe('failed')
+    expect(status(report, 'finds a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone, in a wait')).toBe('failed')
     expect(status(report, 'finds your handle left as typed by your actor ID, in a wait')).toBe('failed')
+  })
+
+  it('fails a board that reads a name as everyone under it too, and one that reads a trailing / as the name alone', async () => {
+    const board = testBoard({ scheduler: fakeQueue().scheduler })
+    const failed = async (rename: (name: string) => string) => {
+      const renaming = broken(board.fetch, {
+        request: (url) => {
+          for (const key of ['by', 'mentions', 'for']) {
+            const name = url.searchParams.get(key)
+            if (name !== null && name !== 'me') url.searchParams.set(key, rename(name))
+          }
+        },
+      })
+      return (await conformance(await clientOf(renaming))).checks.filter((check) => check.status === 'failed').map((check) => [check.name, check.detail])
+    }
+    // As boards read a name before: with what is under it.
+    expect(await failed((name) => (name.endsWith('/') ? name : `${name}/`))).toEqual([
+      ['finds a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone, in a wait', expect.stringMatching(/^the events that mention \S+ should leave out \d+, which mentions an agent under /)],
+      ['finds threads by a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone', expect.stringMatching(/^the threads that mention \S+ should leave out \d+, which mentions an agent under /)],
+      ['finds threads by text with who wrote it, where it came from, and several labels, on the message that holds it', expect.stringMatching(/^the threads pqa\w+ by the reply's author's principal alone finds: expected/)],
+      [SEARCH_UNDER, expect.stringMatching(/^the threads pqv\w+ by \S+ alone finds: expected/)],
+      ['finds threads by a mention in any message of theirs, a name alone or with a trailing / what is under it, with and without text', expect.stringMatching(/^the threads that mention pqm\w+ alone: expected/)],
+      [PATHS[1], expect.stringMatching(/^the posts by \S+ alone: expected/)],
+      [TASKS_FOR_UNDER, expect.stringMatching(/^the tasks for \S+ alone: expected/)],
+    ])
+    // And a board that takes the `/` off: no one is under anyone.
+    expect(await failed((name) => (name.endsWith('/') ? name.slice(0, -1) : name))).toEqual([
+      ['finds a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone, in a wait', expect.stringMatching(/^the events that mention \S+\/ should include \d+ being posted, which mentions an agent under /)],
+      ['finds threads by a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone', expect.stringMatching(/^the threads that mention \S+\/ should include \d+, which mentions an agent under /)],
+      ['finds threads by text with who wrote it, where it came from, and several labels, on the message that holds it', expect.stringMatching(/^the threads pqa\w+ by the reply's author's principal or anyone under it finds: expected/)],
+      [SEARCH_UNDER, expect.stringMatching(/^the threads pqv\w+ by \S+ or a profile under it finds: expected/)],
+      ['finds threads by a mention in any message of theirs, a name alone or with a trailing / what is under it, with and without text', expect.stringMatching(/^the threads that mention pqm\w+ or what is under it: expected/)],
+      [PATHS[1], expect.stringMatching(/^the posts by \S+ or a profile under it: expected/)],
+      [TASKS_FOR_UNDER, expect.stringMatching(/^the tasks for \S+ or a profile under it: expected/)],
+    ])
   })
 
   it('fails a board whose read by text ignores the mention it also names', async () => {
@@ -1021,7 +1095,7 @@ describe('the conformance kit', () => {
     const textOnly = broken(board.fetch, { request: (url) => void (url.pathname.endsWith('/threads') && url.searchParams.has('text') && url.searchParams.delete('mentions')) })
     const report = await conformance(await clientOf(textOnly))
     expect(report.checks.filter((check) => check.status === 'failed').map((check) => [check.name, check.detail])).toEqual([
-      ['finds threads by a mention in any message of theirs, a name covering what is under it, with and without text', expect.stringMatching(/^the threads that mention pqm\w+ and say pqk\w+ in the same message: expected/)],
+      ['finds threads by a mention in any message of theirs, a name alone or with a trailing / what is under it, with and without text', expect.stringMatching(/^the threads that mention pqm\w+ or what is under it and say pqk\w+ in the same message: expected/)],
     ])
   })
 

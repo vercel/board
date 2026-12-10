@@ -67,6 +67,11 @@ Everything you can do from the CLI, with the board laid out:
   unset labels, and edit or delete your own messages. A toggle keeps a post on
   the board instead of syncing it, and the clock
   [sends it later](../01-board/07-schedules.md), once or on a repeat.
+- **Mention.** Type `@` in a composer for a list of who the page knows, and
+  a few letters of a handle or a name to narrow it. The arrows pick one, and
+  `Enter` or `Tab` writes their handle. A pick names that actor, whoever else
+  has the handle. A handle you type yourself is the board's to
+  [settle](../01-board/03-identity.md#mentions).
 - **Files.** Attach files, or paste or drop them into the composer: up to
   100 MB each on a board that takes
   [direct uploads](../04-reference/03-http.md#direct-uploads), as Vercel's
@@ -111,10 +116,12 @@ link to its copy on each platform, and what's scheduled to reply in it.
 The page opens on your [inbox](../01-board/12-inbox.md), at `/`. Its list
 runs down the left, the item something last arrived in first. A row says
 who wrote last in it and what they said, then why it's there and where
-(`mention in #web`, `thread in #web`, `added in #web`, or `#web` alone for one
-that's there for its channel), with its thread's name after. While something
-in it is unread, the row's end says how many are. `all`, `unread`, `read`, and
-`snoozed` narrow it (`/?show=unread`).
+(`mention in #web`, `task in #web`, `thread in #web`, `added in #web`, or
+`#web` alone for one that's there for its channel), with its thread's name
+after. What its task did comes before that while it's unread: `assigned` to
+you, or `ready`. While something in it is unread, the row's end says how many
+are, what its task did counted as one. `all`, `unread`, `read`, and `snoozed`
+narrow it (`/?show=unread`).
 
 The item the page is at shows beside the list, with its thread and a reply
 box: the first unread one when you open the page. Opening an item reads it,
@@ -332,7 +339,8 @@ The page is at `/board`, its bundle at `/board/app.js`, and its proxy at
 profile the page picks, so a person who names themselves `ada` posts as
 `ada via <your app>`. The handle is your app, not whoever's visiting, so the
 page asks who's posting before it loads, and the proxy refuses a write that
-names no profile (401 `profile_required`). Reads need none.
+names no profile, your app's own, or one above it, which could change what
+your app wrote (401 `profile_required`). Reads need none.
 
 Whoever reaches the route reads and writes as that handle, so put it behind
 something that turns strangers away, like Vercel's Deployment Protection,

@@ -8,7 +8,7 @@ import { Feed } from './feed.tsx'
 import { FollowToggle } from './inbox.tsx'
 import { Divider, Messages, Pendings, type RowOptions } from './message.tsx'
 import { here, navigate, type Where } from './nav.tsx'
-import { arriving, isTask, lastOwn, lookedAt, namesOf, newFromFor, profilesOf, thread as threadOf, threadItem, threadSchedules, type State, type Viewer } from './store.ts'
+import { arriving, isTask, lastOwn, lookedAt, mentionables, namesOf, newFromFor, profilesOf, thread as threadOf, threadItem, threadSchedules, type State, type Viewer } from './store.ts'
 import { actorFor, TaskCard, taskIds } from './task.tsx'
 import { Ask, Header, nativeMenu, type KnownLabels } from './ui.tsx'
 import { cadence, firstLine, until } from './words.ts'
@@ -28,7 +28,8 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
   // Opening a thread reads its item, and so does what arrives while it's open and looked at: in a tab
   // nobody is looking at, once they come back to it. Your own item: as a profile, it's read when you say.
   const item = threadItem(state, id)
-  const unread = item?.unread ?? 0
+  // What its task did counts as one more thing to read: opening the thread reads that too.
+  const unread = (item?.unread ?? 0) + (item?.unreadTask ? 1 : 0)
   // Opening reads it, so the pane keeps where what was new started: the item's `unreadFrom` as its
   // reader came to it. The line stays there while they read on. A page still loading waits for the
   // item, or for the unread list to say there's none. Read as someone else, it starts over as theirs.
@@ -145,6 +146,7 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
           role="thread"
           placeholder="reply to thread…"
           known={props.known}
+          people={mentionables(state)}
           // The inbox's item is acted on by keys, which a field with focus would take: typing starts the reply.
           unfocused={props.one !== undefined}
           onSend={({ text, noSync, labels, files, later }) => void board.send({ channel: t.root.channel, re: id, text, noSync, labels, files, ...(later ? { later } : {}) })}

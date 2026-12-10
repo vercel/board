@@ -6,7 +6,7 @@ import { Feed } from './feed.tsx'
 import { FilterChips, FilterControls, type Filters } from './filters.tsx'
 import { Messages, Pendings, type RowOptions } from './message.tsx'
 import { Link, useTypeToFocus } from './nav.tsx'
-import { filtering, lastOwn, matches, recent, type State } from './store.ts'
+import { filtering, lastOwn, matches, mentionables, recent, type State } from './store.ts'
 import { Header, type KnownLabels } from './ui.tsx'
 
 /** The latest across every channel, or of what the page has loaded where the board can't say. */
@@ -55,6 +55,7 @@ export function Activity(props: { state: State; options: RowOptions; known: Know
         role="main"
         placeholder="start a thread…"
         known={known}
+        people={mentionables(state)}
         channels={Object.keys(state.channels).sort()}
         tasks={{ state }}
         onSend={({ text, noSync, channel, labels, files, task, later }) => void board.send({ channel, re: null, text, noSync, labels, files, ...(task ? { task } : {}), ...(later ? { later } : {}) })}

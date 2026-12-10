@@ -92,6 +92,30 @@ describe("opening an item of the inspector's inbox", () => {
     // One that's snoozed is in its own list, open or not, and the other lists take nothing from what's open.
     expect(unread({ thread: 'msg_d', message: null })).toEqual(['msg_b'])
     expect(store.inboxRows(state, 'read', now, { thread: 'msg_b', message: null }).map((row) => row.thread)).toEqual(['msg_a', 'msg_c'])
+    // One whose task did something its reader hasn't seen is unread, with no message new in it.
+    const tasked = made('msg_e', 0, '11:58', { unreadTask: 'ready' })
+    const with_ = { ...state, inbox: { ...state.inbox, items: { ...state.inbox.items, [store.itemKey(tasked)]: tasked } } }
+    expect(store.inboxRows(with_, 'unread', now).map((row) => row.thread)).toEqual(['msg_b', 'msg_e'])
+    expect(store.inboxRows(with_, 'read', now).map((row) => row.thread)).toEqual(['msg_a', 'msg_c'])
+  })
+
+  it("unread for what its task did alone, it's kept unread with nothing written, and opening it reads that", async () => {
+    // A task that waits on another, in a thread its reader follows: nothing is written to them when it turns ready.
+    const { task: first } = await grace.tasks.create('dev', { text: 'a task to do first' })
+    const { task: root } = await grace.tasks.create('dev', { text: 'a task that waits for it', needs: [first.id] })
+    await elsewhere.inbox.follow({ thread: root.id })
+    await (await grace.tasks.claim(first.id, { lease: 60 })).complete()
+    await vi.waitFor(() => expect(item(root.id)?.unreadTask).toBe('ready'))
+    expect(held(root.id)).toBe(0)
+    answered.length = 0
+    // Nothing read it, and it's unread as it is: keeping it so asks the board nothing.
+    await page.keepUnread(root.id, root.id)
+    expect(answered).toEqual([])
+    expect(item(root.id)).toMatchObject({ unread: 0, unreadTask: 'ready' })
+    // Opening reads what the task did, as it reads a message.
+    expect(await page.readOpened(root.id)).toBe(true)
+    await vi.waitFor(() => expect(item(root.id)?.unreadTask ?? null).toBe(null))
+    expect((await elsewhere.inbox.items()).items.find((one) => one.thread === root.id)).toMatchObject({ unread: 0, unreadTask: null })
   })
 
   it('reads it on the board, and puts it back to unread from where it was new when its reader keeps it', async () => {

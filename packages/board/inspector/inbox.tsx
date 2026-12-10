@@ -1,10 +1,10 @@
-import { AtSign, Bell, BellRing, Ellipsis, MessageSquare, Plus } from 'lucide-react'
+import { AtSign, Bell, BellRing, CircleDot, Ellipsis, MessageSquare, Plus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { InboxItemView } from '@vercel/board'
 import * as board from './board.ts'
 import { Avatar } from './message.tsx'
 import { Ago, here, Link, navigate, useTypeToFocus, type Where } from './nav.tsx'
-import { followKey, inboxRows, itemId, itemKind, itemNamed, itemShows, namesOf, nextUnread, snoozedAt, unreadIn, type InboxList, type State } from './store.ts'
+import { followKey, inboxRows, itemId, itemKind, itemNamed, itemNews, itemShows, itemUnread, namesOf, nextUnread, snoozedAt, unreadIn, type InboxList, type State } from './store.ts'
 import { ContextMenuArea, Header, Menu, MenuItem, MenuSeparator, nativeMenu } from './ui.tsx'
 import { authorName, firstLine, flat, unmarked, until, withNames } from './words.ts'
 
@@ -23,9 +23,9 @@ const EMPTY: Record<InboxList, string> = {
 }
 
 /** Why an item is here, as the word its row says before where it is. One that's there for its channel is told by the channel alone. */
-const KINDS = { mention: 'mention', thread: 'thread', added: 'added', channel: null } as const
+const KINDS = { mention: 'mention', task: 'task', thread: 'thread', added: 'added', channel: null } as const
 /** And the mark before that word. */
-const MARKS = { mention: AtSign, thread: MessageSquare, added: Plus, channel: null } as const
+const MARKS = { mention: AtSign, task: CircleDot, thread: MessageSquare, added: Plus, channel: null } as const
 
 /** When a snooze ends, by what it's called: a time from `now`, in this browser's zone. */
 export const LATER: [string, (now: Date) => Date][] = [
@@ -64,13 +64,14 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
   if (item && (shown.current === null || itemId(shown.current) !== itemId(item))) shown.current = item
   if (!item) shown.current = null
   // Opened from the unread ones, it's read, and stays among them while it's open.
-  const rows = inboxRows(state, list, now, shown.current !== null && shown.current.unread > 0 ? shown.current : null)
+  const rows = inboxRows(state, list, now, shown.current !== null && itemUnread(shown.current) ? shown.current : null)
 
   // What's open beside the list is read: as it's opened, and as more arrives in it while it's
   // looked at. In a tab nobody is looking at, once they come back to it. Not one its reader just
   // asked to keep unread: that one waits until it's opened again.
   const openId = item ? itemId(item) : null
-  const openUnread = item?.unread ?? 0
+  // What its task did is one more thing to read, as in a thread opened in its channel.
+  const openUnread = item ? item.unread + (item.unreadTask ? 1 : 0) : 0
   const kept = useRef<string | null>(null)
   if (kept.current !== openId) kept.current = null
   useEffect(() => {
@@ -217,8 +218,8 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
           </div>
           <div className="inbox-at">
             {item ? (
-              // As its reader came to it: how much was new, and where that starts, stay while it's open.
-              props.thread(shown.current ?? item, [...item.reasons, ...((shown.current ?? item).unread > 0 ? [`${(shown.current ?? item).unread} new`] : [])].join(' · '))
+              // As its reader came to it: what was new, and where that starts, stay while it's open.
+              props.thread(shown.current ?? item, [...item.reasons, ...itemNews(shown.current ?? item)].join(' · '))
             ) : asked === END ? (
               <div className="inbox-end">
                 <p>{left === 0 ? 'nothing unread' : `${left} still unread`}</p>
@@ -252,7 +253,9 @@ export function InboxRow({ item, state, names, now, open, unread: markUnread }: 
   const kind = itemKind(item)
   const Mark = kind ? MARKS[kind] : null
   const id = itemId(item)
-  const unread = item.unread > 0
+  const unread = itemUnread(item)
+  // How many things are unread in it: its messages, and what its task did as one more.
+  const news = item.unread + (item.unreadTask ? 1 : 0)
   const snoozed = snoozedAt(item, now)
   const followed = state.inbox.follows?.[followKey({ thread: item.thread })]
   const go = () => navigate(at(item))
@@ -300,11 +303,11 @@ export function InboxRow({ item, state, names, now, open, unread: markUnread }: 
             <Ago iso={item.at} />
           </span>
           <span className="inbox-said">{says(said, flat)}</span>
-          <span className="inbox-kind" title={item.reasons.join(' · ')}>
+          <span className="inbox-kind" title={[...item.reasons, ...itemNews(item)].join(' · ')}>
             {Mark ? <Mark size={13} strokeWidth={1.75} /> : null}
             <span className="inbox-where">
               {/* A snoozed one says when it's back in place of why it's there: its mark still says that. */}
-              {snoozed ? `back ${until(item.snoozed!, now)} · ` : kind && KINDS[kind] ? `${KINDS[kind]} in ` : ''}
+              {snoozed ? `back ${until(item.snoozed!, now)} · ` : `${item.unreadTask ? `${item.unreadTask} · ` : ''}${kind && KINDS[kind] ? `${KINDS[kind]} in ` : ''}`}
               <b>#{item.first.channel}</b>
               {said.id === first.id ? null : ` · ${says(first, (written) => unmarked(firstLine(written)))}`}
             </span>
@@ -313,8 +316,8 @@ export function InboxRow({ item, state, names, now, open, unread: markUnread }: 
         {/* How many are unread, until the pointer is on the row: then what's done with it. */}
         <span className="inbox-mark">
           {unread ? (
-            <i className="count" role="status" aria-label={`${item.unread} unread`}>
-              {item.unread > 99 ? '99+' : item.unread}
+            <i className="count" role="status" aria-label={`${news} unread`}>
+              {news > 99 ? '99+' : news}
             </i>
           ) : null}
           <Menu trigger={<Ellipsis size={15} strokeWidth={1.75} />} title="more">
