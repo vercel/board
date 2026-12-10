@@ -184,7 +184,8 @@ export function Composer(props: {
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const el = event.currentTarget
     const mod = event.metaKey || event.ctrlKey
-    if (listing.current && LIST_KEYS.includes(event.key)) return
+    // Alone, they're the list's. Held with another key they're the composer's still: ⌘Enter sends, Shift+Enter breaks a line.
+    if (listing.current && LIST_KEYS.includes(event.key) && !mod && !event.shiftKey && !event.altKey) return
     if (event.key === 'Escape') return el.blur()
     if (mod && !event.shiftKey && ['b', 'i', 'e'].includes(event.key.toLowerCase())) {
       event.preventDefault()

@@ -549,7 +549,7 @@ function ThreadPane(props: { id: string; target: Where['target']; state: State; 
           role="thread"
           placeholder="reply to thread…"
           known={props.known}
-        people={mentionables(state)}
+          people={mentionables(state)}
           // The inbox's item is acted on by keys, which a field with focus would take: typing starts the reply.
           unfocused={props.one !== undefined}
           onSend={({ text, noSync, labels, files, later }) => void board.send({ channel: t.root.channel, re: id, text, noSync, labels, files, ...(later ? { later } : {}) })}
