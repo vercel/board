@@ -1,8 +1,8 @@
-import type { MessageView } from '@vercel/board'
+import type { InboxItemView, MessageView } from '@vercel/board'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChannelView, Me } from '../src/api/routes.ts'
-import { initialState, threadsHeld, type State } from '../inspector/store.ts'
+import { initialState, itemKey, threadsHeld, type State } from '../inspector/store.ts'
 import { unmarked } from '../inspector/words.ts'
 
 // What the inspector's sidebar lists under a channel: its latest threads, from what the page
@@ -58,6 +58,17 @@ describe("a channel's threads in the sidebar", () => {
       const html = renderToStaticMarkup(<Sidebar state={state} current={{ view: 'channel', channel: 'web' }} onCollapse={() => {}} onJump={() => {}} />)
       return [...html.matchAll(/<(?:a|div)[^>]*class="(?:item channel|item thread)[^"]*"[^>]*>.*?<span class="name">([^<]+)/g)].map(([tag, name]) => `${/aria-current|data-current/.test(tag!.slice(0, tag!.indexOf('<span'))) ? '>' : ' '}${tag!.includes('item thread') ? '  ' : ''}${name}`)
     }
+    // A thread is drawn unread while its item in the inbox is: for a message that arrived, or for what its task did alone.
+    const unread = (items: (Partial<InboxItemView> & { thread: string })[]) => {
+      const of = (one: Partial<InboxItemView> & { thread: string }): InboxItemView => {
+        const root = state.messages[one.thread]!
+        return { reader: me.actor, message: null, first: root, last: root, unread: 0, unreadFrom: null, unreadTask: null, reasons: ['thread'], snoozed: null, at: root.createdAt, version: 1, ...one }
+      }
+      const held = Object.fromEntries(items.map(of).map((one) => [itemKey(one), one]))
+      const html = renderToStaticMarkup(<Sidebar state={{ ...state, inbox: { ...state.inbox, items: held } }} current={{ view: 'channel', channel: 'web' }} onCollapse={() => {}} onJump={() => {}} />)
+      return [...html.matchAll(/class="item thread unread"[^>]*>.*?<span class="name">([^<]+)/g)].map(([, name]) => name)
+    }
+    expect(unread([{ thread: 'old' }, { thread: 'newer', unread: 2 }, { thread: 'other', unreadTask: 'ready' }])).toEqual(['other', 'lighthouse dropped'])
     // The thread that's open is lit, under its channel, and the channel isn't.
     expect(lines()).toEqual([' #docs', '   other', ' #web', '   lighthouse dropped', '>  The og image is cropped'])
     // Folded away, the channel says where the reader is.
