@@ -4216,7 +4216,8 @@ describe('vercel()', () => {
     })
     expect(api.registrations.get('vercel:project:prj_pong:production')?.watch).toEqual({
       pinged: { filter: { channelIds: ['general'], mentions: { terms: ['ada', 'vercel:user:u_ada'], prefixes: ['ada/', 'vercel:user:u_ada+'] } } },
-      agent: { filter: { mentions: { terms: ['vercel:user:u_ada+claude'], prefixes: ['vercel:user:u_ada+claude+'] } } },
+      // Under an agent are its sessions (`…+claude/812`).
+      agent: { filter: { mentions: { terms: ['vercel:user:u_ada+claude'], prefixes: ['vercel:user:u_ada+claude/'] } } },
       // A handle no one has yet is matched as typed, which is how a message that names it keeps it.
       nobody: { filter: { mentions: { terms: ['ghost'], prefixes: ['ghost/'] } } },
     })
