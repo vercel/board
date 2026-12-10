@@ -21,6 +21,7 @@ const item = (first: MessageView, last: MessageView, more: Partial<InboxItemView
   last,
   unread: 0,
   unreadFrom: null,
+  unreadTask: null,
   reasons: ['thread'],
   snoozed: null,
   at: last.createdAt,
@@ -29,8 +30,10 @@ const item = (first: MessageView, last: MessageView, more: Partial<InboxItemView
 })
 
 describe("a row of the inspector's inbox", () => {
-  it('names one reason its item is there: a mention first, then one you added, a thread you follow, and its channel last', () => {
+  it('names one reason its item is there: a mention first, then its task, one you added, a thread you follow, and its channel last', () => {
     expect(itemKind({ reasons: ['channel', 'thread', 'mention'] })).toBe('mention')
+    expect(itemKind({ reasons: ['task', 'mention'] })).toBe('mention')
+    expect(itemKind({ reasons: ['added', 'thread', 'task'] })).toBe('task')
     expect(itemKind({ reasons: ['thread', 'added'] })).toBe('added')
     expect(itemKind({ reasons: ['channel', 'thread'] })).toBe('thread')
     expect(itemKind({ reasons: ['channel'] })).toBe('channel')
@@ -78,6 +81,10 @@ describe("a row of the inspector's inbox", () => {
     expect(row(item(start, start))).toEqual({ who: 'Ada Lovelace', said: 'The og image is cropped at 390px', where: 'thread in #web', unread: null, lit: false })
     // One that's there for its channel is told by the channel alone, and a count past two digits is cut.
     expect(row(item(start, start, { reasons: ['channel'], unread: 120 }))).toMatchObject({ where: '#web', unread: '99+' })
+    // One that's there for its task says so, and what the task did while that's unread: it counts as one more thing to read.
+    expect(row(item(start, start, { reasons: ['task'] }))).toMatchObject({ where: 'task in #web', unread: null, lit: false })
+    expect(row(item(start, start, { reasons: ['task'], unreadTask: 'assigned' }))).toMatchObject({ where: 'assigned · task in #web', unread: '1', lit: true })
+    expect(row(item(start, reply, { reasons: ['mention', 'task'], unreadTask: 'ready', unread: 2, unreadFrom: 'grace-2' }))).toMatchObject({ where: 'ready · mention in #web · The og image is cropped', unread: '3', lit: true })
     // A snoozed one says when it's back, where it would say why.
     expect(row(item(start, start, { reasons: ['added'], snoozed: '2026-12-08T15:00:00.000Z' })).where).toBe('back in 3h · #web')
     // A message that says nothing is told by its files, and a removed one says so.

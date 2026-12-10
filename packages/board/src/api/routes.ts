@@ -99,12 +99,28 @@ export const ChannelsQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(CHANNELS_LIMIT_MAX).optional(),
 })
 
-/** How many actors one read of them by ID names at most. */
+/** How many actors one read of them names at most, by ID or by handle. */
 export const ACTORS_BY_ID_MAX = 100
 
-/** The board's actors, or with `id`, only the ones it names: someone it doesn't have is left out. */
+/** How many actors a list answers without a `limit`, and with one at most: as for channels. */
+export const ACTORS_LIMIT_DEFAULT = 100
+export const ACTORS_LIMIT_MAX = 500
+/** How long a page's `next` is at most: as long as a cursor of Vercel's API, which one can be. */
+export const ACTORS_AFTER_MAX = 4096
+
+/**
+ * A page of the board's actors, by handle: those whose handle starts with `prefix`, `limit` of them,
+ * after a page's `next`. A profile under another (`julian/claude/812`) is listed only by a prefix
+ * that runs past the profile above it (`julian/claude/`), so a list with no prefix stops at the
+ * profiles directly under a principal. With `id` or `handle`, only the ones they name, at any
+ * depth: by ID, or by a handle in full, in any case. Someone the board doesn't have is left out.
+ */
 export const ActorsQuery = z.strictObject({
   id: repeated.pipe(z.array(z.string().min(1).max(300)).min(1).max(ACTORS_BY_ID_MAX)).optional(),
+  handle: repeated.pipe(z.array(z.string().min(1).max(300)).min(1).max(ACTORS_BY_ID_MAX)).optional(),
+  prefix: z.string().min(1).max(300).optional(),
+  after: z.string().min(1).max(ACTORS_AFTER_MAX).optional(),
+  limit: z.coerce.number().int().min(1).max(ACTORS_LIMIT_MAX).optional(),
 })
 
 /**
@@ -1238,6 +1254,10 @@ export type LeasedSourceEvent = {
 export type ChannelView = { path: string } & Partial<Omit<Channel, 'path'>>
 /** A page of channels. `next` reads the page after it, as `after`: null when this is the last. `cursor` is where the board is now. */
 export type ChannelsPage = { channels: ChannelView[]; cursor: string; next: string | null }
+/** An actor as `GET /actors` lists them. */
+export type ListedActor = Actor & Pick<ActorView, 'verified'>
+/** A page of actors, by handle. `next` reads the page after it, as `after`: null when this is the last. `cursor` is where the board is now. */
+export type ActorsPage = { actors: ListedActor[]; cursor: string; next: string | null }
 export type MessagesPage = { messages: MessageView[]; cursor: string }
 /**
  * Where a message's thread is synced: each target, the platform thread it is there, and this
@@ -1330,8 +1350,11 @@ export type SourceJoin = {
   joined: boolean
 }
 
-/** Why an item is in an inbox: its thread mentioned the reader, is in a channel they follow, is one they follow, or they added it. */
-export type InboxReason = 'mention' | 'channel' | 'thread' | 'added'
+/** Why an item is in an inbox: its thread mentioned the reader, its task is assigned to them, it's in a channel they follow, is one they follow, or they added it. */
+export type InboxReason = 'mention' | 'task' | 'channel' | 'thread' | 'added'
+
+/** What a thread's task did that reached a reader: it was `assigned` to them, made for them or given to them later, or it waited and turned `ready`. */
+export type InboxTaskNews = 'assigned' | 'ready'
 
 /**
  * One item of an inbox: a thread, however many of its messages arrived, or one message its reader
@@ -1350,8 +1373,14 @@ export type InboxItemView = {
   last: MessageView
   /** How many of the messages that arrived in it its reader hasn't read. */
   unread: number
-  /** The first of them, by its ID: where what's new starts in its thread. Null when nothing is unread. */
+  /** The first of them, by its ID: where what's new starts in its thread. Null when no message is unread. */
   unreadFrom: string | null
+  /**
+   * What its task last did that reached its reader and that they haven't read: null when nothing
+   * has, and once they read the item. An item with it is unread, whatever `unread` counts: `first`
+   * has the task as it is now.
+   */
+  unreadTask: InboxTaskNews | null
   reasons: InboxReason[]
   /** Until when it's snoozed: null for one that isn't. */
   snoozed: string | null
@@ -1372,8 +1401,8 @@ export type InboxItemView = {
 export type InboxPage = { items: InboxItemView[]; cursor: string; older: string | null; unread: number }
 
 /**
- * What last happened to an item: a message `arrived` in it, its reader `added` it, read it
- * (`read`), made it `unread`, or `snoozed` it, or a snooze ended and it `woke`.
+ * What last happened to an item: a message or its task's news `arrived` in it, its reader `added`
+ * it, read it (`read`), made it `unread`, or `snoozed` it, or a snooze ended and it `woke`.
  */
 export type InboxChange = 'arrived' | 'added' | 'read' | 'unread' | 'snoozed' | 'woke'
 

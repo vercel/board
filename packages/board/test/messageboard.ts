@@ -4,7 +4,7 @@
 // or another issuer's caller, `oidc:gitlab.com:project_path:acme/api`.
 import { createHash, randomUUID } from 'node:crypto'
 import { fakeGrants, GrantRefused, type Role, type Who } from './messageboard-grants.ts'
-import { importedHandle, userIdOf } from '../src/contract/profiles.ts'
+import { actorAbove, importedHandle, isOrUnder, nameOrUnder, profileShownName, userIdOf } from '../src/contract/profiles.ts'
 import { parseProfileHeader } from '../src/contract/profile-header.ts'
 import { compileAccess, parseCan } from '../src/server/access.ts'
 import { findBlocks } from '../src/contract/blocks.ts'
@@ -198,8 +198,17 @@ const principalId = (p: Principal) =>
             ? `oidc:${issuerName(p.issuer)}:${p.subject}`
             : `vercel:project:${p.projectId}:${p.environment}`
 const samePrincipal = (a: Principal, b: Principal) => principalId(a) === principalId(b)
-/** Whether `actor` may change what `by` wrote: its principal did, and as its profile when it writes as one. */
-const owns = (actor: Actor, by: Actor) => samePrincipal(by.principal, actor.principal) && (!actor.profile || by.id === actor.id)
+/**
+ * Whether a filter's `name` names an actor, as the API reads one: an ID is that actor alone, and with a
+ * trailing `/`, everyone under it too (a principal's every actor, a profile's every profile).
+ */
+const namesActor = (name: string, id: string): boolean => {
+  const { name: above, under } = nameOrUnder(name)
+  return id === above || (under && isOrUnder(above, id))
+}
+
+/** Whether `actor` may change what `by` wrote: its principal did, and when it writes as a profile, as that one or as one above it. */
+const owns = (actor: Actor, by: Actor) => samePrincipal(by.principal, actor.principal) && (!actor.profile || isOrUnder(actor.id, by.id))
 
 /**
  * Who a request is: its bearer names a principal, or is a credential `tokens` maps to one. Its
@@ -286,13 +295,13 @@ function viewOf(names: Pick<Shared, 'accounts' | 'directory' | 'projectIdHandles
   // A workflow by its repository, or its token's subject, cut to fit a handle.
   if (p.type === 'github' || p.type === 'oidc') {
     const handle = p.type === 'github' ? p.repository : p.subject.slice(0, 128)
-    return actor.profile ? { id: actor.id, kind: 'agent', handle: `${handle}/${actor.profile.name.toLowerCase()}`, name: actor.profile.name } : { id: actor.id, kind: 'workflow', handle }
+    return actor.profile ? { id: actor.id, kind: 'agent', handle: `${handle}/${actor.profile.name.toLowerCase()}`, name: profileShownName(actor.profile.name) } : { id: actor.id, kind: 'workflow', handle }
   }
   const account = p.type === 'user' ? names.accounts[p.userId] : undefined
   const project = p.type === 'project' && !names.projectIdHandles ? names.directory.projects[p.projectId] : undefined
   const base = p.type === 'user' ? (account?.username ?? p.userId) : p.type === 'app' ? p.clientId : (project ?? `project:${p.projectId}:${p.environment}`)
   if (actor.profile?.platform) return { id: actor.id, kind: 'external', handle: actor.profile.platform.userId, platform: actor.profile.platform.platform }
-  if (actor.profile) return { id: actor.id, kind: 'agent', handle: `${base}/${actor.profile.name.toLowerCase()}`, name: actor.profile.name, ...(actor.profile.avatar ? { avatar: actor.profile.avatar } : {}) }
+  if (actor.profile) return { id: actor.id, kind: 'agent', handle: `${base}/${actor.profile.name.toLowerCase()}`, name: profileShownName(actor.profile.name), ...(actor.profile.avatar ? { avatar: actor.profile.avatar } : {}) }
   if (p.type === 'user') return { id: actor.id, kind: 'person', handle: base, ...(account ? { name: account.name } : {}) }
   return { id: actor.id, kind: p.type === 'app' ? 'app' : 'deployment', handle: base }
 }
@@ -348,6 +357,7 @@ type Shared = {
   inlineTaskMessages: boolean
   channelNames: boolean
   inlineActors: boolean
+  mentionNames: boolean
   threadsLimit: boolean
   /** How many reads of a channel's feed it took: one it refused for a parameter isn't one. */
   feedReads: number
@@ -425,7 +435,7 @@ function fakeBoard(shared: Shared, boardId: string) {
   const wakes = new Map<string, number>()
   const actors = new Map<string, ActorView>()
   const attachments = new Map<string, Attachment>()
-  type Filter = { channelIds?: string[]; channelTree?: string; threadId?: string; authors?: string[]; text?: string; labels?: { key: string; values?: string[] }[] }
+  type Filter = { channelIds?: string[]; channelTree?: string; threadId?: string; authors?: string[]; text?: string; mentions?: { terms?: string[]; prefixes?: string[] }; labels?: { key: string; values?: string[] }[] }
   type Registration = { owner: string; path?: string; branch?: string; watch: Record<string, { filter: Filter }>; sync: { key: string; platform: string }[]; hash: string }
   type Match = { id: string; watcher: string; threadId: string; change: Change; lease?: string; leaseUntil?: number; retryAt?: number; attempts: number }
   /** By principal, as the API keeps them: one each. */
@@ -434,6 +444,8 @@ function fakeBoard(shared: Shared, boardId: string) {
   const schedules = new Map<string, Schedule>()
   /** The syncs the API runs itself, by ID, and each by the operation that made it, which a retry names again. */
   const managedSyncs = new Map<string, ManagedSync>()
+  /** Each time the API was asked to show typing, and where it did. */
+  const typed: { message: string; by: string; status?: string; targets: string[] }[] = []
   const managedSyncOperations = new Map<string, string>()
   /**
    * Sync, as Vercel's API keeps it: each key's owner, platform IDs to the board's, copies, bindings, and inboxes, all
@@ -460,7 +472,14 @@ function fakeBoard(shared: Shared, boardId: string) {
   const seen = (actor: Actor) => {
     // A platform user is named by what its sync last said of them.
     if (actor.principal.type === 'external' || actor.profile?.platform) return
-    actors.set(actor.id, { ...viewOf(shared, actor), lastSeenAt: now() })
+    const view = viewOf(shared, actor)
+    // The profiles above one that writes are met as it shows, by the same name, with no avatar: one the board has keeps its row.
+    let handle = view.handle
+    for (let above = actorAbove(actor.id); above !== null; above = actorAbove(above)) {
+      handle = handle.slice(0, handle.lastIndexOf('/'))
+      if (!actors.has(above)) actors.set(above, { id: above, kind: 'agent', handle, ...(view.name ? { name: view.name } : {}), lastSeenAt: now() })
+    }
+    actors.set(actor.id, { ...view, lastSeenAt: now() })
   }
 
   /** A channel's feed position, as the API's `c1.` cursor carries it: shared by its messages and its events. */
@@ -645,8 +664,9 @@ function fakeBoard(shared: Shared, boardId: string) {
       (filter.channelIds === undefined && filter.channelTree === undefined ? true : (filter.channelIds?.includes(channel.id) ?? false) ||
         (filter.channelTree !== undefined && (channel.name === filter.channelTree || channel.name.startsWith(`${filter.channelTree}/`)))) &&
       (filter.threadId === undefined || filter.threadId === message.threadId) &&
-      (filter.authors === undefined || filter.authors.includes(message.createdBy.id) || filter.authors.includes(principalId(message.createdBy.principal))) &&
+      (filter.authors === undefined || filter.authors.some((name) => namesActor(name, message.createdBy.id))) &&
       (filter.text === undefined || matchesText(message.text, filter.text)) &&
+      (filter.mentions === undefined || mentionsIn(message.text, { terms: filter.mentions.terms ?? [], prefixes: filter.mentions.prefixes ?? [] })) &&
       [after, before].some((root) => (filter.labels ?? []).every((label) => hasLabel(message.labels, label) || hasLabel(root, label)))
     // A sync gets every message change on the board as a match of its watcher `@sync`, and no task's.
     if (!ofTask)
@@ -779,10 +799,27 @@ function fakeBoard(shared: Shared, boardId: string) {
   }
 
   // ── Readers' inboxes, as Vercel's API keeps them: one for each actor, a principal's own and each of its profiles', with its own order. ──
-  type InboxItem = { actor: string; threadId: string; messageId?: string; reasons: string[]; read: number; unread: number[]; snoozedUntil?: number; at: number; order: number; version: number; change: string; came?: { sequence: number; change: string } }
+  type InboxItem = {
+    actor: string
+    threadId: string
+    messageId?: string
+    reasons: string[]
+    read: number
+    unread: number[]
+    /** What its task last did that reached its reader, and the thread's newest message then: read by all of the thread, or by a message written after it. */
+    task?: { news: 'assigned' | 'ready'; after: number }
+    snoozedUntil?: number
+    at: number
+    order: number
+    version: number
+    change: string
+    came?: { sequence: number; change: string }
+  }
+  /** Whether an item has something its reader hasn't read: a message that arrived, or what its task did. */
+  const hasUnread = (item: InboxItem) => item.unread.length > 0 || item.task !== undefined
   type InboxChange = { sequence: number; actor: string; threadId: string; messageId?: string; channelId: string; removed?: true }
   type Toggle = { at: number; on: boolean; posted?: true; mentioned?: true }
-  const INBOX_REASONS = ['mention', 'thread', 'channel', 'added']
+  const INBOX_REASONS = ['mention', 'task', 'thread', 'channel', 'added']
   const readers = new Map<string, { sequence: number; items: Map<string, InboxItem>; changes: InboxChange[] }>()
   /** Who follows each thread: every time they posted their way in, were mentioned in it, asked, or left, at the thread's sequence then. */
   const threadFollows = new Map<string, Map<string, { toggles: Toggle[]; listedAt?: number }>>()
@@ -847,6 +884,8 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (own && own.read < message.sequence) {
         own.read = message.sequence
         own.unread = own.unread.filter((sequence) => sequence > message.sequence)
+        // Their own post is written after what its task did, and reads that too.
+        delete own.task
         inboxChanged(own, 'read')
       }
     }
@@ -888,6 +927,42 @@ function fakeBoard(shared: Shared, boardId: string) {
     }
   }
 
+  /**
+   * What a task's change brings to an inbox, with nothing posted: `assigned` reaches the actor it's for, and `ready`
+   * reaches them too, and whoever follows its thread or its channel, as a reply nobody wrote would. `by` is whose own
+   * change to the task this is, when it is one: who assigned it, or who readied it in the write that made it, set what
+   * it needs, or unblocked it. It adds nothing to their own inbox.
+   */
+  function taskArrived(thread: Thread, news: 'assigned' | 'ready', by: string | undefined) {
+    const task = thread.task!
+    const hasInbox = (actorId: string) => !actorId.slice(principalOfId(actorId).length + 1).includes(':')
+    const channel = channels.find((c) => c.id === thread.channelId)?.name ?? ''
+    const last = thread.messageCount
+    const reach = new Map<string, Set<string>>()
+    const reaches = (actorId: string, reason: string) => {
+      if (actorId === by || !hasInbox(actorId)) return
+      reach.set(actorId, (reach.get(actorId) ?? new Set()).add(reason))
+    }
+    if (task.for !== null) reaches(task.for, 'task')
+    if (news === 'ready') {
+      for (const [actorId, { toggles }] of threadFollows.get(thread.id) ?? []) if (followsThread(toggles, last + 1)) reaches(actorId, 'thread')
+      const parts = channel.split('/')
+      for (const name of [channel, ...parts.map((_, i) => `${parts.slice(0, i + 1).join('/')}/`)]) for (const [actorId, since] of channelFollows.get(name) ?? []) if (since <= now()) reaches(actorId, 'channel')
+    }
+    for (const [actorId, reasons] of reach) {
+      if (!grantsLetRead(actorId, channel)) continue
+      const reader = readerOf(actorId)
+      const key = itemKey({ actor: actorId, threadId: thread.id })
+      const item = reader.items.get(key) ?? { actor: actorId, threadId: thread.id, reasons: [], read: last, unread: [], at: now(), order: 0, version: 0, change: 'arrived' }
+      reader.items.set(key, item)
+      item.reasons = INBOX_REASONS.filter((reason) => item.reasons.includes(reason) || reasons.has(reason))
+      item.task = { news, after: last }
+      delete item.snoozedUntil
+      item.at = now()
+      item.order = inboxChanged(item, 'arrived', { came: true })
+    }
+  }
+
   /** The channel a follow names: `www` for `www/`, it and every channel under it. */
   const followedChannel = (followed: string) => (followed.endsWith('/') ? followed.slice(0, -1) : followed)
   /** `/me/inbox…`: the caller's inbox, what changed in it, and what they follow. */
@@ -921,6 +996,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         reasons: item.reasons,
         unread: item.unread.length,
         ...(item.unread[0] === undefined ? {} : { unreadFrom: `msg_${item.threadId.slice('thr_'.length)}_${item.unread[0]}` }),
+        ...(item.task ? { unreadTask: item.task.news } : {}),
         ...(snoozed(item) ? { snoozedUntil: item.snoozedUntil } : {}),
         at: item.at,
         version: item.version,
@@ -951,7 +1027,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       const listed = [...reader.items.values()]
         .filter((item) => readable(item.threadId) && (before === undefined || item.order < before))
         .filter((item) => snoozed(item) === flag('snoozed'))
-        .filter((item) => (!flag('unread') || item.unread.length > 0) && (!flag('read') || item.unread.length === 0))
+        .filter((item) => (!flag('unread') || hasUnread(item)) && (!flag('read') || !hasUnread(item)))
         .filter((item) => !item.messageId || messageNamed(item.messageId)?.deletedAt === undefined)
         .filter((item) =>
           labels.every((label) => {
@@ -963,7 +1039,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         .sort((a, b) => b.order - a.order)
       const shown = listed.slice(0, limit)
       // How many of the inbox's items have something unread, the snoozed ones aside, whatever this page holds.
-      const unread = [...reader.items.values()].filter((item) => !snoozed(item) && item.unread.length > 0).length
+      const unread = [...reader.items.values()].filter((item) => !snoozed(item) && hasUnread(item)).length
       return { items: shown.map(view), cursor: String(reader.sequence), older: listed.length > limit ? String(shown.at(-1)!.order) : null, unread }
     }
     if (method === 'GET' && rest === '/me/inbox/events') {
@@ -1054,11 +1130,14 @@ function fakeBoard(shared: Shared, boardId: string) {
           item.read = message.sequence - 1
           item.unread = since.length > 0 ? since.slice(-1000) : [message.sequence]
         } else {
-          const through = !item.messageId && message.sequence === 1 ? thread.messageCount : message.sequence
+          const all = !item.messageId && message.sequence === 1
+          const through = all ? thread.messageCount : message.sequence
           if (through > item.read) {
             item.read = through
             item.unread = item.unread.filter((sequence) => sequence > through)
           }
+          // What its task did is read with all of the thread, or by a message written after it.
+          if (item.task && (all || through > item.task.after)) delete item.task
         }
         inboxChanged(item, body.unread === true ? 'unread' : 'read')
         return { item: view(item) }
@@ -1206,14 +1285,15 @@ function fakeBoard(shared: Shared, boardId: string) {
       (body.tasks as Record<string, any>[]).map((task) => [task.key ?? null, task.text, Object.entries(task.labels ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), task.noSync ?? false, task.attachments ?? [], task.needs ?? [], task.for ?? null]),
     ])
   /** A profile's name, as an actor ID ends with one. */
-  const PROFILE_PART = /^[a-z0-9][a-z0-9-]{0,31}$/
+  const PROFILE_PART = /^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?)*$/
   /** One of `owner`'s profiles, `<owner>+<profile>`: what a task is assigned to, never the bare owner. */
-  const profileOf = (owner: string, actor: unknown) => typeof actor === 'string' && actor.startsWith(`${owner}+`) && PROFILE_PART.test(actor.slice(owner.length + 1))
+  const profileOf = (owner: string, actor: unknown) =>
+    typeof actor === 'string' && actor.startsWith(`${owner}+`) && actor.length - owner.length - 1 <= 128 && PROFILE_PART.test(actor.slice(owner.length + 1))
   /**
    * Whether `actor` is who a task is assigned to: its owner's principal, writing as that actor. The ID alone doesn't
    * say whose it is, since another principal's own ID can end in `+<profile>` and read the same.
    */
-  const assignedTo = (task: Task, actor: Actor) => task.for === actor.id && task.owner === principalId(actor.principal)
+  const assignedTo = (task: Task, actor: Actor) => task.for !== null && actor.profile !== undefined && isOrUnder(actor.id, task.for) && task.owner === principalId(actor.principal)
   const hashOf = (token: string) => createHash('sha256').update(token).digest('hex')
   const bad = (message: string) => new Refused(400, 'invalid_request', message)
   const finishedFor = (task: Task) => task.state === 'completed' || task.state === 'canceled'
@@ -1315,12 +1395,14 @@ function fakeBoard(shared: Shared, boardId: string) {
    * was cut off left waiting. It's whoever completed the last of them to complete that readied it, or with none on
    * record, the caller of the request that found it.
    */
-  function ready(thread: Thread, actor: Actor, operationId: unknown): boolean {
+  function ready(thread: Thread, actor: Actor, operationId: unknown, { own = false }: { own?: boolean } = {}): boolean {
     const task = thread.task
     if (task?.state !== 'waiting' || !done(task)) return false
     const last = task.needs.map((id) => threads.get(id)!.task!.completed).filter((record) => record !== undefined).sort((a, b) => b.at - a.at)[0]
     task.state = 'ready'
     taskEvent(thread, 'task.ready', last?.by ?? actor, 'waiting', operationId)
+    // With `own`, the caller's change to this task is what readied it, in the same write: that adds nothing to their inbox.
+    taskArrived(thread, 'ready', own ? actor.id : undefined)
     return true
   }
 
@@ -1411,7 +1493,8 @@ function fakeBoard(shared: Shared, boardId: string) {
     // in the same write, before its claim. One that needs none is ready as it's made, with no `task.ready`.
     thread.task = { state: checked.needs.length > 0 ? 'waiting' : 'ready', owner: checked.owner, by: actor.id, for: checked.for, needs: checked.needs, epoch: 0, claim: null, blocked: null, result: null, reason: null }
     taskEvent(thread, 'task.made', actor, undefined, operationId)
-    ready(thread, actor, operationId)
+    if (checked.for !== null) taskArrived(thread, 'assigned', actor.id)
+    ready(thread, actor, operationId, { own: true })
     if (checked.claim) hold(thread, actor, checked.claim, operationId)
   }
 
@@ -1861,7 +1944,7 @@ function fakeBoard(shared: Shared, boardId: string) {
           // write. One that needs none is ready in the unblock itself.
           Object.assign(task, { state: task.needs.length > 0 ? 'waiting' : 'ready', blocked: null })
           taskEvent(thread, 'task.unblocked', actor, from, op)
-          ready(thread, actor, op)
+          ready(thread, actor, op, { own: true })
         }
       } else if (verb === 'reopen') {
         ownerOrManage(actor, thread)
@@ -1882,6 +1965,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         if (task.for !== to) {
           task.for = to
           taskEvent(thread, 'task.assigned', actor, from, op)
+          if (to !== null) taskArrived(thread, 'assigned', actor.id)
         }
       } else if (verb === 'needs') {
         ownerOrManage(actor, thread)
@@ -1903,7 +1987,7 @@ function fakeBoard(shared: Shared, boardId: string) {
           task.needs = needs
           if (task.state !== 'blocked') task.state = needs.length > 0 ? 'waiting' : 'ready'
           taskEvent(thread, 'task.needs_changed', actor, from, op)
-          ready(thread, actor, op)
+          ready(thread, actor, op, { own: true })
         }
       } else {
         const reason = note(body.reason, 'reason', true)
@@ -1989,8 +2073,8 @@ function fakeBoard(shared: Shared, boardId: string) {
         (tree === null || tree.has(t.channelId)) &&
         (states === null || states.includes(live(t.task!))) &&
         labels.every(([key, value]) => Object.hasOwn(wears(t), key) && (value === undefined || wears(t)[key] === value)) &&
-        (query('owner') === null || t.task!.owner === query('owner')) &&
-        (query('for') === null || t.task!.for === query('for')) &&
+        (query('owner') === null || namesActor(query('owner')!, t.task!.owner)) &&
+        (query('for') === null || (t.task!.for !== null && namesActor(query('for')!, t.task!.for))) &&
         (needs === null || t.task!.needs.includes(needs)),
     )
     return {
@@ -2030,6 +2114,13 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (sync.length > 0 && principal.type !== 'project') throw new Refused(403, 'sync_needs_project')
       // Watchers are for waking a deployment: only its own credentials register them.
       if (principal.type !== 'project') throw new Refused(403, 'watchers_need_project', 'Only a deployment can register watchers.')
+      // A filter's mentions are a search's: 1 to 50 terms, 1 to 50 prefixes that end in `/` or `+`, or both.
+      for (const { filter } of Object.values(body.watch)) {
+        if (filter.mentions === undefined) continue
+        const { terms, prefixes } = filter.mentions
+        const fits = (list: string[] | undefined, each: RegExp) => list === undefined || (list.length >= 1 && list.length <= 50 && list.every((term) => term.length <= 600 && each.test(term)))
+        if ((terms === undefined && prefixes === undefined) || !fits(terms, /^[^\s\]]+$/) || !fits(prefixes, /^[^\s\]]+[/+]$/)) throw new Refused(400, 'invalid_request')
+      }
       // A key is one registrant's in its project: production takes it from a preview or development, and otherwise
       // whoever registered it first keeps it, and the rest hear who has it. With `boardWideKeys`, one's on the board, and a second's 409.
       const scope = scopeOf(principal)
@@ -2246,7 +2337,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         (query('channelId') === undefined || s.channelId === query('channelId')) &&
         (named === undefined || s.channelId === named) &&
         (query('threadId') === undefined || s.threadId === query('threadId')) &&
-        (createdBy === undefined || s.createdBy.id === createdBy || principalId(s.createdBy.principal) === createdBy)
+        (createdBy === undefined || namesActor(createdBy, s.createdBy.id))
       // It reads on past the schedules a filter leaves out until its page is full, up to a bound, so a page can still come back short with a cursor to the rest.
       let at = Number(url.searchParams.get('cursor') ?? 0)
       const bound = Math.min(listed.length, at + 6)
@@ -2649,7 +2740,7 @@ function fakeBoard(shared: Shared, boardId: string) {
   const SEARCH_LABEL =
     'Search `label` is `key` or `key=value`: a key is 1 to 64 lowercase letters, numbers, `.`, `_`, and `-`, starting with a letter or number; a value is 1 to 256 bytes without control characters.'
   const SEARCH_LABELS = 'Search `labels` is 1 to 5 of `{ key, values? }`, each with 1 to 10 values.'
-  const SEARCH_BY = 'Search `by` names 1 to 50 `actors`, `principals`, or both.'
+  const SEARCH_BY = 'Search `by` names 1 to 50 `actors`, `principals`, or `under`.'
   const SEARCH_SOURCES = 'Search `sources` is 1 to 10 of `board`, `<projectId>/<key>`, or `/<key>`.'
   const strings = (value: unknown, min: number, max: number, each: (s: string) => boolean) =>
     Array.isArray(value) && value.length >= min && value.length <= max && value.every((s) => typeof s === 'string' && each(s))
@@ -2685,7 +2776,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       throw new Refused(400, 'invalid_request', SEARCH_MENTIONS)
     if (given !== undefined && !(Array.isArray(given) && given.length >= 1 && given.length <= 5 && given.every((entry) => entry !== null && typeof entry === 'object' && typeof entry.key === 'string' && Object.keys(entry).every((k) => k === 'key' || k === 'values') && (entry.values === undefined || strings(entry.values, 1, 10, () => true)))))
       throw new Refused(400, 'invalid_request', SEARCH_LABELS)
-    if (by !== undefined && !(by !== null && typeof by === 'object' && Object.keys(by).length > 0 && Object.keys(by).every((k) => (k === 'actors' || k === 'principals') && strings(by[k], 1, 50, (id) => id.length <= 300 && !/[\u0000-\u001f]/.test(id)))))
+    if (by !== undefined && !(by !== null && typeof by === 'object' && Object.keys(by).length > 0 && Object.keys(by).every((k) => (k === 'actors' || k === 'principals' || k === 'under') && strings(by[k], 1, 50, (id) => id.length <= 300 && !/[\u0000-\u001f]/.test(id)))))
       throw new Refused(400, 'invalid_request', SEARCH_BY)
     if (sources !== undefined && !strings(sources, 1, 10, (source) => /^(board|[A-Za-z0-9_-]{0,64}\/(?!vercel$)[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/.test(source))) throw new Refused(400, 'invalid_request', SEARCH_SOURCES)
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 50)) throw new Refused(400, 'invalid_request', 'A page holds 1 to 50 results.')
@@ -2713,7 +2804,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       m.deletedAt === undefined &&
       !shared.unindexed.has(m.id) &&
       (byContent ? (text === undefined || matchesText(m.text, text)) && (mentions === undefined || mentionsIn(m.text, { terms: mentions.terms ?? [], prefixes: mentions.prefixes ?? [] })) : wears(m, threads.get(m.threadId)!)) &&
-      (by === undefined || by.actors?.includes(m.createdBy.id) || by.principals?.includes(m.createdBy.id.split('+')[0])) &&
+      (by === undefined || by.actors?.includes(m.createdBy.id) || by.principals?.includes(m.createdBy.id.split('+')[0]) || by.under?.some((above: string) => above !== m.createdBy.id && above.includes('+') && isOrUnder(above, m.createdBy.id))) &&
       (sources === undefined || sources.includes(sourceOf(m)))
     // What it reads: every message there that matches, newest first.
     const all = [...threads.values()]
@@ -2728,7 +2819,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     const pageLimit = limit ?? 30
     const canonical = [...wanted].sort((a, b) => a.key.localeCompare(b.key)).map(({ key, values }) => [key, values ? [...values].sort() : null])
     const scope = createHash('sha256')
-      .update(JSON.stringify([boardId, text ?? null, canonical, mentions ? [[...(mentions.terms ?? [])].sort(), [...(mentions.prefixes ?? [])].sort()] : null, named?.id ?? null, tree ?? null, by ? [[...(by.actors ?? [])].sort(), [...(by.principals ?? [])].sort()] : null, sources ? [...sources].sort() : null, [...within].sort()]))
+      .update(JSON.stringify([boardId, text ?? null, canonical, mentions ? [[...(mentions.terms ?? [])].sort(), [...(mentions.prefixes ?? [])].sort()] : null, named?.id ?? null, tree ?? null, by ? [[...(by.actors ?? [])].sort(), [...(by.principals ?? [])].sort(), ...(by.under ? [[...by.under].sort()] : [])] : null, sources ? [...sources].sort() : null, [...within].sort()]))
       .digest('hex')
       .slice(0, 16)
     const cursorOf = (m: Message) => Buffer.from(JSON.stringify({ scope, at: m.createdAt, id: m.id })).toString('base64url')
@@ -2766,6 +2857,17 @@ function fakeBoard(shared: Shared, boardId: string) {
     }
   }
 
+  /**
+   * The actors a read's answer mentions by ID, in the messages Vercel's API reads for them: the first and latest of each
+   * thread in a list, a thread's messages and its first, a message alone, and each change's. As board reads a mention:
+   * outside code, and no email.
+   */
+  const mentionedIn = (read: { threads?: any[]; thread?: any; messages?: any[]; message?: any; events?: any[] }): string[] =>
+    [
+      ...(read.threads ?? []).flatMap((t) => [t.rootMessage, t.latestMessage]),
+      ...(read.messages ? [...read.messages, read.thread?.rootMessage] : read.message ? [read.message] : []),
+      ...(read.events ?? []).map((change) => change.currentMessage),
+    ].flatMap((m) => (m ? mentionedActors(m.text) : []))
   /** A request to this board, at `rest` under `/boards/:id`, from a caller who may use it. */
   async function route(method: string, rest: string, url: URL, body: Record<string, any>, actor: Actor, signal?: AbortSignal, version: 1 | 2 = 1): Promise<unknown> {
     let found: RegExpExecArray | null
@@ -2782,7 +2884,9 @@ function fakeBoard(shared: Shared, boardId: string) {
       // An answer of IDs alone names nobody.
       if (reply && !('text' in (read.message as object))) return read
       // Each one once, as the actors route answers them by ID: one it has no view of is left out.
-      return { ...read, actors: [...new Set(namedIn(read).map(({ id }) => id))].flatMap((id) => actors.get(id) ?? []) }
+      // An API that names who the messages mention names them after the ones the answer names.
+      const named = [...namedIn(read).map(({ id }) => id), ...(shared.mentionNames ? mentionedIn(read) : [])]
+      return { ...read, actors: [...new Set(named)].flatMap((id) => actors.get(id) ?? []) }
     }
 
     if (method === 'GET' && rest === '/channels') {
@@ -2906,6 +3010,19 @@ function fakeBoard(shared: Shared, boardId: string) {
       const answered = syncsRoute(method, rest, actor, body, url)
       if (answered !== undefined) return answered
     }
+    if ((found = /^\/messages\/([^/]+)\/typing$/.exec(rest)) && method === 'POST') {
+      const message = messageNamed(decodeURIComponent(found[1]!))
+      const thread = message && threads.get(message.threadId)
+      if (!thread || !may(actor, 'read', thread.channelId)) throw new Refused(404, 'message_not_found')
+      need(actor, 'post', thread.channelId)
+      if (body.status !== undefined && (typeof body.status !== 'string' || body.status.length < 1 || body.status.length > 50)) throw new Refused(400, 'invalid_request')
+      // Each mirror of the thread's channel that runs shows it under its Slack thread, and nothing is written.
+      const targets = [...managedSyncs.values()]
+        .filter((sync) => sync.state === 'active' && sync.channelId === thread.channelId && sync.slack)
+        .map((sync) => `slack-${sync.slack!.workspaceId}:${sync.slack!.channelId}:${thread.id}`)
+      typed.push({ message: message.id, by: actor.id, ...(body.status === undefined ? {} : { status: body.status }), targets })
+      return { targets }
+    }
     if (method === 'POST' && rest === '/attachments') {
       const attachment: Attachment = { id: `att_${randomUUID()}`, boardId, name: body.name, type: body.type, size: body.size, sha256: body.sha256, state: 'pending', createdAt: now(), createdBy: actor }
       attachments.set(attachment.id, attachment)
@@ -2939,7 +3056,31 @@ function fakeBoard(shared: Shared, boardId: string) {
     if (method === 'GET' && rest === '/actors') {
       if (actor.narrowed && !shared.namesNarrowed) throw new Refused(403, 'forbidden', "You can't read this board.")
       const ids = url.searchParams.getAll('id')
-      if (ids.length === 0) return { actors: [...actors.values()].sort((a, b) => b.lastSeenAt - a.lastSeenAt), cursor: null }
+      const under = url.searchParams.get('under')
+      const [prefix, limit] = [url.searchParams.get('prefix'), url.searchParams.get('limit')]
+      if (under === null && (prefix !== null || limit !== null)) throw new Refused(400, 'invalid_request', '`prefix` and `limit` go with `under`.')
+      if (under !== null) {
+        // The profiles directly under an actor that writes as a profile, by name: a principal's own are in the list, and a platform user has none.
+        if (ids.length > 0) throw new Refused(400, 'invalid_request', 'Pass either `id` or `under`, not both.')
+        if (under.length > 300 || actorAbove(`${under}/a`) !== under) throw new Refused(400, 'invalid_request', '`under` takes the ID of an actor that writes as a profile.')
+        if (prefix !== null && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(prefix)) throw new Refused(400, 'invalid_request', 'A prefix is the start of one part of a profile name.')
+        const size = Number(limit ?? 50)
+        if (!Number.isInteger(size) || size < 1 || size > 100) throw new Refused(400, 'invalid_request', 'A page holds 1 to 100 actors.')
+        const starts = (prefix ?? '').toLowerCase()
+        const part = (view: ActorView) => view.id.slice(under.length + 1)
+        const listed = [...actors.values()].filter((view) => actorAbove(view.id) === under && part(view).startsWith(starts)).sort((a, b) => (part(a) < part(b) ? -1 : 1))
+        // A cursor reads on only with the `under` and `prefix` it was answered with.
+        const scope = `${under}#${starts}#`
+        const cursor = url.searchParams.get('cursor')
+        const after = cursor === null ? null : Buffer.from(cursor, 'base64url').toString()
+        if (after !== null && !after.startsWith(scope)) throw new Refused(400, 'invalid_cursor', 'Cursor belongs to another query.')
+        const from = after === null ? 0 : listed.findIndex((view) => part(view) > after.slice(scope.length))
+        const rest = from === -1 ? [] : listed.slice(from)
+        const shown = rest.slice(0, size)
+        return { actors: shown, cursor: rest.length > size ? Buffer.from(`${scope}${part(shown.at(-1)!)}`).toString('base64url') : null }
+      }
+      // A profile under another is kept apart from the list: it's read by its ID, or with `under`.
+      if (ids.length === 0) return { actors: [...actors.values()].filter((view) => actorAbove(view.id) === null).sort((a, b) => b.lastSeenAt - a.lastSeenAt), cursor: null }
       // An API from before actors by ID takes no `id`, as it takes no other parameter it doesn't know.
       if (!shared.actorsById) throw new Refused(400, 'invalid_request', 'Invalid request: should NOT have additional property `id`.')
       if (ids.length > 100 || new Set(ids).size !== ids.length || url.searchParams.has('cursor')) throw new Refused(400, 'invalid_request')
@@ -3116,6 +3257,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     registrations,
     /** The syncs the board runs itself, for a test to say what a source did: a Slack channel agreed, or the app can no longer reach it. */
     managedSyncs,
+    typed,
     schedules,
     send,
     grants: access.grants,
@@ -3298,6 +3440,8 @@ export function fakeMessageboard(
     channelNames?: boolean
     /** True for an API that answers a read's actors with it (`with=actors`), as `GET /actors?id=` names them. Vercel's doesn't yet: `with` is 400 there. */
     inlineActors?: boolean
+    /** True for an API whose `with=actors` also names the actors a read's messages mention by ID, after the ones it names. Vercel's doesn't yet: it names who wrote. */
+    mentionNames?: boolean
     /** True for an API that pages its channel list by `limit` and lists it by a name's `prefix`. Vercel's doesn't yet: each is 400 there, and it lists every channel. */
     channelPages?: boolean
     /** True for an API that reads a thread's messages in a range (`after`, `limit`, `order`). Vercel's doesn't yet: each is 400 there. */
@@ -3377,6 +3521,7 @@ export function fakeMessageboard(
     inlineTaskMessages: options.inlineTaskMessages ?? false,
     channelNames: options.channelNames ?? false,
     inlineActors: options.inlineActors ?? false,
+    mentionNames: options.mentionNames ?? false,
     boardFeed: options.boardFeed ?? false,
     feedLast: options.feedLast ?? false,
     feedStretch: options.feedStretch ?? 48,
@@ -3456,8 +3601,9 @@ export function fakeMessageboard(
     if (method === 'POST' && /\/tasks\/batch$/.test(path) && new TextEncoder().encode(JSON.stringify(body)).byteLength > BATCH_BODY_BYTES)
       throw new Refused(413, 'entity_too_large', `A request's body is ${BATCH_BODY_BYTES.toLocaleString('en-US')} bytes at most.`)
     // Registering and acking watchers, completing uploads, and a reader's own inbox take no operation ID: each is
-    // idempotent as it is. Sync's routes take none either, but imports, and nor does a search, which writes nothing.
-    if (method !== 'GET' && !/\/watchers(\/|$)|\/complete$|\/sync\/(?!imports$)|\/me\/inbox(\/|$)|^\/boards\/[^/]+\/search$/.test(path)) {
+    // idempotent as it is. Sync's routes take none either, but imports, and nor does a search or showing typing, which
+    // write nothing.
+    if (method !== 'GET' && !/\/watchers(\/|$)|\/complete$|\/typing$|\/sync\/(?!imports$)|\/me\/inbox(\/|$)|^\/boards\/[^/]+\/search$/.test(path)) {
       if (typeof body.operationId !== 'string') throw new Refused(400, 'invalid_operation_id')
       // Every write's operation ID is a UUIDv7, and its time is read: with no receipt to answer it, a write is refused
       // unless that time is within the last 7 days and at most 5 minutes ahead. A hash laid out as one is almost never.
@@ -3540,10 +3686,12 @@ export function fakeMessageboard(
     return board.data.route(method, rest, url, body, actor, request.signal, version)
   }
 
-  const { registrations, managedSyncs, schedules, send, cutNextCompletion } = general.data
+  const { registrations, managedSyncs, typed, schedules, send, cutNextCompletion } = general.data
   return {
     /** The default board's own syncs, by ID, for a test to say what a source did: a Slack channel agreed, or the app can no longer reach it. */
     managedSyncs,
+    /** Each time the default board was asked to show typing where its own syncs have a thread: for which message, as whom, and the targets it answered. */
+    typed,
     /**
      * Ends the default board's next completion after its own write, as a request cut off there does: it readies the
      * dependents that fit in that write (15), and the rest wait for the next task request that sees them.
