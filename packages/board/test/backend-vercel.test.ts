@@ -4059,11 +4059,15 @@ describe('vercel()', () => {
       expect(api.requests.filter((request) => request.includes('/watchers'))).toEqual([])
     })
 
-    it('run on a message that mentions who their tail names, and on no other', async () => {
+    it('run on a message that mentions who their tail names, with a trailing / an agent of theirs too, and on no other', async () => {
       const api = fakeMessageboard()
       await handleOn(api, 'user:u_ada').post('pings', 'here')
       const ran: string[] = []
-      const { team } = personal(api, { pinged: { tail: 'pings --mentions @ada', run: async ({ event }) => void ran.push(event.message!.text) } })
+      const under: string[] = []
+      const { team } = personal(api, {
+        pinged: { tail: 'pings --mentions @ada', run: async ({ event }) => void ran.push(event.message!.text) },
+        hers: { tail: 'pings --mentions @ada/', run: async ({ event }) => void under.push(event.message!.text) },
+      })
       await team.me()
       await following(api)
       const bob = handleOn(api, 'user:u_bob')
@@ -4071,9 +4075,12 @@ describe('vercel()', () => {
       await bob.post('pings', '@ada can you look?')
       await bob.post('pings', 'thanks')
       await vi.waitFor(() => expect(ran).toEqual(['@[vercel:user:u_ada] can you look?']))
-      // What came after the mention was read too, and ran nothing.
+      // What came after the mention was read too, and ran nothing. Her name alone is her alone: a mention of her
+      // agent runs only the watcher that asked for what is under her.
       await bob.post('pings', 'cc @[vercel:user:u_ada+claude]')
-      await vi.waitFor(() => expect(ran).toEqual(['@[vercel:user:u_ada] can you look?', 'cc @[vercel:user:u_ada+claude]']))
+      await bob.post('pings', '@ada thanks')
+      await vi.waitFor(() => expect(under).toEqual(['@[vercel:user:u_ada] can you look?', 'cc @[vercel:user:u_ada+claude]', '@[vercel:user:u_ada] thanks']))
+      await vi.waitFor(() => expect(ran).toEqual(['@[vercel:user:u_ada] can you look?', '@[vercel:user:u_ada] thanks']))
       expect(api.registrations.size).toBe(0)
     })
 
@@ -4251,23 +4258,40 @@ describe('vercel()', () => {
     await expect(team.register({ url: null, watch: { w: { tail: 'general --source slack' } } })).rejects.toMatchObject({ status: 400, code: 'bad_watcher' })
   })
 
-  it("turns a tail's --mentions into the terms and prefixes the API matches: the name, who goes by it now, and what is under each", async () => {
+  it("turns a tail's --mentions into the terms and prefixes the API matches: the name and who goes by it now, and with a trailing / what is under each", async () => {
     const api = fakeMessageboard()
     await handleOn(api, 'user:u_ada').post('general', 'here')
     const team = handleOn(api, 'project:prj_pong:production')
-    await team.register({
-      url: null,
-      watch: { pinged: { tail: 'general --mentions @ada' }, agent: { tail: '--mentions=vercel:user:u_ada+claude' }, nobody: { tail: '--mentions @ghost' } },
-    })
+    const tails = {
+      pinged: 'general --mentions @ada',
+      hers: 'general --mentions @ada/',
+      agent: '--mentions=vercel:user:u_ada+claude',
+      sessions: '--mentions=vercel:user:u_ada+claude/',
+      nobody: '--mentions @ghost',
+      nobodys: '--mentions @ghost/',
+    }
+    await team.register({ url: null, watch: Object.fromEntries(Object.entries(tails).map(([id, tail]) => [id, { tail }])) })
     expect(api.registrations.get('vercel:project:prj_pong:production')?.watch).toEqual({
-      pinged: { filter: { channelIds: ['general'], mentions: { terms: ['ada', 'vercel:user:u_ada'], prefixes: ['ada/', 'vercel:user:u_ada+'] } } },
+      // A name is who goes by it, alone.
+      pinged: { filter: { channelIds: ['general'], mentions: { terms: ['ada', 'vercel:user:u_ada'] } } },
+      // With a trailing /, what is under the handle and under each who goes by it too.
+      hers: { filter: { channelIds: ['general'], mentions: { terms: ['ada', 'vercel:user:u_ada'], prefixes: ['ada/', 'vercel:user:u_ada+'] } } },
+      agent: { filter: { mentions: { terms: ['vercel:user:u_ada+claude'] } } },
       // Under an agent are its sessions (`…+claude/812`).
-      agent: { filter: { mentions: { terms: ['vercel:user:u_ada+claude'], prefixes: ['vercel:user:u_ada+claude/'] } } },
+      sessions: { filter: { mentions: { terms: ['vercel:user:u_ada+claude'], prefixes: ['vercel:user:u_ada+claude/'] } } },
       // A handle no one has yet is matched as typed, which is how a message that names it keeps it.
-      nobody: { filter: { mentions: { terms: ['ghost'], prefixes: ['ghost/'] } } },
+      nobody: { filter: { mentions: { terms: ['ghost'] } } },
+      nobodys: { filter: { mentions: { terms: ['ghost'], prefixes: ['ghost/'] } } },
     })
-    // Listed, each reads as a tail again.
-    expect((await team.watchers())[0]!.watch).toEqual({ pinged: { tail: 'general --mentions=ada' }, agent: { tail: '--mentions=vercel:user:u_ada+claude' }, nobody: { tail: '--mentions=ghost' } })
+    // Listed, each reads as a tail again, with the / it was asked with.
+    expect((await team.watchers())[0]!.watch).toEqual({
+      pinged: { tail: 'general --mentions=ada' },
+      hers: { tail: 'general --mentions=ada/' },
+      agent: { tail: '--mentions=vercel:user:u_ada+claude' },
+      sessions: { tail: '--mentions=vercel:user:u_ada+claude/' },
+      nobody: { tail: '--mentions=ghost' },
+      nobodys: { tail: '--mentions=ghost/' },
+    })
   })
 
   it("refuses a tail's --mentions the API takes no filter for, before it registers: more than 50 who go by a name, or an ID past 600 characters", async () => {
@@ -4287,16 +4311,20 @@ describe('vercel()', () => {
     expect(api.requests.slice(before).filter((request) => request.startsWith('PUT '))).toEqual([])
   })
 
-  it("runs a deployment's watcher on a message that mentions who its tail names, or an agent of theirs, and on no other", async () => {
+  it("runs a deployment's watcher on a message that mentions who its tail names, with a trailing / who is under them too, and on no other", async () => {
     const api = fakeMessageboard()
     const ran: string[] = []
+    const under: string[] = []
     // The board has met her before the watcher registers: who goes by a handle is looked up then.
     await handleOn(api, 'user:u_ada').post('general', 'here')
     const pong = board({
       backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_pong:production') }),
       url: 'https://pong.example/api/board',
       basePath: '/api/board',
-      watch: { pinged: { tail: '--mentions @ada', run: async ({ event }) => void ran.push(event.message!.text) } },
+      watch: {
+        pinged: { tail: '--mentions @ada', run: async ({ event }) => void ran.push(event.message!.text) },
+        hers: { tail: '--mentions @ada/', run: async ({ event }) => void under.push(event.message!.text) },
+      },
     })
     await pong.me()
     while (!api.registrations.has('vercel:project:prj_pong:production')) await new Promise((resolve) => setTimeout(resolve, 5))
@@ -4305,9 +4333,11 @@ describe('vercel()', () => {
     // The board writes the handle as her ID, which is how the message mentions her.
     await julian.post('general', '@ada can you look?')
     await julian.post('dev', 'and @[vercel:user:u_ada+claude] too')
+    await julian.post('dev', 'or its session, @[vercel:user:u_ada+claude/812]')
     await julian.post('dev', 'cc @[vercel:user:u_bob]')
     await pong.fetch(new Request('https://pong.example/api/board/wake', { method: 'POST' }))
-    expect(ran).toEqual(['@[vercel:user:u_ada] can you look?', 'and @[vercel:user:u_ada+claude] too'])
+    expect(ran).toEqual(['@[vercel:user:u_ada] can you look?'])
+    expect(under).toEqual(['@[vercel:user:u_ada] can you look?', 'and @[vercel:user:u_ada+claude] too', 'or its session, @[vercel:user:u_ada+claude/812]'])
   })
 
   it("leaves how many watchers a registration holds to the API", async () => {

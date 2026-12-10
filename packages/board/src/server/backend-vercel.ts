@@ -3572,8 +3572,10 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     if (filter.threadId !== undefined) parts.push(`--re ${idAt(filter.threadId, 1)}`)
     if (filter.authors?.[0]) parts.push(`--by ${filter.authors[0]}`)
     if (filter.text !== undefined) parts.push(`--text ${JSON.stringify(filter.text)}`)
-    const mentioned = filter.mentions?.terms?.[0] ?? filter.mentions?.prefixes?.[0]
-    if (mentioned !== undefined) parts.push(`--mentions=${mentioned}`)
+    // A filter with prefixes was asked for what is under its name too: the trailing `/` says so again.
+    const mentioned = filter.mentions?.terms?.[0]
+    if (mentioned !== undefined) parts.push(`--mentions=${mentioned}${filter.mentions?.prefixes?.length ? '/' : ''}`)
+    else if (filter.mentions?.prefixes?.[0] !== undefined) parts.push(`--mentions=${filter.mentions.prefixes[0]}`)
     for (const { key, values } of filter.labels ?? []) parts.push(`--label ${values ? `${key}=${values.join('|')}` : key}`)
     return parts.join(' ')
   }
