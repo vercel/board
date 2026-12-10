@@ -146,7 +146,7 @@ describe('typing', () => {
       }),
     }).as(null)
     const stop = new AbortController()
-    const lists = handle.typers({ channel: 'work' }, { signal: stop.signal, onState: (state) => states.push(state) })
+    const lists = handle.getTyping({ channel: 'work' }, { signal: stop.signal, onState: (state) => states.push(state) })
     const who = (typing: TypingView[] | undefined) => typing?.map((one) => [one.actor.handle, one.status])
     try {
       expect((await lists.next()).value).toEqual([])
@@ -175,7 +175,7 @@ describe('typing', () => {
   it("stops a handle's read of who is typing when its signal aborts, and says what a board that keeps none answered", async () => {
     const { team } = await setup()
     const stop = new AbortController()
-    const lists = team.typers({}, { signal: stop.signal })
+    const lists = team.getTyping({}, { signal: stop.signal })
     expect((await lists.next()).value).toEqual([])
     const held = lists.next()
     stop.abort()
@@ -183,6 +183,6 @@ describe('typing', () => {
 
     // A board from before typing was kept, mounted with no base path, answers a GET it doesn't know with its discovery.
     const old = board({ backend: http(BOARD_URL, { fetch: async () => Response.json({ board: '0.70.0' }) }) }).as(null)
-    await expect(old.typers().next()).rejects.toMatchObject({ status: 501, code: 'not_supported' })
+    await expect(old.getTyping().next()).rejects.toMatchObject({ status: 501, code: 'not_supported' })
   })
 })

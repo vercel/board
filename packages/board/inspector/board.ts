@@ -383,7 +383,7 @@ const TYPING_LEASE = 8
  * board can't be read it's empty, since nobody can be known to be typing.
  */
 async function followTyping(each: (typing: TypingView[]) => void, signal: AbortSignal) {
-  for await (const typing of team.typers({}, { signal })) each(typing)
+  for await (const typing of team.getTyping({}, { signal })) each(typing)
 }
 
 /**
@@ -394,13 +394,13 @@ const sayTyping = (thread: string) => team.typing(thread, undefined, { lease: TY
 // #endregion
 
 /** The list being followed: stopped when the page reads as someone else. */
-let typers: AbortController | null = null
+let typingFollow: AbortController | null = null
 
 /** Follows who's typing as whoever the page reads as. A board that keeps none has no list: the page shows nobody. */
 function openTyping() {
-  typers?.abort()
-  const run = (typers = new AbortController())
-  followTyping((typing) => run === typers && set((s) => ({ ...s, typing })), run.signal).catch(() => {})
+  typingFollow?.abort()
+  const run = (typingFollow = new AbortController())
+  followTyping((typing) => run === typingFollow && set((s) => ({ ...s, typing })), run.signal).catch(() => {})
 }
 
 /** How often a thread hears you're typing while you go on, in ms: under the lease, so it never lapses between two. */

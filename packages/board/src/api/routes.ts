@@ -877,7 +877,7 @@ export const TypingBody = z
  * and every channel under it. `after` is the `cursor` of a list the caller has: with `wait`, the
  * read is held for that many seconds at most, until the list is another one.
  */
-export const TypersQuery = z.strictObject({
+export const TypingQuery = z.strictObject({
   channel: ChannelOrSubtree.optional(),
   after: z.string().min(1).max(128).optional(),
   wait: z.coerce.number().min(0).max(300).optional(),
@@ -1340,7 +1340,7 @@ export type TypingView = { thread: string; channel: string; actor: ActorView & {
  * Everyone typing now where the caller reads, whoever started first first. `cursor` names this
  * list: a read `after` it waits for the next one.
  */
-export type TypersPage = { typing: TypingView[]; cursor: string }
+export type TypingPage = { typing: TypingView[]; cursor: string }
 
 /** A platform message read on demand: nothing about it is stored on the board. */
 export type SourceMessage = {
@@ -1503,7 +1503,7 @@ export const routes = {
   /** Ephemeral: shows the caller typing in the thread, here and in its synced platform threads, and writes nothing to the log. Needs `post` where the thread is. */
   typing: { method: 'POST', path: '/messages/:id/typing', body: TypingBody },
   /** Who's typing now, where the caller reads. Kept for as long as each said, and never in the log. */
-  typers: { method: 'GET', path: '/typing', query: TypersQuery },
+  getTyping: { method: 'GET', path: '/typing', query: TypingQuery },
   /** Posts a message later, as the caller: needs a scheduler. */
   schedule: { method: 'POST', path: '/schedules', body: ScheduleBody },
   schedules: { method: 'GET', path: '/schedules', query: SchedulesQuery },

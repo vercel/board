@@ -53,7 +53,7 @@ import type {
   ThreadsQueryInput,
   ThreadSummaryView,
   ThreadView,
-  TypersPage,
+  TypingPage,
   TypingResult,
   TypingView,
 } from '../api/routes.ts'
@@ -1001,7 +1001,7 @@ export function createBoardClient(options: ClientOptions) {
     label: (id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }) =>
       call<{ ok: true }>('POST', `/messages/${path(id)}/labels`, { body: change }),
     /**
-     * You're typing in the message's thread: `typers` shows it to everyone who reads there, and
+     * You're typing in the message's thread: `getTyping` shows it to everyone who reads there, and
      * the platform threads it's synced to show it too. It lasts `lease` seconds from this call
      * (two minutes when left out, and at most), or until you post there, and calling again keeps
      * it going. Ephemeral: nothing goes in the log. Answers the platform threads that took it.
@@ -1015,16 +1015,16 @@ export function createBoardClient(options: ClientOptions) {
      * replaces the last, so there's nothing to merge or to time out. While the board can't be
      * read the list is empty, and `onState` says so.
      */
-    async *typers(query: { channel?: string } = {}, opts: EventsOptions = {}): AsyncGenerator<TypingView[]> {
+    async *getTyping(query: { channel?: string } = {}, opts: EventsOptions = {}): AsyncGenerator<TypingView[]> {
       let after: string | undefined
       let anyone = false
       let failures = 0
       const state = eventsState(opts.onState)
       while (!opts.signal?.aborted) {
         const asked = Date.now()
-        let page: TypersPage
+        let page: TypingPage
         try {
-          page = await call<TypersPage>('GET', `/typing${queryString({ ...query, after, ...(after === undefined ? {} : { wait: TYPING_WAIT_S }) })}`, opts.signal ? { signal: opts.signal } : {})
+          page = await call<TypingPage>('GET', `/typing${queryString({ ...query, after, ...(after === undefined ? {} : { wait: TYPING_WAIT_S }) })}`, opts.signal ? { signal: opts.signal } : {})
           if (typeof page?.cursor !== 'string' || !Array.isArray(page.typing)) throw noTyping()
         } catch (error) {
           if (opts.signal?.aborted) return

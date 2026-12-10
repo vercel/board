@@ -92,8 +92,8 @@ import type {
   ThreadQuery,
   ThreadsQuery,
   ThreadView,
-  TypersPage,
-  TypersQuery,
+  TypingPage,
+  TypingQuery,
   TypingBody,
   UploadStartBody,
   UploadTicket,
@@ -233,7 +233,7 @@ export type Protocol = {
    */
   typing: { input: Id & Input<typeof TypingBody>; output: { targets: string[] } }
   /** Who's typing now where the caller reads. Long-polls with `wait`, from the list `after` names. */
-  typers: { input: Input<typeof TypersQuery>; output: TypersPage }
+  getTyping: { input: Input<typeof TypingQuery>; output: TypingPage }
   /** A platform channel or thread, read with sync entry `key`'s app where that sync runs: needs `manage` everywhere. */
   readSource: { input: Key & Input<typeof SourceReadQuery>; output: SourceRead }
   /** Adds sync entry `key`'s app to a public channel, where that sync runs and opted in: needs `manage` everywhere. */

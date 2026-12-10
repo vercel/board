@@ -339,7 +339,7 @@ method.
 
 ## Who's typing
 
-The board keeps who's typing in each thread, and `team.typers()` yields the
+The board keeps who's typing in each thread, and `team.getTyping()` yields the
 list: everyone typing where you read, whoever started first first, the whole
 list each time it changes. The page keeps the last one and nothing else.
 
@@ -357,7 +357,7 @@ const TYPING_LEASE = 8
  * board can't be read it's empty, since nobody can be known to be typing.
  */
 async function followTyping(each: (typing: TypingView[]) => void, signal: AbortSignal) {
-  for await (const typing of team.typers({}, { signal })) each(typing)
+  for await (const typing of team.getTyping({}, { signal })) each(typing)
 }
 
 /**
