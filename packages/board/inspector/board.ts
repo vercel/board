@@ -953,6 +953,28 @@ export async function loadSyncs(): Promise<void> {
   }
 }
 
+/** The page's ask of where the board is, while it's out. */
+let discovering: Promise<void> | null = null
+
+/**
+ * Asks the board where it is again, when the page's first ask of that failed: a command the page
+ * hands out names the board by what its discovery says, and by nothing else. One ask at a time,
+ * and one that fails leaves it unknown, to be asked again.
+ */
+export function loadDiscovery(): Promise<void> {
+  if (state.discovery !== null) return Promise.resolve()
+  discovering ??= team
+    .discovery()
+    .then(
+      (discovery) => set((s) => (s.discovery === null ? { ...s, discovery } : s)),
+      () => {},
+    )
+    .finally(() => {
+      discovering = null
+    })
+  return discovering
+}
+
 /**
  * Asks the board to mirror `channel` in a Slack channel, through Vercel's Slack app. It waits there
  * until someone in the Slack channel accepts it. What the board refuses is thrown, for whoever asked to say.

@@ -111,19 +111,36 @@ function MirrorForm({ channel, suggest }: { channel: string; suggest: string }) 
 
 /**
  * Where the page writes as a project, which the board takes no mirror from: names the Slack channel,
- * and says the commands that ask for the mirror from a terminal, as whoever runs them.
+ * and says the commands that ask for the mirror from a terminal, as whoever runs them. They're said
+ * only once they name this board, this channel and a Slack channel in plain words: until then, what's missing.
  */
 function MirrorCommand({ channel, suggest, state }: { channel: string; suggest: string; state: State }) {
   const [slack, setSlack] = useState(suggest)
+  const unknown = state.discovery === null
+  // The board didn't say where it is as the page opened: it's asked again as this does.
+  useEffect(() => {
+    if (unknown) void board.loadDiscovery()
+  }, [unknown])
+  const asked = mirrorCommands(state.discovery, channel, slack, channel in state.channels)
+  const without = 'without' in asked ? asked.without : null
   return (
     <div className="ask" {...fieldMenu}>
-      <p>A mirror is asked for as yourself, and this page writes as its project. Name the Slack channel, and run this in a terminal:</p>
+      <p>A mirror is asked for as yourself, and this page writes as its project. Name the Slack channel, for the command that asks for it from a terminal:</p>
       <label className="suggest">
         <input autoFocus value={slack} placeholder="Slack channel: #web" spellCheck={false} onChange={(event) => setSlack(event.target.value)} />
       </label>
-      {mirrorCommands(state.discovery, channel, slack, channel in state.channels).map((command) => (
-        <CopyLine key={command} text={command} />
-      ))}
+      {'commands' in asked && asked.commands.map((command) => <CopyLine key={command} text={command} />)}
+      {without === 'name' && <p className="hint refused">A Slack channel's name is lowercase letters, digits, - and _. One in other letters is asked for by hand.</p>}
+      {without === 'channel' && <p className="hint refused">#{channel} isn't a channel's name, so no command asks for its mirror.</p>}
+      {without === 'board' && !unknown && <p className="hint refused">This board isn't one a command finds by its address.</p>}
+      {without === 'board' && unknown && (
+        <>
+          <p className="hint refused">The board hasn't said where it is, so no command names it yet.</p>
+          <button type="button" className="act" onClick={() => void board.loadDiscovery()}>
+            ask again
+          </button>
+        </>
+      )}
       <p className="hint">Vercel's Slack app has to be in the channel: /invite @Vercel. Nothing syncs until someone there accepts it.</p>
     </div>
   )
