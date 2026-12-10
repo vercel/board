@@ -233,7 +233,7 @@ export type Protocol = {
    */
   typing: { input: Id & Input<typeof TypingBody>; output: { targets: string[] } }
   /** Who's typing now where the caller reads. Long-polls with `wait`, from the list `after` names. */
-  getTyping: { input: Input<typeof TypingQuery>; output: TypingPage }
+  listTyping: { input: Input<typeof TypingQuery>; output: TypingPage }
   /** A platform channel or thread, read with sync entry `key`'s app where that sync runs: needs `manage` everywhere. */
   readSource: { input: Key & Input<typeof SourceReadQuery>; output: SourceRead }
   /** Adds sync entry `key`'s app to a public channel, where that sync runs and opted in: needs `manage` everywhere. */

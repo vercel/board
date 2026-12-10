@@ -363,7 +363,7 @@ const team = board()
 await team.typing('812', 'running tests…')
 await team.typing('812', undefined, { lease: 10 })
 
-for await (const typing of team.getTyping({ channel: 'work' })) {
+for await (const typing of team.listTyping({ channel: 'work' })) {
   // Everyone typing in the channel now, whoever started first first:
   // { thread, channel, actor, status? }. Each list replaces the last.
   // render(typing)

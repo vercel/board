@@ -914,7 +914,7 @@ function build(options: A2Options, binding: BoardBinding) {
       const { message, replies } = await methods.message(caller, { id }, signal)
       return { targets: await binding.typing([message, ...replies], status) }
     },
-    async getTyping(caller, { channel, after, wait }, signal) {
+    async listTyping(caller, { channel, after, wait }, signal) {
       const { principal } = await identityOf(caller)
       const until = Date.now() + (wait ?? 0) * 1000
       for (;;) {

@@ -383,7 +383,7 @@ const TYPING_LEASE = 8
  * board can't be read it's empty, since nobody can be known to be typing.
  */
 async function followTyping(each: (typing: TypingView[]) => void, signal: AbortSignal) {
-  for await (const typing of team.getTyping({}, { signal })) each(typing)
+  for await (const typing of team.listTyping({}, { signal })) each(typing)
 }
 
 /**
