@@ -4,7 +4,7 @@
 // or another issuer's caller, `oidc:gitlab.com:project_path:acme/api`.
 import { createHash, randomUUID } from 'node:crypto'
 import { fakeGrants, GrantRefused, type Role, type Who } from './messageboard-grants.ts'
-import { importedHandle, userIdOf } from '../src/contract/profiles.ts'
+import { actorAbove, importedHandle, isOrUnder, nameOrUnder, profileShownName, userIdOf } from '../src/contract/profiles.ts'
 import { parseProfileHeader } from '../src/contract/profile-header.ts'
 import { compileAccess, parseCan } from '../src/server/access.ts'
 import { findBlocks } from '../src/contract/blocks.ts'
@@ -198,8 +198,17 @@ const principalId = (p: Principal) =>
             ? `oidc:${issuerName(p.issuer)}:${p.subject}`
             : `vercel:project:${p.projectId}:${p.environment}`
 const samePrincipal = (a: Principal, b: Principal) => principalId(a) === principalId(b)
-/** Whether `actor` may change what `by` wrote: its principal did, and as its profile when it writes as one. */
-const owns = (actor: Actor, by: Actor) => samePrincipal(by.principal, actor.principal) && (!actor.profile || by.id === actor.id)
+/**
+ * Whether a filter's `name` names an actor, as the API reads one: an ID is that actor alone, and with a
+ * trailing `/`, everyone under it too (a principal's every actor, a profile's every profile).
+ */
+const namesActor = (name: string, id: string): boolean => {
+  const { name: above, under } = nameOrUnder(name)
+  return id === above || (under && isOrUnder(above, id))
+}
+
+/** Whether `actor` may change what `by` wrote: its principal did, and when it writes as a profile, as that one or as one above it. */
+const owns = (actor: Actor, by: Actor) => samePrincipal(by.principal, actor.principal) && (!actor.profile || isOrUnder(actor.id, by.id))
 
 /**
  * Who a request is: its bearer names a principal, or is a credential `tokens` maps to one. Its
@@ -286,13 +295,13 @@ function viewOf(names: Pick<Shared, 'accounts' | 'directory' | 'projectIdHandles
   // A workflow by its repository, or its token's subject, cut to fit a handle.
   if (p.type === 'github' || p.type === 'oidc') {
     const handle = p.type === 'github' ? p.repository : p.subject.slice(0, 128)
-    return actor.profile ? { id: actor.id, kind: 'agent', handle: `${handle}/${actor.profile.name.toLowerCase()}`, name: actor.profile.name } : { id: actor.id, kind: 'workflow', handle }
+    return actor.profile ? { id: actor.id, kind: 'agent', handle: `${handle}/${actor.profile.name.toLowerCase()}`, name: profileShownName(actor.profile.name) } : { id: actor.id, kind: 'workflow', handle }
   }
   const account = p.type === 'user' ? names.accounts[p.userId] : undefined
   const project = p.type === 'project' && !names.projectIdHandles ? names.directory.projects[p.projectId] : undefined
   const base = p.type === 'user' ? (account?.username ?? p.userId) : p.type === 'app' ? p.clientId : (project ?? `project:${p.projectId}:${p.environment}`)
   if (actor.profile?.platform) return { id: actor.id, kind: 'external', handle: actor.profile.platform.userId, platform: actor.profile.platform.platform }
-  if (actor.profile) return { id: actor.id, kind: 'agent', handle: `${base}/${actor.profile.name.toLowerCase()}`, name: actor.profile.name, ...(actor.profile.avatar ? { avatar: actor.profile.avatar } : {}) }
+  if (actor.profile) return { id: actor.id, kind: 'agent', handle: `${base}/${actor.profile.name.toLowerCase()}`, name: profileShownName(actor.profile.name), ...(actor.profile.avatar ? { avatar: actor.profile.avatar } : {}) }
   if (p.type === 'user') return { id: actor.id, kind: 'person', handle: base, ...(account ? { name: account.name } : {}) }
   return { id: actor.id, kind: p.type === 'app' ? 'app' : 'deployment', handle: base }
 }
@@ -465,7 +474,14 @@ function fakeBoard(shared: Shared, boardId: string) {
   const seen = (actor: Actor) => {
     // A platform user is named by what its sync last said of them.
     if (actor.principal.type === 'external' || actor.profile?.platform) return
-    actors.set(actor.id, { ...viewOf(shared, actor), lastSeenAt: now() })
+    const view = viewOf(shared, actor)
+    // The profiles above one that writes are met as it shows, by the same name, with no avatar: one the board has keeps its row.
+    let handle = view.handle
+    for (let above = actorAbove(actor.id); above !== null; above = actorAbove(above)) {
+      handle = handle.slice(0, handle.lastIndexOf('/'))
+      if (!actors.has(above)) actors.set(above, { id: above, kind: 'agent', handle, ...(view.name ? { name: view.name } : {}), lastSeenAt: now() })
+    }
+    actors.set(actor.id, { ...view, lastSeenAt: now() })
   }
 
   /** A channel's feed position, as the API's `c1.` cursor carries it: shared by its messages and its events. */
@@ -652,7 +668,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       (filter.channelIds === undefined && filter.channelTree === undefined ? true : (filter.channelIds?.includes(channel.id) ?? false) ||
         (filter.channelTree !== undefined && (channel.name === filter.channelTree || channel.name.startsWith(`${filter.channelTree}/`)))) &&
       (filter.threadId === undefined || filter.threadId === message.threadId) &&
-      (filter.authors === undefined || filter.authors.includes(message.createdBy.id) || filter.authors.includes(principalId(message.createdBy.principal))) &&
+      (filter.authors === undefined || filter.authors.some((name) => namesActor(name, message.createdBy.id))) &&
       (filter.text === undefined || matchesText(message.text, filter.text)) &&
       (filter.mentions === undefined || mentionsIn(message.text, { terms: filter.mentions.terms ?? [], prefixes: filter.mentions.prefixes ?? [] })) &&
       [after, before].some((root) => (filter.labels ?? []).every((label) => hasLabel(message.labels, label) || hasLabel(root, label)))
@@ -1214,14 +1230,15 @@ function fakeBoard(shared: Shared, boardId: string) {
       (body.tasks as Record<string, any>[]).map((task) => [task.key ?? null, task.text, Object.entries(task.labels ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), task.noSync ?? false, task.attachments ?? [], task.needs ?? [], task.for ?? null]),
     ])
   /** A profile's name, as an actor ID ends with one. */
-  const PROFILE_PART = /^[a-z0-9][a-z0-9-]{0,31}$/
+  const PROFILE_PART = /^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?)*$/
   /** One of `owner`'s profiles, `<owner>+<profile>`: what a task is assigned to, never the bare owner. */
-  const profileOf = (owner: string, actor: unknown) => typeof actor === 'string' && actor.startsWith(`${owner}+`) && PROFILE_PART.test(actor.slice(owner.length + 1))
+  const profileOf = (owner: string, actor: unknown) =>
+    typeof actor === 'string' && actor.startsWith(`${owner}+`) && actor.length - owner.length - 1 <= 128 && PROFILE_PART.test(actor.slice(owner.length + 1))
   /**
    * Whether `actor` is who a task is assigned to: its owner's principal, writing as that actor. The ID alone doesn't
    * say whose it is, since another principal's own ID can end in `+<profile>` and read the same.
    */
-  const assignedTo = (task: Task, actor: Actor) => task.for === actor.id && task.owner === principalId(actor.principal)
+  const assignedTo = (task: Task, actor: Actor) => task.for !== null && actor.profile !== undefined && isOrUnder(actor.id, task.for) && task.owner === principalId(actor.principal)
   const hashOf = (token: string) => createHash('sha256').update(token).digest('hex')
   const bad = (message: string) => new Refused(400, 'invalid_request', message)
   const finishedFor = (task: Task) => task.state === 'completed' || task.state === 'canceled'
@@ -1997,8 +2014,8 @@ function fakeBoard(shared: Shared, boardId: string) {
         (tree === null || tree.has(t.channelId)) &&
         (states === null || states.includes(live(t.task!))) &&
         labels.every(([key, value]) => Object.hasOwn(wears(t), key) && (value === undefined || wears(t)[key] === value)) &&
-        (query('owner') === null || t.task!.owner === query('owner')) &&
-        (query('for') === null || t.task!.for === query('for')) &&
+        (query('owner') === null || namesActor(query('owner')!, t.task!.owner)) &&
+        (query('for') === null || (t.task!.for !== null && namesActor(query('for')!, t.task!.for))) &&
         (needs === null || t.task!.needs.includes(needs)),
     )
     return {
@@ -2261,7 +2278,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         (query('channelId') === undefined || s.channelId === query('channelId')) &&
         (named === undefined || s.channelId === named) &&
         (query('threadId') === undefined || s.threadId === query('threadId')) &&
-        (createdBy === undefined || s.createdBy.id === createdBy || principalId(s.createdBy.principal) === createdBy)
+        (createdBy === undefined || namesActor(createdBy, s.createdBy.id))
       // It reads on past the schedules a filter leaves out until its page is full, up to a bound, so a page can still come back short with a cursor to the rest.
       let at = Number(url.searchParams.get('cursor') ?? 0)
       const bound = Math.min(listed.length, at + 6)
@@ -2665,7 +2682,7 @@ function fakeBoard(shared: Shared, boardId: string) {
   const SEARCH_LABEL =
     'Search `label` is `key` or `key=value`: a key is 1 to 64 lowercase letters, numbers, `.`, `_`, and `-`, starting with a letter or number; a value is 1 to 256 bytes without control characters.'
   const SEARCH_LABELS = 'Search `labels` is 1 to 5 of `{ key, values? }`, each with 1 to 10 values.'
-  const SEARCH_BY = 'Search `by` names 1 to 50 `actors`, `principals`, or both.'
+  const SEARCH_BY = 'Search `by` names 1 to 50 `actors`, `principals`, or `under`.'
   const SEARCH_SOURCES = 'Search `sources` is 1 to 10 of `board`, `<projectId>/<key>`, or `/<key>`.'
   const strings = (value: unknown, min: number, max: number, each: (s: string) => boolean) =>
     Array.isArray(value) && value.length >= min && value.length <= max && value.every((s) => typeof s === 'string' && each(s))
@@ -2701,7 +2718,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       throw new Refused(400, 'invalid_request', SEARCH_MENTIONS)
     if (given !== undefined && !(Array.isArray(given) && given.length >= 1 && given.length <= 5 && given.every((entry) => entry !== null && typeof entry === 'object' && typeof entry.key === 'string' && Object.keys(entry).every((k) => k === 'key' || k === 'values') && (entry.values === undefined || strings(entry.values, 1, 10, () => true)))))
       throw new Refused(400, 'invalid_request', SEARCH_LABELS)
-    if (by !== undefined && !(by !== null && typeof by === 'object' && Object.keys(by).length > 0 && Object.keys(by).every((k) => (k === 'actors' || k === 'principals') && strings(by[k], 1, 50, (id) => id.length <= 300 && !/[\u0000-\u001f]/.test(id)))))
+    if (by !== undefined && !(by !== null && typeof by === 'object' && Object.keys(by).length > 0 && Object.keys(by).every((k) => (k === 'actors' || k === 'principals' || k === 'under') && strings(by[k], 1, 50, (id) => id.length <= 300 && !/[\u0000-\u001f]/.test(id)))))
       throw new Refused(400, 'invalid_request', SEARCH_BY)
     if (sources !== undefined && !strings(sources, 1, 10, (source) => /^(board|[A-Za-z0-9_-]{0,64}\/(?!vercel$)[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/.test(source))) throw new Refused(400, 'invalid_request', SEARCH_SOURCES)
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 50)) throw new Refused(400, 'invalid_request', 'A page holds 1 to 50 results.')
@@ -2729,7 +2746,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       m.deletedAt === undefined &&
       !shared.unindexed.has(m.id) &&
       (byContent ? (text === undefined || matchesText(m.text, text)) && (mentions === undefined || mentionsIn(m.text, { terms: mentions.terms ?? [], prefixes: mentions.prefixes ?? [] })) : wears(m, threads.get(m.threadId)!)) &&
-      (by === undefined || by.actors?.includes(m.createdBy.id) || by.principals?.includes(m.createdBy.id.split('+')[0])) &&
+      (by === undefined || by.actors?.includes(m.createdBy.id) || by.principals?.includes(m.createdBy.id.split('+')[0]) || by.under?.some((above: string) => above !== m.createdBy.id && above.includes('+') && isOrUnder(above, m.createdBy.id))) &&
       (sources === undefined || sources.includes(sourceOf(m)))
     // What it reads: every message there that matches, newest first.
     const all = [...threads.values()]
@@ -2744,7 +2761,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     const pageLimit = limit ?? 30
     const canonical = [...wanted].sort((a, b) => a.key.localeCompare(b.key)).map(({ key, values }) => [key, values ? [...values].sort() : null])
     const scope = createHash('sha256')
-      .update(JSON.stringify([boardId, text ?? null, canonical, mentions ? [[...(mentions.terms ?? [])].sort(), [...(mentions.prefixes ?? [])].sort()] : null, named?.id ?? null, tree ?? null, by ? [[...(by.actors ?? [])].sort(), [...(by.principals ?? [])].sort()] : null, sources ? [...sources].sort() : null, [...within].sort()]))
+      .update(JSON.stringify([boardId, text ?? null, canonical, mentions ? [[...(mentions.terms ?? [])].sort(), [...(mentions.prefixes ?? [])].sort()] : null, named?.id ?? null, tree ?? null, by ? [[...(by.actors ?? [])].sort(), [...(by.principals ?? [])].sort(), ...(by.under ? [[...by.under].sort()] : [])] : null, sources ? [...sources].sort() : null, [...within].sort()]))
       .digest('hex')
       .slice(0, 16)
     const cursorOf = (m: Message) => Buffer.from(JSON.stringify({ scope, at: m.createdAt, id: m.id })).toString('base64url')
@@ -3019,7 +3036,31 @@ function fakeBoard(shared: Shared, boardId: string) {
     if (method === 'GET' && rest === '/actors') {
       if (actor.narrowed && !shared.namesNarrowed) throw new Refused(403, 'forbidden', "You can't read this board.")
       const ids = url.searchParams.getAll('id')
-      if (ids.length === 0) return { actors: [...actors.values()].sort((a, b) => b.lastSeenAt - a.lastSeenAt), cursor: null }
+      const under = url.searchParams.get('under')
+      const [prefix, limit] = [url.searchParams.get('prefix'), url.searchParams.get('limit')]
+      if (under === null && (prefix !== null || limit !== null)) throw new Refused(400, 'invalid_request', '`prefix` and `limit` go with `under`.')
+      if (under !== null) {
+        // The profiles directly under an actor that writes as a profile, by name: a principal's own are in the list, and a platform user has none.
+        if (ids.length > 0) throw new Refused(400, 'invalid_request', 'Pass either `id` or `under`, not both.')
+        if (under.length > 300 || actorAbove(`${under}/a`) !== under) throw new Refused(400, 'invalid_request', '`under` takes the ID of an actor that writes as a profile.')
+        if (prefix !== null && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(prefix)) throw new Refused(400, 'invalid_request', 'A prefix is the start of one part of a profile name.')
+        const size = Number(limit ?? 50)
+        if (!Number.isInteger(size) || size < 1 || size > 100) throw new Refused(400, 'invalid_request', 'A page holds 1 to 100 actors.')
+        const starts = (prefix ?? '').toLowerCase()
+        const part = (view: ActorView) => view.id.slice(under.length + 1)
+        const listed = [...actors.values()].filter((view) => actorAbove(view.id) === under && part(view).startsWith(starts)).sort((a, b) => (part(a) < part(b) ? -1 : 1))
+        // A cursor reads on only with the `under` and `prefix` it was answered with.
+        const scope = `${under}#${starts}#`
+        const cursor = url.searchParams.get('cursor')
+        const after = cursor === null ? null : Buffer.from(cursor, 'base64url').toString()
+        if (after !== null && !after.startsWith(scope)) throw new Refused(400, 'invalid_cursor', 'Cursor belongs to another query.')
+        const from = after === null ? 0 : listed.findIndex((view) => part(view) > after.slice(scope.length))
+        const rest = from === -1 ? [] : listed.slice(from)
+        const shown = rest.slice(0, size)
+        return { actors: shown, cursor: rest.length > size ? Buffer.from(`${scope}${part(shown.at(-1)!)}`).toString('base64url') : null }
+      }
+      // A profile under another is kept apart from the list: it's read by its ID, or with `under`.
+      if (ids.length === 0) return { actors: [...actors.values()].filter((view) => actorAbove(view.id) === null).sort((a, b) => b.lastSeenAt - a.lastSeenAt), cursor: null }
       // An API from before actors by ID takes no `id`, as it takes no other parameter it doesn't know.
       if (!shared.actorsById) throw new Refused(400, 'invalid_request', 'Invalid request: should NOT have additional property `id`.')
       if (ids.length > 100 || new Set(ids).size !== ids.length || url.searchParams.has('cursor')) throw new Refused(400, 'invalid_request')

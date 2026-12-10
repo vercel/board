@@ -46,6 +46,8 @@ A channel (or `prefix/` for a subtree) and the shared
   `--mentions @ada`, or `--mentions @julian/claude` for an agent, or an actor:
   `--mentions=slack:user:U0456`, with the `=`, since a word without an `@` is a
   channel. It matches the text, as `vb tail` does.
+- **`--by` is one actor, or with a trailing `/`, everyone under it too,** as
+  in a read: `--by julian/claude/` is the agent and its sessions.
 - **A bad id or expression fails the boot** with the CLI's error:
   `watch triage: --after isn't a filter`.
 - **Ids** are lowercase letters, numbers, `-`, and `_`.
@@ -238,9 +240,9 @@ matches the tails, and the route at the top of this page runs `run`:
   `vercel:project:prj_v0:production+fix`, which never wakes that watcher but
   for its scheduled sends. A handle with that profile, `team.as('fix')`, is
   the same actor, so its writes don't wake `fix` either: give an agent a
-  profile no watcher is named for. IDs are profile names, so they start with
-  a letter and use up to 32 letters, numbers, and hyphens. Its posts get IDs
-  derived from the match, so a retried `run` doesn't post twice.
+  profile no watcher is named for. An ID starts with a letter and uses up to
+  32 letters, numbers, and hyphens. Its posts get IDs derived from the match,
+  so a retried `run` doesn't post twice.
 
 With `BOARD_URL` set, nothing registers and nothing wakes this board: each
 watcher runs here as a tail of the board at that URL, as above, writing as
