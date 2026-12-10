@@ -8,7 +8,7 @@ import { FilterChips, FilterControls, type Filters } from './filters.tsx'
 import { FollowToggle } from './inbox.tsx'
 import { Messages, Pendings, type RowOptions } from './message.tsx'
 import { useTypeToFocus } from './nav.tsx'
-import { byWritten, channelRows, channelThreads, filtering, lastOwn, listingOf, matches, type State } from './store.ts'
+import { byWritten, channelRows, channelThreads, filtering, lastOwn, listingOf, matches, mentionables, type State } from './store.ts'
 import { Header, type KnownLabels } from './ui.tsx'
 import { count } from './words.ts'
 
@@ -65,6 +65,7 @@ export function Channel(props: { channel: string; state: State; options: RowOpti
         role="main"
         placeholder={`message #${channel}…`}
         known={props.known}
+        people={mentionables(state)}
         tasks={{ state }}
         onSend={({ text, noSync, labels, files, task, later }) => void board.send({ channel, re: null, text, noSync, labels, files, ...(task ? { task } : {}), ...(later ? { later } : {}) })}
         onEditLast={() => {
