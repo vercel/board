@@ -61,7 +61,7 @@ import {
   SyncReceiptBody,
   ThreadQuery,
   ThreadsQuery,
-  TypersQuery,
+  TypingQuery,
   TypingBody,
   type MessageView,
 } from '../api/routes.ts'
@@ -293,8 +293,8 @@ async function inputOf(name: Method, request: Request, url: URL, params: Record<
       return FollowsQuery.parse(queryObject(url))
     case 'typing':
       return { id, ...(TypingBody.parse(await body()) ?? {}) }
-    case 'typers':
-      return TypersQuery.parse(queryObject(url))
+    case 'getTyping':
+      return TypingQuery.parse(queryObject(url))
     case 'readSource':
       return { key, ...SourceReadQuery.parse(queryObject(url)) }
     case 'joinSource':

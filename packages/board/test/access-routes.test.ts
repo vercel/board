@@ -144,7 +144,7 @@ const WALK: Record<RouteName, Walk> = {
     { method: 'POST', path: `/messages/${open.root}/typing`, body: {}, status: 403 },
   ],
   // The keeper is typing in `secret` and the host in `open`: the walker hears of the host alone, however it asks.
-  typers: ({ open }) => [
+  getTyping: ({ open }) => [
     {
       method: 'GET',
       path: '/typing',

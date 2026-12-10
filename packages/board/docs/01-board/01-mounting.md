@@ -413,7 +413,7 @@ What a backend has:
   too.
 - **`events` long-polls.** It answers what's after `after` at once, or waits
   up to `wait` seconds for the next. `board()` serves SSE from it.
-- **`typers` long-polls too.** It answers who's typing now, with a `cursor`
+- **`getTyping` long-polls too.** It answers who's typing now, with a `cursor`
   that names the list, and holds a read `after` that cursor up to `wait`
   seconds while the list is the same. Who's typing is the backend's to keep,
   outside its log: `typing` says who, where, and for how long.

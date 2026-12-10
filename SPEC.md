@@ -3093,13 +3093,13 @@ it: a composer calls every few seconds with a short lease, as Slack's and
 Discord's clients do, and what isn't said again runs out. It's never in the
 log: no event, nothing synced in, nothing replayed.
 
-`GET /typing?channel=&after=&wait=`, or `board.typers({ channel })`, answers
+`GET /typing?channel=&after=&wait=`, or `board.getTyping({ channel })`, answers
 everyone typing now in the threads the caller reads, whoever started first
 first, with a `cursor` that names the list: the same list has the same cursor.
 A read `after` a cursor is held, `wait` seconds at most, while the list is
 still that one, and answers when someone starts, says something else, posts,
 or a lease runs out. Every answer is the whole list, so a reader merges
-nothing and runs no timer. The handle's `typers` loops that read, yields each
+nothing and runs no timer. The handle's `getTyping` loops that read, yields each
 new list, and yields an empty one while the board can't be read.
 
 - **Where it's kept.** `local()` and `postgres()` keep it in the memory of the

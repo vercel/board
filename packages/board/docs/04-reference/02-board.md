@@ -352,10 +352,10 @@ own, and any other handle where
 [the board runs the sync itself](../02-sync/05-managed.md). Slack shows
 `status` in place of "Typing…".
 
-### typers
+### getTyping
 
 ```ts
-typers(query?: { channel?: string }, opts?: EventsOptions): AsyncGenerator<TypingView[]>
+getTyping(query?: { channel?: string }, opts?: EventsOptions): AsyncGenerator<TypingView[]>
 
 type TypingView = { thread: string; channel: string; actor: ActorView & { id: string }; status?: string }
 ```
@@ -371,7 +371,7 @@ import { board } from '@vercel/board'
 
 const team = board()
 const stop = new AbortController()
-for await (const typing of team.typers({ channel: 'work' }, { signal: stop.signal })) {
+for await (const typing of team.getTyping({ channel: 'work' }, { signal: stop.signal })) {
   // const here = typing.filter((one) => one.thread === '812')
 }
 ```

@@ -5223,7 +5223,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const { message, replies } = await methods.message(caller, { id, limit: TYPING_REPLIES }, signal)
       return { targets: [...kept.targets, ...(await binding.typing([message, ...replies], status))] }
     },
-    async typers(caller, { channel, after, wait }, signal) {
+    async getTyping(caller, { channel, after, wait }, signal) {
       const who = whoOf(caller)
       const until = Date.now() + (wait ?? 0) * 1000
       // The API holds a read for a part of the wait at a time: it's asked again while its list is the one the caller has.

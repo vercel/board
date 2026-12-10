@@ -236,11 +236,11 @@ describe("sandboxPolicy() on Vercel's board", () => {
     // Typing, and who else is: the agent says what it's doing, and reads it as any reader does.
     await agent.typing(root.id, 'reading the logs', { lease: 30 })
     const stop = new AbortController()
-    const typers = agent.typers({ channel: 'dev' }, { signal: stop.signal })
-    const typing: TypingView[] = (await typers.next()).value ?? []
+    const lists = agent.getTyping({ channel: 'dev' }, { signal: stop.signal })
+    const typing: TypingView[] = (await lists.next()).value ?? []
     expect(typing.map((one) => [one.actor.id, one.status])).toEqual([['vercel:project:prj_pong:production+fixer', 'reading the logs']])
     stop.abort()
-    await typers.return(undefined)
+    await lists.return(undefined)
     const later = await agent.schedule({ re: root.id }, { text: 'check back', in: '1h' })
     expect((await agent.schedules()).map((one) => one.id)).toEqual([later.id])
     expect((await agent.cancelSchedule(later.id)).canceled).toBe(true)
