@@ -724,6 +724,17 @@ describe('cli', () => {
     expect(await vb(['read', 'open-work', '--messages'])).toMatchObject({ code: 2 })
   }, 60_000)
 
+  it("replies to a thread by its key, as a message's `thread` names it", async () => {
+    for (const key of [[], ['--idempotency-key', 'thread-key-reply']]) {
+      const root = JSON.parse((await vb(['post', 'thread-keys', 'needs an answer', ...key, '--json'])).stdout).message
+      expect(root.thread).not.toBe(root.id)
+      const reply = JSON.parse((await vb(['reply', root.thread, 'answered', '--json'])).stdout).message
+      expect(reply, root.thread).toMatchObject({ re: root.id, thread: root.thread, text: 'answered' })
+    }
+    // A key that names no thread is still no message.
+    expect(await vb(['reply', 'c15e30ed-4ee3-4977-98fb-9ac7958482f7', 'nope'])).toMatchObject({ code: 1, stderr: "error: Couldn't find message #c15e30ed-4ee3-4977-98fb-9ac7958482f7.\n" })
+  })
+
   it("posts once for an idempotency key, and reads by a message's source", async () => {
     const once = await vb(['post', 'retries', 'deploy failed', '--idempotency-key', 'deploy-a1b2c3'])
     expect(once).toMatchObject({ code: 0, stderr: '' })
