@@ -602,6 +602,36 @@ describe('a task reaches an inbox', () => {
     expect((await tasks(grace)).map((item) => item.thread)).not.toContain(fix.id)
   })
 
+  it('goes by who it was assigned to as it turned ready, though it is back in the pool by the time they look', async () => {
+    const { julian, claude } = await people()
+    const { task: fix } = await julian.tasks.create('work', 'fix CVE-123 in acme/web')
+    const { task: review } = await julian.tasks.create('work', { text: 'review the fix for CVE-123', needs: [fix.id], for: CLAUDE })
+    await claude.inbox.mark(review.id)
+    await (await julian.tasks.claim(fix.id)).complete('fixed in a1b2c3')
+    await julian.tasks.assign(review.id, null)
+    expect(await tasks(claude)).toEqual([{ thread: review.id, reasons: ['task'], unread: 0, unreadTask: 'ready' }])
+  })
+
+  it('is the agent’s wherever it turns ready: a thread made a task, one of a batch, a hold lifted, or its needs set', async () => {
+    const { julian, claude } = await people()
+    const { task: done } = await julian.tasks.create('work', 'already done')
+    await (await julian.tasks.claim(done.id)).complete()
+    const ready = (thread: string) => ({ thread, reasons: ['task'], unread: 0, unreadTask: 'ready' })
+    // Each is assigned to the agent first, and read: what's unread after is that it turned ready.
+    const root = await julian.post('work', 'to be made a task')
+    const { task: adopted } = await julian.tasks.create({ re: root.id }, { needs: [done.id], for: CLAUDE })
+    const [batched] = await julian.tasks.createMany('work', [{ text: 'one of a batch', needs: [done.id], for: CLAUDE }])
+    const { task: held } = await julian.tasks.create('work', { text: 'held', for: CLAUDE })
+    await julian.tasks.block(held.id, 'hold on')
+    await julian.tasks.needs(held.id, [done.id])
+    const { task: rewired } = await julian.tasks.create('work', { text: 'waits for nothing yet', for: CLAUDE })
+    await claude.inbox.mark(held.id)
+    await claude.inbox.mark(rewired.id)
+    await julian.tasks.unblock(held.id)
+    await julian.tasks.needs(rewired.id, [done.id])
+    expect((await tasks(claude)).sort((a, b) => Number(a.thread) - Number(b.thread))).toEqual([adopted.id, batched!.id, held.id, rewired.id].map(ready))
+  })
+
   it('not when its reader readied it by their own change to it, in the same write', async () => {
     const { julian, claude } = await people()
     const { task: done } = await julian.tasks.create('work', 'already done')

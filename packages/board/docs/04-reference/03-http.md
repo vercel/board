@@ -656,9 +656,10 @@ to them.
   reader, as it's made (`for`) or later (`POST /tasks/:id/assign`), by anyone
   but the reader: its item gets the reason `task` and `unreadTask:
   "assigned"`. And when the board readies it (`task.ready`: it waited for
-  other tasks, and the last completed): it reaches who it's assigned to, with
-  `task`, and whoever follows its thread or its channel, with those reasons,
-  as a reply would, and its item's `unreadTask` is `"ready"`. A task readied
+  other tasks, and the last completed): it reaches who it's assigned to
+  then, with `task`, whoever it's assigned to after, and whoever follows its
+  thread or its channel, with those reasons, as a reply would, and its
+  item's `unreadTask` is `"ready"`. A task readied
   by its reader's own write, a change to what it needs or a hold they lifted,
   doesn't reach them.
 - **A task's news is read with the item.** Reading the thread's root, or a

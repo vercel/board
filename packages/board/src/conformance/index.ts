@@ -2653,6 +2653,14 @@ const CHECKS: Check[] = [
         const own = await reader.tasks.create(ctx.channel, { text: 'conformance: a task its reader makes for itself', labels: ctx.labels, noSync: true, for: actor })
         made.push(own.task.id)
         check(!(await inboxItem(reader, own.task.id)), "a task its reader assigned to itself shouldn't be in their inbox")
+        // Who it's assigned to as it turns ready hears of it, whoever it's assigned to by the time they look: here, nobody.
+        const { task: needed } = await task(ctx, 'conformance: a task one for a profile waits for')
+        const { task: kept } = await task(ctx, 'conformance: a task for a profile that waits', { needs: [needed.id], for: actor })
+        brought.push(kept.id)
+        await (await ctx.board.tasks.claim(needed.id, { lease: 60 })).complete()
+        await ctx.board.tasks.assign(kept.id, null)
+        const pooled = await arrives(ctx, reader, kept.id, (found) => found.unreadTask === 'ready', `#${kept.id}, a task that turned ready while assigned to a profile and went back to the pool after, should be in its inbox, as ready`)
+        check(pooled.reasons.includes('task'), `its reasons should include task, got ${show(pooled.reasons)}`)
       } finally {
         await leaveInbox(reader, [...brought, ...made], made)
       }

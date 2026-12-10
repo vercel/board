@@ -402,7 +402,7 @@ export function createInbox(options: { store?: A2Store | undefined }) {
         passed = true
         return false
       }
-      /** A task's root as the tables have it once they've applied the event at `at`: where it is, and who it's assigned to. */
+      /** A task's root as the tables have it once they've applied the event at `at`: where it is now. */
       const taskAt = async (id: number, at: number): Promise<Message | null> => {
         await reads.ensure(at, signal)
         const root = await reads.tables.message(id)
@@ -433,14 +433,14 @@ export function createInbox(options: { store?: A2Store | undefined }) {
           continue
         }
         if (event.type === 'task.ready') {
-          // A task that waited is ready: for who it's assigned to, and as a reply nobody wrote for whoever follows its thread or its channel.
+          // A task that waited is ready: for who it's assigned to as it turns ready, and as a reply nobody wrote for whoever follows its thread or its channel.
           const { payload, index: at } = event
           const task = await taskAt(payload.id, at)
           if (!task) continue
           const reasons = withReasons(
             [],
             [
-              ...(task.task!.for === me ? (['task'] as const) : []),
+              ...(payload.for === me ? (['task'] as const) : []),
               ...(follows(task.id) ? (['thread'] as const) : []),
               ...(Object.keys(state.channels).some((channel) => covers(channel, task.channel)) ? (['channel'] as const) : []),
             ],

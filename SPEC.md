@@ -4528,10 +4528,12 @@ that holds:
   themselves adds nothing, as their own writes never do.
 - **So does a task that turns ready,** when the board says so (`task.ready`):
   it waited for other tasks, and the last of them completed, or its hold was
-  lifted or its needs changed once they had. It reaches who it's assigned to,
-  with `task`, and whoever follows its thread or its channel, with `thread`
-  and `channel`, as a reply nobody wrote would: its item's `unreadTask` is
-  `ready`. A reader whose own write to the task readied it, a change to what
+  lifted or its needs changed once they had. It reaches who it's assigned to
+  as it turns ready, with `task`, whoever it's assigned to after: one put
+  back in the pool before they look is still theirs to hear of. It reaches
+  whoever follows its thread or its channel, with `thread` and `channel`, as
+  a reply nobody wrote would: its item's `unreadTask` is `ready`. A reader
+  whose own write to the task readied it, a change to what
   it needs, a hold they lifted, or making it with needs that had completed,
   isn't told what they did. One who completed what it waited for is: that
   the next task can start is news to them like to anyone.
@@ -4741,8 +4743,8 @@ and names `vb sources <word> events`.
   at once add it once. One none may is passed over, and nothing is kept of it.
   A task's events are looked at as posts are: a `task.created` or
   `task.assigned` that names the reader and that another actor wrote, and a
-  `task.ready`, for which the task's root says who it's assigned to when the
-  inbox looks, and the event just before it whether the reader's own write
+  `task.ready`, which says who the task is assigned to as it turns ready
+  (`for`), and the event just before it whether the reader's own write
   readied it. Each moves into `reader:<actor>` the same way (`item.arrived`
   with `task`), under an ID derived from the reader and the event.
   Then the request says how far it got (`log.taken`), with the follows its
@@ -4782,9 +4784,6 @@ and names `vb sources <word> events`.
     first inbox request when they never wrote: a message that names them
     before that isn't theirs, where a local board goes back to the first that
     does.
-  - **Nothing of a task arrives yet.** Vercel's API takes in posts only: no
-    item there has the reason `task` or an `unreadTask`, which the handle
-    reads as null.
   - **Followed channels list in no order of their names.**
   - **An inbox keeps its changes for 30 days:** a cursor older than that gets
     410 `cursor_expired`, and its reader lists the inbox again.
@@ -4822,7 +4821,9 @@ their own inbox.
 - A task that waited reaches whoever follows its thread when it turns ready,
   and one made for a profile reaches it, each with nothing posted: the item
   says which, has no unread message, lists among the unread ones, and is
-  read like any. A task its reader makes for itself adds nothing.
+  read like any. A task its reader makes for itself adds nothing. One that
+  turns ready while it's assigned to a profile reaches it as ready, though
+  it's back in the pool by the time the profile looks.
 - Its changes after a cursor say an item as it is now, and one its reader
   removed.
 - A profile's inbox is apart from its principal's.
@@ -4875,9 +4876,6 @@ tests check.
   wait for is ready as it's made, unblocked, or reopened, with no
   `task.ready` in the log, so it reaches its `for` as assigned and no one
   after that.
-- Who a ready task is assigned to is read when an inbox looks, not as it was
-  when the task turned ready: one assigned to someone else in between
-  reaches the new one, and not the old.
 - An item says what its task did, and not who did it. A task's view has who
   made it one (`by`), and not who assigned it or set what it waits for.
 - Whether more of a task should arrive: how it ended, for whoever made it,
