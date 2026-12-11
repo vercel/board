@@ -2762,18 +2762,18 @@ async function planFrom(parsed: unknown, path: string, board: Board): Promise<{ 
 
 /**
  * What a chunk of a plan asks for, as a board's digest says it, with each file uploaded from a path
- * as what it was rather than the attachment this run made of it.
+ * as what it was rather than the attachment this run made of it. A chunk without one is the board's to say.
  */
-async function planRequest(channel: string, chunk: TaskInBatch[], files: ReadonlyMap<string, string>): Promise<string> {
+async function planRequest(channel: string, chunk: TaskInBatch[], files: ReadonlyMap<string, string>): Promise<string | undefined> {
+  // A chunk with no file uploaded goes by the board's digest, so one made before a later task gained a file is still found.
+  const idOf = (file: string | Attachment) => (typeof file === 'string' ? file : file.id)
+  if (!chunk.some((task) => task.attachments?.some((file) => files.has(idOf(file))))) return undefined
   const tasks = chunk.map((task) => [
     task.key ?? null,
     task.text,
     Object.entries(task.labels ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)),
     task.noSync ?? false,
-    (task.attachments ?? []).map((file) => {
-      const id = typeof file === 'string' ? file : file.id
-      return files.get(id) ?? id
-    }),
+    (task.attachments ?? []).map((file) => files.get(idOf(file)) ?? idOf(file)),
     task.needs ?? [],
     task.for ?? null,
   ])

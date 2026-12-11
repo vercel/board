@@ -212,6 +212,21 @@ describe('vb tasks create --file', () => {
     expect([changed.code, failure(changed).reason]).toEqual([1, 'duplicate_id'])
   }, 60_000)
 
+  it('finishes a plan that stopped midway under its key when a task it had not reached gains a file', async () => {
+    const dir = await tmp('board-plan-files-')
+    await writeFile(join(dir, 'job.json'), '{"build":"web"}')
+    // Task 150 waits for a task that isn't there: the first batch, tasks 1 to 100, lands, and the board refuses the second.
+    const steps = Array.from({ length: 150 }, (_, n) => ({ text: `step ${n}` }))
+    const stopped = await vb(['tasks', 'create', 'resumed', '--file', await planFile(steps.map((task, n) => (n === 149 ? { ...task, needs: ['999999'] } : task))), '--idempotency-key', 'resume-1'])
+    expect(stopped.code).not.toBe(0)
+    expect(rows(await ok(['tasks', 'resumed', '--limit', '500']))).toHaveLength(100)
+    const fixed = await planFile(steps.map((task, n) => (n === 149 ? { ...task, attachments: [join(dir, 'job.json')] } : task)))
+    const made = JSON.parse(await ok(['tasks', 'create', 'resumed', '--file', fixed, '--idempotency-key', 'resume-1', '--json'])) as { tasks: MessageView[] }
+    expect(made.tasks).toHaveLength(150)
+    expect(made.tasks[149]!.attachments).toMatchObject([{ name: 'job.json' }])
+    expect(rows(await ok(['tasks', 'resumed', '--limit', '500']))).toHaveLength(150)
+  }, 60_000)
+
   it('refuses a task with more files than a message carries before uploading any', async () => {
     const dir = await tmp('board-plan-files-')
     const paths = await Promise.all(Array.from({ length: 11 }, async (_, n) => {
