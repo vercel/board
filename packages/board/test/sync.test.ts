@@ -333,10 +333,11 @@ describe('sync', () => {
     expect(g.posts[1]!.text).toContain('cc @TK, not `@tk`')
   })
 
-  it("starts a Slack thread with a root's files in the same message as its text, and notes them when Slack refuses", async () => {
+  it("starts a Slack thread with a root's images in the same message as its text, and notes them when Slack refuses", async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     let refuse = false
-    const uploads: { channel_id: string; initial_comment: string; file_uploads: { filename: string }[] }[] = []
+    const uploads: { file_uploads: { filename: string }[] }[] = []
+    const layouts: Record<string, unknown>[] = []
     const files = {
       delete: async () => ({}),
       uploadV2: async (args: (typeof uploads)[number]) => {
@@ -344,23 +345,25 @@ describe('sync', () => {
         uploads.push(args)
         return { files: [{ files: [{ id: 'F1' }] }] }
       },
-      info: async () => ({ file: { shares: { public: { C1: [{ ts: '1800.1' }] } } } }),
+    }
+    const chat = {
+      postMessage: async (args: Record<string, unknown>) => {
+        layouts.push(args)
+        return { ts: '1800.1' }
+      },
     }
     const { board, s } = setup({
-      slackClient: { conversations: { list: async () => ({ channels: [] }), info: async () => ({}) }, files, auth: { test: async () => ({ response_metadata: { scopes: ['files:write', 'files:read'] } }) } },
+      slackClient: { conversations: { list: async () => ({ channels: [] }), info: async () => ({}) }, files, chat, auth: { test: async () => ({ response_metadata: { scopes: ['files:write'] } }) } },
     })
     // What the real adapter has, that the fake one lacks.
-    Object.assign(s.adapter, {
-      decodeThreadId: (id: string) => ({ channel: id.split(':')[1], threadTs: id.split(':')[2] ?? '' }),
-      formatConverter: { toResponseUrlText: ({ markdown }: { markdown: string }) => `mrkdwn(${markdown})` },
-    })
+    Object.assign(s.adapter, { decodeThreadId: (id: string) => ({ channel: id.split(':')[1], threadTs: id.split(':')[2] ?? '' }) })
     const token = await personToken()
     const julian = caller(board.fetch, token, {})
     const upload = async () => {
       const response = await board.fetch(
         new Request(`${BOARD_URL}/attachments`, {
           method: 'POST',
-          headers: { authorization: `Bearer ${token}`, 'content-type': 'video/mp4', 'x-board-filename': 'after.mp4' },
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'image/png', 'x-board-filename': 'after.png' },
           body: new Uint8Array([1, 2, 3]),
         }),
       )
@@ -368,51 +371,63 @@ describe('sync', () => {
     }
 
     const root = (await julian('POST', '/messages', { channel: 'firehose', text: 'shipped the fix', attachments: [await upload()] })).body.message
-    await vi.waitFor(() => expect(uploads).toHaveLength(1))
-    expect(uploads[0]).toMatchObject({ channel_id: 'C1', initial_comment: expect.stringContaining('shipped the fix'), file_uploads: [{ filename: 'after.mp4' }] })
-    // A reply lands under the message the upload made.
+    await vi.waitFor(() => expect(layouts).toHaveLength(1))
+    // The upload names no channel: the image is shared by the message that shows it.
+    expect(uploads).toEqual([{ file_uploads: [{ file: Buffer.from([1, 2, 3]), filename: 'after.png' }] }])
+    expect(layouts[0]).toMatchObject({
+      channel: 'C1',
+      blocks: [
+        { type: 'markdown', text: expect.stringContaining('shipped the fix') },
+        { type: 'image', slack_file: { id: 'F1' }, alt_text: 'after.png' },
+      ],
+    })
+    // A reply lands under that message, and it is all that does: the image went with the root.
     await julian('POST', '/messages', { re: root.id, text: 'rolled out' })
     await vi.waitFor(() => expect(s.posts).toHaveLength(1))
     expect(s.posts[0]!.threadId).toBe('slack:C1:1800.1')
+    expect(s.posts[0]!.text).toContain('rolled out')
     expect(s.channelPosts).toEqual([])
 
     refuse = true
     await julian('POST', '/messages', { channel: 'firehose', text: 'another fix', attachments: [await upload()] })
     await vi.waitFor(() => expect(s.channelPosts).toHaveLength(1))
     expect(s.channelPosts[0]!.text).toContain('another fix')
-    expect(s.channelPosts[0]!.text).toContain('📎 after.mp4')
+    expect(s.channelPosts[0]!.text).toContain('📎 after.png')
     expect(uploads).toHaveLength(1)
+    expect(layouts).toHaveLength(1)
     warn.mockRestore()
   })
 
-  it("uploads a new thread's root with files once, though finding the message it made fails at first", async () => {
+  it("posts a new thread's root with images once, though Slack fails the post at first, and takes back the upload nothing shows", async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const uploads: { initial_comment: string }[] = []
+    const taken: string[] = []
+    const layouts: Record<string, unknown>[] = []
+    let uploads = 0
     let fails = 1
     const files = {
-      delete: async () => ({}),
-      uploadV2: async (args: (typeof uploads)[number]) => {
-        uploads.push(args)
-        return { files: [{ files: [{ id: `F${uploads.length}` }] }] }
+      delete: async ({ file }: { file: string }) => {
+        taken.push(file)
+        return {}
       },
-      info: async () => {
+      uploadV2: async () => ({ files: [{ files: [{ id: `F${++uploads}` }] }] }),
+    }
+    const chat = {
+      postMessage: async (args: Record<string, unknown>) => {
         if (fails-- > 0) throw Object.assign(new Error('An API error occurred: internal_error'), { data: { error: 'internal_error' } })
-        return { file: { shares: { public: { C1: [{ ts: '1800.1' }] } } } }
+        layouts.push(args)
+        return { ts: '1800.1' }
       },
     }
     const { board, s } = setup({
-      slackClient: { conversations: { list: async () => ({ channels: [] }), info: async () => ({}) }, files, auth: { test: async () => ({ response_metadata: { scopes: ['files:write', 'files:read'] } }) } },
+      slackClient: { conversations: { list: async () => ({ channels: [] }), info: async () => ({}) }, files, chat, auth: { test: async () => ({ response_metadata: { scopes: ['files:write'] } }) } },
     })
-    Object.assign(s.adapter, {
-      decodeThreadId: (id: string) => ({ channel: id.split(':')[1], threadTs: id.split(':')[2] ?? '' }),
-      formatConverter: { toResponseUrlText: ({ markdown }: { markdown: string }) => `mrkdwn(${markdown})` },
-    })
+    Object.assign(s.adapter, { decodeThreadId: (id: string) => ({ channel: id.split(':')[1], threadTs: id.split(':')[2] ?? '' }) })
     const token = await personToken()
     const julian = caller(board.fetch, token, {})
     const response = await board.fetch(
       new Request(`${BOARD_URL}/attachments`, {
         method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'video/mp4', 'x-board-filename': 'after.mp4' },
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'image/png', 'x-board-filename': 'after.png' },
         body: new Uint8Array([1, 2, 3]),
       }),
     )
@@ -425,7 +440,9 @@ describe('sync', () => {
       await board.servers[0]!.drain('board')
       expect(s.posts).toHaveLength(1)
     })
-    expect(uploads).toHaveLength(1)
+    expect(layouts).toHaveLength(1)
+    expect(layouts[0]).toMatchObject({ blocks: [{ type: 'markdown' }, { type: 'image', slack_file: { id: 'F2' } }] })
+    expect(taken).toEqual(['F1'])
     expect(s.posts[0]!.threadId).toBe('slack:C1:1800.1')
     expect(s.channelPosts).toEqual([])
     error.mockRestore()
