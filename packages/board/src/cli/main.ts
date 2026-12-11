@@ -659,14 +659,17 @@ async function attachments(board: ReturnType<typeof client>): Promise<Attachment
     files.push({ path, data })
   }
   const uploaded: Attachment[] = []
-  for (const { path, data } of files) {
-    try {
-      uploaded.push(await board.upload({ data: new Uint8Array(data), name: basename(path) }))
-    } catch (error) {
-      throw error instanceof BoardError && error.code === 'attachment_type_mismatch' ? mismatched(path) : error
-    }
-  }
+  for (const { path, data } of files) uploaded.push(await uploadFile(board, path, data))
   return uploaded
+}
+
+/** Uploads one file a command read, saying so of its path when the board refuses its bytes. */
+async function uploadFile(board: Pick<ReturnType<typeof client>, 'upload'>, path: string, data: Uint8Array): Promise<Attachment> {
+  try {
+    return await board.upload({ data: new Uint8Array(data), name: basename(path) })
+  } catch (error) {
+    throw error instanceof BoardError && error.code === 'attachment_type_mismatch' ? mismatched(path) : error
+  }
 }
 
 /** A file a board refused because its bytes aren't the type its name says. */
@@ -2740,11 +2743,56 @@ async function planFrom(parsed: unknown, path: string, board: Board): Promise<Ta
   const named = plan.some((task) => typeof task.for === 'string' && !task.for.includes(':'))
   const principal = named ? (await board.me()).principal : ''
   const keys = new Set(plan.flatMap((task) => (typeof task.key === 'string' ? [task.key] : [])))
-  return plan.map((task) => ({
+  const files = await planAttachments(plan, where, board)
+  return plan.map((task, at) => ({
     ...task,
+    ...(files[at] ? { attachments: files[at] } : {}),
     ...(Array.isArray(task.needs) ? { needs: task.needs.map((need) => boardNeed(need, keys)) } : {}),
     ...(typeof task.for === 'string' && !task.for.includes(':') ? { for: profileActor(principal, task.for) } : {}),
   })) as TaskInBatch[]
+}
+
+/**
+ * A plan's attachments as the board takes them: an attachment's ID goes as it is, and anything
+ * else is a file's path, uploaded as `--attach` uploads one. Every file is read before any is sent,
+ * so a path that isn't there makes nothing.
+ */
+async function planAttachments(plan: Record<string, unknown>[], where: string, board: Board): Promise<((Attachment | string)[] | undefined)[]> {
+  const read: ((string | { path: string; data: Uint8Array })[] | undefined)[] = []
+  for (const [at, task] of plan.entries()) {
+    if (task.attachments === undefined) {
+      read.push(undefined)
+      continue
+    }
+    if (!Array.isArray(task.attachments) || task.attachments.some((file) => typeof file !== 'string' || file.length === 0))
+      throw usage(`Task ${at + 1} of ${where} has attachments that aren't a list of files, such as ["job.json"].`, { next: [planHelp()] })
+    const files: (string | { path: string; data: Uint8Array })[] = []
+    for (const file of task.attachments as string[]) {
+      if (AttachmentId.safeParse(file).success) {
+        files.push(file)
+        continue
+      }
+      const data = await io.readFile(file)
+      if (!data) throw usage(`Can't attach ${file} to task ${at + 1} of ${where}. There's no such file.`, { reason: 'file_not_found', next: [] })
+      if (data.byteLength > DIRECT_UPLOAD_BYTES_MAX) throw tooLarge(file)
+      files.push({ path: file, data })
+    }
+    read.push(files)
+  }
+  const uploaded: ((Attachment | string)[] | undefined)[] = []
+  for (const files of read) {
+    if (files === undefined) {
+      uploaded.push(undefined)
+      continue
+    }
+    const sent: (Attachment | string)[] = []
+    for (const file of files) {
+      if (typeof file === 'string') sent.push(file)
+      else sent.push(await uploadFile(board, file.path, file.data))
+    }
+    uploaded.push(sent)
+  }
+  return uploaded
 }
 
 /** `--claim`, on `tasks create`: a flag there (`optionsFor`), where a grant's takes a value. */
@@ -2994,7 +3042,7 @@ async function tasks(args: string[]): Promise<number> {
     const [target, body, extra] = rest
     if (!target) throw usage("Missing a channel to start a task in, or a thread's ID to make one of.", { reason: 'missing_arguments' })
     if (extra !== undefined) throw usage(`tasks create takes a channel and quoted text: ${extra} is one too many.`)
-    if (flags.file !== undefined && flags.attach?.length) throw usage("Can't use --attach with --file: a plan's tasks take their files as attachments, by ID.", { next: [planHelp()] })
+    if (flags.file !== undefined && flags.attach?.length) throw usage("Can't use --attach with --file: a plan's tasks take their files as attachments, by path.", { next: [planHelp()] })
     if (flags.file !== undefined) return createPlan(target, body, flags.file)
     const lease = seconds('lease')
     if (lease !== undefined && !claimFlag()) throw usage('--lease is how long a claim holds the task: pass --claim too.')

@@ -180,6 +180,24 @@ describe('vb tasks create --file', () => {
     expect([(await task(quietFix!)).noSync, (await task(announce!)).noSync]).toEqual([true, false])
   }, 60_000)
 
+  it("attaches the files a plan's tasks name by path, as --attach does, and passes an attachment's ID through", async () => {
+    const dir = await tmp('board-plan-files-')
+    await writeFile(join(dir, 'job.json'), '{"build":"web"}')
+    const path = await planFile([{ key: 'build', text: 'build it', attachments: [join(dir, 'job.json')] }])
+    const made = JSON.parse((await vb(['tasks', 'create', 'files', '--file', path, '--json'])).stdout) as { tasks: MessageView[] }
+    expect(made.tasks[0]!.attachments).toMatchObject([{ name: 'job.json', size: 15 }])
+    // An ID a message already carries goes as it is: the same file, not another upload.
+    const id = made.tasks[0]!.attachments![0]!.id
+    const again = JSON.parse(await ok(['tasks', 'create', 'files', '--file', await planFile([{ text: 'build it again', attachments: [id] }]), '--json'])) as { tasks: MessageView[] }
+    expect(again.tasks[0]!.attachments).toMatchObject([{ id, name: 'job.json' }])
+    // A path that isn't there is refused before anything is made.
+    const plan = await planFile([{ text: 'build it', attachments: [join(dir, 'gone.json')] }])
+    const missing = await vb(['tasks', 'create', 'nofiles', '--file', plan])
+    expect(missing).toMatchObject({ code: 2, stdout: '' })
+    expect(missing.stderr.split('\n')[0]).toBe(`error: Can't attach ${join(dir, 'gone.json')} to task 1 of ${plan}. There's no such file.`)
+    expect(await ok(['channels'])).not.toMatch(/^nofiles\b/m)
+  }, 60_000)
+
   it("says what to do with a task's text the board won't take, and makes none of its batch", async () => {
     const path = await planFile([{ text: 'fix CVE-123 in acme/web' }, { text: 'x'.repeat(10_001) }], 'long.json')
     const refused = await vb(['tasks', 'create', 'long', '--file', path])
