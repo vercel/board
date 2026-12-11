@@ -1871,7 +1871,8 @@ for its own sync, and answers with what the adapter answers.
     imported in the order its webhooks pushed. So a webhook pushes what the
     platform sent and asks it nothing: what only the platform can say of an
     event (its author's name and picture, the users it mentions) is asked at
-    import, by the provider's `complete(event)`, in the thread's turn.
+    import, by the provider's `complete(event, raw)`, in the thread's turn,
+    from the event and the payload queued with it.
 - **Why it isn't in the board log:**
   - Raw payloads (tens of KB for GitHub) and a second event per inbound message
     would otherwise roughly double synced traffic in the log people read.
@@ -3517,8 +3518,10 @@ channel.
 as words: Slack's own while it runs (`A huddle started`, from its `blocks`),
 and once Slack marks it over, an edit that says it happened, how long it ran,
 and who was in it (`A huddle happened · 18 min · Ada Lovelace, Grace Hopper`).
-The webhook writes those people by ID and `complete` names them, as text and
-never as mentions; one Slack won't name is counted (`and 2 others`).
+The webhook writes the words without the people, and `complete` names them
+from `room` in the payload queued with the event, never from a message's text
+(the first 50, each once): as text and never as mentions, and one Slack won't
+name is counted (`and 2 others`).
 
 **Rendering.** Messages use the common author-prefixed body by default.
 A renderer passed to `deliver` (or through `render`) changes it; credentials and

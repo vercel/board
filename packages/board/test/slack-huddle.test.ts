@@ -32,14 +32,16 @@ const huddle = (ts: string, room: { people: string[]; started: number; ended?: n
 
 /**
  * A board that mirrors Slack's C1 as `dev` through the real Slack adapter, with Slack's Web API
- * answering from here. `sends` delivers a signed webhook of an event in C1, and `root` is the
- * channel's one thread as the board has it.
+ * answering from here. `sends` delivers a signed webhook of an event in C1, `root` is the
+ * channel's one thread as the board has it, and `asked` is each user Slack was asked about.
  */
 async function mirrored() {
   const config = { botToken: 'xoxb-test', botUserId: 'U_BOT', signingSecret: 'test-secret' }
   const missing = (code: string) => Promise.reject(Object.assign(new Error(code), { data: { error: code } }))
+  const asked: string[] = []
   vi.spyOn(Object.getPrototypeOf(createSlackAdapter(config).webClient), 'apiCall').mockImplementation(async (method: unknown, options: unknown) => {
     const user = (options as { user?: string } | undefined)?.user ?? ''
+    if (method === 'users.info') asked.push(user)
     if (method === 'users.info') return USERS[user] ? { ok: true, user: USERS[user] } : missing('user_not_found')
     if (method === 'auth.test') return { ok: true, user_id: 'U_BOT', bot_id: 'B_BOT', team_id: 'T1' }
     if (method === 'conversations.replies') return { ok: true, messages: [] }
@@ -59,7 +61,7 @@ async function mirrored() {
     sends({ type: 'message', subtype: 'message_changed', hidden: true, ts: `${now.ts}9`, event_ts: `${now.ts}9`, message: now, previous_message: before })
   const julian = await caller(board.fetch, await personToken('julian'), {})
   const root = async () => ((await julian('GET', '/messages?channel=dev')).body.messages as Kept[])[0]
-  return { sends, changes, root }
+  return { sends, changes, root, asked }
 }
 
 it("reads a huddle that's running as Slack's own words for it", async () => {
@@ -84,4 +86,14 @@ it("counts the people in a huddle Slack won't name", async () => {
   const { sends, root } = await mirrored()
   await sends(huddle('300.1', { people: ['U_ADA', 'U_GONE', 'U_LEFT'], started: 1000, ended: 5000 }))
   await vi.waitFor(async () => expect((await root())?.text).toBe('A huddle happened · 1 h 7 min · Ada Lovelace and 2 others'))
+})
+
+// Only Slack says who was in a huddle, in what it sends with one. A person's text names no one, whatever it carries.
+it("leaves a person's message that reads like a huddle's as they wrote it, and asks Slack about no one in it", async () => {
+  const { sends, root, asked } = await mirrored()
+  // Their own words, with a user's ID set off by characters from Unicode's private use area.
+  await sends({ type: 'message', user: 'U_ADA', ts: '400.1', text: 'A huddle happened · 18 min · \uF8F4U_GRACE\uF8F5' })
+  await vi.waitFor(async () => expect((await root())?.text).toContain('A huddle happened · 18 min'))
+  expect((await root())?.text).not.toContain('Grace Hopper')
+  expect(asked).toEqual(['U_ADA'])
 })

@@ -249,7 +249,7 @@ If storing fails, the webhook answers 500 so the platform retries.
 emitted them. So emit an event before asking the platform about it: a message
 whose webhook waits on a lookup queues behind a quick reply sent after it, and
 lands after it. Name a user by their ID in `receive`, and fill in what only
-the platform can say in [`complete(event)`](#optional-methods), which the
+the platform can say in [`complete(event, raw)`](#optional-methods), which the
 board calls as it imports the event.
 
 **Options** passed to `super()`:
@@ -273,7 +273,7 @@ Each has a default that does nothing, or says the platform can't:
 | `uploadFiles(thread, files)`, `deleteFiles(ids)`, `refusesFiles(error)` | Files out. `refusesFiles` tells a permanent refusal (notes instead) from a failure worth retrying |
 | `fetchFile(file, raw)` | Files in. `raw` is the event that named the file, as the inbox kept it, for a platform whose event is the file |
 | `fetchRoot(thread)` | Recovering a root when a reply arrives in a thread the board hasn't seen |
-| `complete(event)` | What a webhook left for the platform to say of an event: its author's name and picture, and those of the users it mentions. The board calls it as it imports the event, in its thread's turn, and takes the event it returns, which stays in its thread |
+| `complete(event, raw)` | What a webhook left for the platform to say of an event: its author's name and picture, and those of the users it mentions. The board calls it as it imports the event, in its thread's turn, and takes the event it returns, which stays in its thread. `raw` is the payload `receive` emitted with the event: ask about what the platform sent, not what a message's text says |
 | `fetchLink(link, linker)` | Reading a linked message the platform didn't describe. `linker` is the message that links it, where the platform may have described it since |
 | `permalink(event)` | A sync function's `permalink()`: the platform's own link to the event's message |
 | `inboxChannel(key, thread)` | The platform channel a thread is in (`desk:support` for `desk:support:t_812`), without calling the platform: `sync.channel` going out, which `channels` routes by |

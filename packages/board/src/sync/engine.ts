@@ -629,7 +629,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     const platform = platformOf(key)
     // Who its users are is asked of the platform here, in the thread's turn, not while its webhook
     // waited: beside the board's own first read, so it costs the import no more time than that.
-    const [completed, found] = await Promise.all([platform.complete(received.event), find({ thread: received.event.thread })])
+    const [completed, found] = await Promise.all([platform.complete(received.event, received.raw), find({ thread: received.event.thread })])
     // What a provider completes is the board's to check, as what it received was. It stays in its thread, which is what was read.
     const said = ExternalEvent.parse(storableJson(completed))
     if (said.thread !== received.event.thread) throw new Error(`${platform.platform} completed an event into another thread`)

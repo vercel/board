@@ -151,9 +151,11 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
    * are, by name and picture. The board asks when it imports the event, in its thread's turn, and
    * never while the webhook that brought it waits. A webhook queues what the platform sent and
    * asks it nothing, so a thread's events queue in the order they came, however long the platform
-   * takes over one of them. Without it, an event is what its webhook made of it.
+   * takes over one of them. `raw` is what the webhook queued with the event, the platform's own
+   * payload: what to ask about comes from there, never from what a message's text says. Without
+   * it, an event is what its webhook made of it.
    */
-  async complete(event: ExternalEvent): Promise<ExternalEvent> { return event }
+  async complete(event: ExternalEvent, _raw?: unknown): Promise<ExternalEvent> { return event }
   /**
    * A file's bytes, for the board to keep: fetched from the platform, or made from `raw`, the
    * event that named the file as the inbox kept it, where the event itself is the file. Null for
