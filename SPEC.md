@@ -3512,6 +3512,14 @@ route. Nothing is stored. It answers like a read otherwise: 404
 `not_synced_here` on a board that doesn't run the entry, and `manage` in every
 channel.
 
+**Huddles.** Slack posts a huddle as a message by Slackbot with no text
+(`subtype: huddle_thread`) and keeps the call beside it, in `room`. It imports
+as words: Slack's own while it runs (`A huddle started`, from its `blocks`),
+and once Slack marks it over, an edit that says it happened, how long it ran,
+and who was in it (`A huddle happened · 18 min · Ada Lovelace, Grace Hopper`).
+The webhook writes those people by ID and `complete` names them, as text and
+never as mentions; one Slack won't name is counted (`and 2 others`).
+
 **Rendering.** Messages use the common author-prefixed body by default.
 A renderer passed to `deliver` (or through `render`) changes it; credentials and
 sender-account authorization remain separate from presentation.
