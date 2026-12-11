@@ -398,7 +398,7 @@ export const readersContract = contract({
      * message mentioned them, written at `when` where that isn't when this event was.
      */
     'thread.followed': z.object({ reader: Reader, thread: MessageId, by: z.literal('mentioned').optional(), when: Millis.optional() }),
-    /** `reader` left it: a post of theirs after this follows it again. */
+    /** `reader` left it, followed or not: nothing written there is theirs for a channel they follow either, until a post of theirs, a mention of them, or their asking follows it again. */
     'thread.unfollowed': z.object({ reader: Reader, thread: MessageId }),
     /** (server) `reader` wrote the message at board index `at` in the thread rooted at `thread`, at `when`: their newest there, which follows it. */
     'thread.posted': z.object({ reader: Reader, thread: MessageId, at: At, when: Millis }),

@@ -81,6 +81,9 @@ unfollowed 4
 - **A thread** is followed by any message of it: `vb inbox follow 790`.
 - **Unfollowing a thread stops it,** until you post in it again. A mention
   there still arrives, and follows it again.
+- **It stays quiet in a channel you follow too.** Unfollowing a thread leaves
+  it, whether you followed it or it reached you by its channel: the channel
+  brings the rest, and nothing of that thread.
 - **`follows`** lists your channels, then your threads, the one followed last
   first, and says whether you asked, posted, or were mentioned.
 

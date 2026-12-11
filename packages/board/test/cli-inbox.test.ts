@@ -119,6 +119,22 @@ describe('vb inbox', () => {
     expect(said(await vb(['inbox', 'follows']))).toBe('following nothing')
   })
 
+  it('leaves a thread in a channel you follow: the channel brings what is written beside it, and nothing of it', async () => {
+    expect(said(await vb(['inbox', 'follow', 'inbox-left']))).toBe('following inbox-left')
+    const root = await adaPosts('inbox-left', 'db is down')
+    expect(await items()).toEqual([{ thread: root, message: null, reasons: ['channel'], unread: 1 }])
+    // It reached Julian by the channel alone, and it's his to leave all the same.
+    expect(said(await vb(['inbox', 'unfollow', root]))).toBe(`unfollowed ${root}`)
+    expect(said(await vb(['inbox', 'unfollow', root]))).toBe(`not following ${root}`)
+    await adaReplies(root, 'back up')
+    const beside = await adaPosts('inbox-left', 'deploys are paused')
+    expect(await items()).toEqual([
+      { thread: beside, message: null, reasons: ['channel'], unread: 1 },
+      { thread: root, message: null, reasons: ['channel'], unread: 1 },
+    ])
+    await vb(['inbox', 'unfollow', 'inbox-left'])
+  })
+
   it('lists the threads you follow a page at a time, the one followed last first, with the command for the rest', async () => {
     // Two threads Julian posted in, one after the other.
     const one = await adaPosts('inbox-pages', 'one')

@@ -4533,7 +4533,7 @@ that holds:
 | `mention` | its text mentions the reader, as `@[actor-id]` (see [Handles and mentions](#handles-and-mentions)) |
 | `task` | the thread's [task](#tasks) is assigned to the reader |
 | `thread` | the reader follows its thread: they posted in it, were mentioned in it, or asked to |
-| `channel` | the reader follows its channel, or a subtree it's in |
+| `channel` | the reader follows its channel, or a subtree it's in, and hasn't left its thread |
 | `added` | the reader added the thread, or the message, by hand |
 
 - **Your own writes add nothing.** A message never reaches its author's inbox.
@@ -4548,6 +4548,11 @@ that holds:
   they don't follow.
 - **A followed channel adds everything written there** from the follow on: new
   threads, and replies in threads that were there before it.
+- **A thread its reader left stays quiet,** whatever channel they follow covers
+  it, then or later. Unfollowing a thread is leaving it, whether they followed
+  it or it reached them by its channel alone, and the rest of the channel
+  arrives as before. Posting in it, a mention there, or asking to follow it is
+  the way back in.
 - **A task assigned to a reader arrives,** with nothing posted: as it's made
   for them (`for`), and when it's assigned to them later. Its thread's item
   gets the reason `task`, and `unreadTask: 'assigned'`. One they assigned to
@@ -4558,7 +4563,8 @@ that holds:
   as it turns ready, with `task`, whoever it's assigned to after: one put
   back in the pool before they look is still theirs to hear of. It reaches
   whoever follows its thread or its channel, with `thread` and `channel`, as
-  a reply nobody wrote would: its item's `unreadTask` is `ready`. A reader
+  a reply nobody wrote would, so not by its channel for one who left its
+  thread: its item's `unreadTask` is `ready`. A reader
   whose own write to the task readied it, a change to what
   it needs, a hold they lifted, or making it with needs that had completed,
   isn't told what they did. One who completed what it waited for is: that
@@ -4616,7 +4622,7 @@ that holds:
 
 ```text
 remove #812, then someone replies in it     → #812 is back, unread: removing isn't unfollowing
-unfollow #812, then someone replies in it   → nothing
+unfollow #812, then someone replies in it   → nothing, in a channel you follow too
 …then someone mentions you in it            → #812 is back: a mention always arrives, and follows it again
 reply in #812                               → you follow it again, and it's read up to your reply
 add #950, then someone replies in it        → nothing new: adding isn't following
@@ -4712,7 +4718,7 @@ next: vb inbox --wait 1m --as claude --after 2
 | POST | `/me/inbox/read` | `{ id, unread? }`. Answers `{ item }` |
 | POST | `/me/inbox/snooze` | `{ id, until }`: an ISO time later than now, or null to end one. Answers `{ item }` |
 | POST | `/me/inbox/follow` | `{ channel }` (a channel, or `www/` for it and its subtree) or `{ thread }` (any message in it). Answers `{ follow }`, as it is when it was followed already. A channel the caller can't read is 403 |
-| POST | `/me/inbox/unfollow` | The same body. Answers `{ unfollowed }`, false when the caller didn't follow it. A channel the caller can't read is 403, followed or not |
+| POST | `/me/inbox/unfollow` | The same body. Answers `{ unfollowed }`: false for a channel the caller didn't follow, and for a thread they had left already. A thread is left whether they followed it or not, so a channel they follow brings none of it. A channel the caller can't read is 403, followed or not |
 | GET | `/me/inbox/follows` | `{ follows, older }`: every channel the caller may read, then the caller's threads, the one followed last first, a page at a time (`limit`, `before`). Each is `{ channel }` or `{ thread }`, with `by` (`asked`, `posted`, or `mentioned`) and `at`, for a thread posted in the caller's newest post there |
 
 An inbox's events are `{ type: 'inbox.item', cursor, change, item }`, for an
@@ -4758,12 +4764,13 @@ and names `vb sources <word> events`.
   Session `following:<actor>` holds what decides what's theirs, which no
   cursor counts: the channels and threads they follow now (a thread because
   they posted in it, asked to, or were mentioned in it, whichever came last),
+  the threads they left,
   and how far the board's log has been gone through for them. Each inbox
   request first goes through the board's log from there to its head, 200
   events at a time, and looks at each post once. One of the reader's own
   follows its thread and reads their item for it up to itself. Any other is
   theirs when it mentions them, when they follow its thread, or when a channel
-  they follow covers it. One whose channel any token of the reader's actor may
+  they follow covers it and they haven't left its thread. One whose channel any token of the reader's actor may
   read now moves into `reader:<actor>` (`item.arrived`), with the time it was
   written, under an ID derived from the reader and the post, so two requests
   at once add it once. One none may is passed over, and nothing is kept of it.
@@ -4835,6 +4842,9 @@ their own inbox.
   posted in, but nothing its reader wrote.
 - A mention follows its thread for whoever it names, from that message on,
   until they unfollow it, and a later mention follows it again.
+- A thread its reader left stays out of their inbox in a channel they follow
+  too, one they never followed by itself included, while what's written
+  beside it arrives: a mention there arrives, and follows it again.
 - An item stays until it's removed: reading leaves it, what arrives next
   brings a removed one back, and after unfollowing only a mention does.
   Posting again follows again, and reads up to the post.

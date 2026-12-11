@@ -2463,6 +2463,38 @@ const CHECKS: Check[] = [
   },
   {
     group: 'inbox',
+    name: 'keeps a thread its reader left out of their inbox in a channel they follow too, until a mention there follows it again',
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor } = inbox
+      await reader.inbox.follow({ channel: ctx.channel })
+      const root = await post(ctx, 'conformance: a thread to leave, where its reader follows')
+      const beside: string[] = []
+      try {
+        await arrives(ctx, reader, root.id, (found) => found.unread === 1, `#${root.id}, written in a followed channel, should be in the inbox`)
+        // It reached them by the channel alone, and leaving it is theirs to say all the same.
+        same(await reader.inbox.unfollow({ thread: root.id }), true, 'leaving a thread in a followed channel, which its reader never followed by itself')
+        same(await reader.inbox.unfollow({ thread: root.id }), false, 'leaving it again')
+        await reply(ctx, root.id, 'conformance: after its reader left, for no one')
+        // The channel still brings what's written beside it.
+        const next = await post(ctx, 'conformance: a new thread, beside the one its reader left')
+        beside.push(next.id)
+        await arrives(ctx, reader, next.id, (found) => found.unread === 1, `#${next.id}, a new thread in a followed channel, should arrive though its reader left another there`)
+        same((await inboxItem(reader, root.id))?.unread, 1, `the unread of #${root.id}, which a reply written after its reader left adds nothing to, though they follow its channel`)
+        // A mention is the way back in: it arrives, by itself, and what's written next does again.
+        await reply(ctx, root.id, `conformance: and @[${actor}] again`)
+        await arrives(ctx, reader, root.id, (found) => found.unread === 2, `a mention in #${root.id} should arrive, and not the reply written after its reader left it in a channel they follow`)
+        await reply(ctx, root.id, 'conformance: after the mention')
+        await arrives(ctx, reader, root.id, (found) => found.unread === 3, `a mention should follow #${root.id} again for a reader who left it`)
+      } finally {
+        await reader.inbox.unfollow({ channel: ctx.channel }).catch(() => {})
+        await leaveInbox(reader, [root.id, ...beside])
+      }
+    },
+  },
+  {
+    group: 'inbox',
     name: 'keeps an item until its reader removes it: reading leaves it, what arrives next brings a removed one back, and after unfollowing only a mention does',
     run: async (ctx) => {
       const inbox = await inboxOf(ctx)

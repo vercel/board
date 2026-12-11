@@ -855,6 +855,9 @@ function fakeBoard(shared: Shared, boardId: string) {
     const last = toggles.findLast((toggle) => toggle.at < sequence)
     return !last?.on ? undefined : last.posted ? ('posted' as const) : last.mentioned ? ('mentioned' as const) : ('asked' as const)
   }
+  /** Whether an actor had left a thread by its message at `sequence`: their last turn before it was to leave. A channel they follow brings them nothing of it. */
+  const leftThread = (threadId: string, actorId: string, sequence = Number.POSITIVE_INFINITY) =>
+    threadFollows.get(threadId)?.get(actorId)?.toggles.findLast((toggle) => toggle.at < sequence)?.on === false
   /** The reader an ID names, as the grants match one: a person, a deployment, or an app. A workload's grants match claims only its token carries. */
   const readerNamed = (actorId: string): Who | null => {
     const [issuer, kind, ...rest] = principalOfId(actorId).split(':')
@@ -907,7 +910,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     for (const [actorId, { toggles }] of threadFollows.get(thread.id) ?? []) if (followsThread(toggles, message.sequence)) reaches(actorId, 'thread')
     const parts = channel.split('/')
     for (const name of [channel, ...parts.map((_, i) => `${parts.slice(0, i + 1).join('/')}/`)])
-      for (const [actorId, since] of channelFollows.get(name) ?? []) if (since < message.createdAt) reaches(actorId, 'channel')
+      for (const [actorId, since] of channelFollows.get(name) ?? []) if (since < message.createdAt && !leftThread(thread.id, actorId, message.sequence)) reaches(actorId, 'channel')
     for (const [actorId, reasons] of reach) {
       if (!grantsLetRead(actorId, channel)) continue
       const reader = readerOf(actorId)
@@ -953,7 +956,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     if (news === 'ready') {
       for (const [actorId, { toggles }] of threadFollows.get(thread.id) ?? []) if (followsThread(toggles, last + 1)) reaches(actorId, 'thread')
       const parts = channel.split('/')
-      for (const name of [channel, ...parts.map((_, i) => `${parts.slice(0, i + 1).join('/')}/`)]) for (const [actorId, since] of channelFollows.get(name) ?? []) if (since <= now()) reaches(actorId, 'channel')
+      for (const name of [channel, ...parts.map((_, i) => `${parts.slice(0, i + 1).join('/')}/`)]) for (const [actorId, since] of channelFollows.get(name) ?? []) if (since <= now() && !leftThread(thread.id, actorId)) reaches(actorId, 'channel')
     }
     for (const [actorId, reasons] of reach) {
       if (!grantsLetRead(actorId, channel)) continue
@@ -1176,7 +1179,8 @@ function fakeBoard(shared: Shared, boardId: string) {
       const how = followsThread(follow.toggles)
       const at = Math.max(thread.messageCount, follow.toggles.at(-1)?.at ?? 0)
       if (found[2]) {
-        if (!how) return { unfollowed: false }
+        // Leaving is a turn of its own for a thread they never followed too: false only when they had left it already.
+        if (follow.toggles.at(-1)?.on === false) return { unfollowed: false }
         follow.toggles.push({ at, on: false })
         delete follow.listedAt
         return { unfollowed: true }

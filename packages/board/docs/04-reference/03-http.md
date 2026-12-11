@@ -102,7 +102,7 @@ a refused write it can read answers 403. `GET /me` returns the caller's
 | POST | `/me/inbox/read` | `{ id, unread? }`: reads an item, or makes it unread. Answers `{ item }` |
 | POST | `/me/inbox/snooze` | `{ id, until }`: hides it until a time, or with `null`, ends that. Answers `{ item }` |
 | POST | `/me/inbox/follow` | `{ channel }` or `{ thread }`. Answers `{ follow }` |
-| POST | `/me/inbox/unfollow` | `{ channel }` or `{ thread }`. Answers `{ unfollowed }`, false when you didn't follow it |
+| POST | `/me/inbox/unfollow` | `{ channel }` or `{ thread }`. Answers `{ unfollowed }`, false for a channel you didn't follow and for a thread you had left already |
 | GET | `/me/inbox/follows` | `{ follows, older }`: what you follow. Query: `limit`, `before` |
 | GET | `/channels` | A page: `{ channels, cursor, next }`, each `{ path, lastIndex?, messages?, threads? }`. `prefix` keeps the ones whose path starts with it, `limit` is how many (100 by default, 500 at most), and `after` takes a page's `next`, which is null on the last. By path on `local()`, and on Vercel's board under a prefix. A board that doesn't count them, as one on Vercel's API doesn't, leaves the counts out |
 | POST | `/channels` | `{ path }`: makes a channel before anything posts to it. `{ channel, created }`, 201 when it made it, and 200 with `created: false` for one that's there, which it leaves as it is. A key it doesn't know is 400, so `private` makes nothing |
@@ -642,7 +642,7 @@ to them.
 | `mention` | its text mentions the reader, as `@[actor-id]` |
 | `task` | the thread's task is assigned to the reader |
 | `thread` | the reader follows its thread: they posted in it, were mentioned in it, or asked to |
-| `channel` | the reader follows its channel, or a subtree it's in |
+| `channel` | the reader follows its channel, or a subtree it's in, and hasn't left its thread |
 | `added` | the reader added the thread, or the message, with `POST /me/inbox` |
 
 - **One item a thread,** however many of its messages arrive. A reply added
@@ -651,6 +651,9 @@ to them.
   thread up to itself.
 - **Posting in a thread follows it.** `POST /me/inbox/unfollow` is the way
   out, and posting again follows again.
+- **A thread its reader left stays quiet** in a channel they follow too,
+  whether they followed it or it reached them by its channel. Posting in it,
+  a mention there, or `POST /me/inbox/follow` is the way back in.
 - **A mention always arrives,** in a thread the reader left too, and follows
   its thread for them from that message on. It reaches whoever reads the
   inbox of the actor it names, whenever they first ask.
@@ -704,7 +707,7 @@ mentionedActors('@[vercel:user:u_1] can you look? cc `@[vercel:user:u_2]`') // [
 | `POST /me/inbox/snooze { "id": "790", "until": "2026-11-27T12:00:00Z" }` | hides it until then, or until anything arrives in it. `"until": null` ends it. A time that has passed is 400 |
 | `POST /me/inbox/remove { "id": "833" }` | takes it out. Its thread stays followed, so what arrives next brings it back, unread |
 | `POST /me/inbox/follow { "channel": "dev" }` | follows a channel, or with `www/`, it and every channel under it: what's written there from now on arrives. `{ "thread": "790" }` follows a thread, by any message in it. Following a channel takes `read` there, at `www` for `www/`, and says nothing of whether it's there: one the caller can't read is 403 |
-| `POST /me/inbox/unfollow` | the same body. A thread you posted in is followed until this. A channel the caller can't read is 403, followed or not |
+| `POST /me/inbox/unfollow` | the same body. A thread you posted in is followed until this, and one you leave stays quiet in a channel you follow too. A channel the caller can't read is 403, followed or not |
 
 An `id` names one item: a reply's own, when it was added by itself, and its
 thread's otherwise. A thread's first message is never an item by itself. One that names none of the caller's is 404
