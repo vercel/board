@@ -202,7 +202,7 @@ describe('the conformance kit', () => {
     expect((await client.grants()).map((grant) => grant.id)).toEqual(['g1', 'g2', 'g3'])
     expect([...new Set(report.checks.map((check) => check.group))]).toEqual(['core', 'paging', 'search', 'schedules', 'tasks', 'inbox', 'typing', 'grants', 'schemas', 'attachments', 'watchers', 'sync'])
     expect(report.checks.filter((check) => check.group === 'tasks').map((check) => check.status)).toEqual(Array.from({ length: 26 }, () => 'passed'))
-    expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 13 }, () => 'passed'))
+    expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 14 }, () => 'passed'))
     expect(report.checks.filter((check) => check.group === 'typing').map((check) => check.status)).toEqual(Array.from({ length: 6 }, () => 'passed'))
     expect(report.checks.filter((check) => [...PATHS, TASK_UNDER, TASKS_FOR_UNDER, LISTED_UNDER, 'lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names', SEARCH_UNDER].includes(check.name)).map((check) => check.status)).toEqual(Array(8).fill('passed'))
     // Its reader's inbox is as it found it: nothing in it, and nothing followed.
@@ -864,6 +864,33 @@ describe('the conformance kit', () => {
     const open = testBoard({ scheduler: fakeQueue().scheduler })
     const admits = broken(open.fetch, { body: (text) => (text.includes('"pattern":null') ? text.replace('"can":[]', '"can":["read"]') : text) })
     expect(find(await conformance(await clientOf(admits)), 'lets everyone narrow')).toMatchObject({ status: 'failed', detail: `what everyone's grant gives them: expected [], got ["read"]` })
+  })
+
+  it('fails a board whose followed channel brings a thread its reader left, and one that lets them leave only a thread they follow', async () => {
+    const left = (report: Awaited<ReturnType<typeof conformance>>) => report.checks.find((check) => check.name.startsWith('keeps a thread its reader left out of their inbox'))
+    const leaves = async (request: Request) =>
+      request.method === 'POST' && new URL(request.url).pathname.endsWith('/me/inbox/unfollow') ? ((await request.clone().json()) as { thread?: string }).thread : undefined
+    // Leaving a thread ends a follow of it, and nothing else: one its reader never followed isn't theirs to leave.
+    const followedOnly = testBoard({ scheduler: fakeQueue().scheduler })
+    const refusing: Fetch = async (request) => ((await leaves(request)) === undefined ? followedOnly.fetch(request) : Response.json({ unfollowed: false }))
+    expect(left(await conformance(await clientOf(refusing)))).toMatchObject({
+      status: 'failed',
+      detail: 'leaving a thread in a followed channel, which its reader never followed by itself: expected true, got false',
+    })
+    // It says the thread is left, once, and the channel its reader follows goes on bringing it.
+    const stillBrings = testBoard({ scheduler: fakeQueue().scheduler })
+    const said = new Set<string>()
+    const forgetting: Fetch = async (request) => {
+      const thread = await leaves(request)
+      if (thread === undefined) return stillBrings.fetch(request)
+      const unfollowed = !said.has(thread)
+      said.add(thread)
+      return Response.json({ unfollowed })
+    }
+    expect(left(await conformance(await clientOf(forgetting)))).toMatchObject({
+      status: 'failed',
+      detail: expect.stringMatching(/^the unread of #\d+, which a reply written after its reader left adds nothing to, though they follow its channel: expected 1, got 2$/),
+    })
   })
 
   it("fails a board whose inbox acks nothing, or queues a platform's retry as a new event", async () => {

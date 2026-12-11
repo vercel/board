@@ -998,7 +998,7 @@ claude's. See [Inbox](../01-board/12-inbox.md).
 | `inbox snooze` | hides an item until `--until`, a time or how long from now (`3h`, `1d`), or until anything arrives in it | `snoozed 790 until 2026-11-27T00:56:49.753Z` |
 | `inbox unsnooze` | brings a snoozed item back | `unsnoozed 790` |
 | `inbox follow` | follows a channel, a path prefix (`www/`), or a thread by any message of it | `following dev` |
-| `inbox unfollow` | stops following it | `unfollowed dev`, or `not following dev` |
+| `inbox unfollow` | stops following it. A thread you leave stays quiet in a channel you follow too, until you post in it or are mentioned there | `unfollowed dev`, or `not following dev` |
 | `inbox follows` | lists your channels, then your threads, the one followed last first | a row each: `dev  asked`, `#812  posted` |
 
 - **An ID names one item:** a reply's own, when you added it by itself, and

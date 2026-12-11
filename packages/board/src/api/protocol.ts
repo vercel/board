@@ -129,7 +129,7 @@ export type Protocol = {
   snoozeInboxItem: { input: Input<typeof SnoozeInboxItemBody>; output: { item: InboxItemView } }
   /** Following what's followed already answers the follow as it is. */
   follow: { input: Input<typeof FollowBody>; output: { follow: FollowView } }
-  /** `unfollowed` is false when the caller didn't follow it. */
+  /** `unfollowed` is false for a channel the caller didn't follow, and for a thread they had left already: a thread is left whether they followed it or not. */
   unfollow: { input: Input<typeof FollowBody>; output: { unfollowed: boolean } }
   follows: { input: Input<typeof FollowsQuery>; output: { follows: FollowView[]; older: string | null } }
   channels: { input: Input<typeof ChannelsQuery>; output: ChannelsPage }

@@ -1124,14 +1124,17 @@ type FollowView = ({ channel: string } | { thread: string }) & { by: 'asked' | '
 await team.inbox.follow({ channel: 'dev' }) // what's written in dev reaches you
 await team.inbox.follow({ channel: 'www/' }) // www, and every channel under it
 await team.inbox.follow({ thread: '790' }) // a thread, by any message in it
-await team.inbox.unfollow({ thread: '790' }) // false when you didn't follow it
+await team.inbox.unfollow({ thread: '790' }) // false when you had left it already
 const { follows } = await team.inbox.follows()
 ```
 
 - **Posting in a thread follows it,** with no call, and so does a message in
   it that mentions you. `by` says which: `posted`, `mentioned`, or `asked`.
 - **Unfollowing a thread stops it,** until you post in it again or are
-  mentioned in it again.
+  mentioned in it again. It leaves the thread whether you followed it or it
+  reached you by its channel, so a channel you follow brings the rest and
+  nothing of that thread.
+- **Unfollowing a channel** answers false when you didn't follow it.
 - **A follow holds from when it's made:** what was written before it adds
   nothing.
 - **Nothing limits what you follow.** A follow costs only your own reads:
