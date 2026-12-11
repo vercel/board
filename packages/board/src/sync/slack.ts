@@ -380,8 +380,6 @@ type SlackMessage = {
   ts?: string
   text?: string
   subtype?: string
-  /** What Slack shows for a message, which is all the words one it posts itself may have. */
-  blocks?: unknown
   /** The huddle a `huddle_thread` message stands for. */
   room?: SlackRoom
   /** The workspace it was posted in. */
@@ -393,7 +391,7 @@ type SlackMessage = {
   /** The picture a message was posted under, where it names one. */
   icons?: SlackBot['icons']
   files?: SlackFile[]
-  /** Its layout, where it was posted with one. */
+  /** Its layout, where it was posted with one: all the words a message Slack posts itself may have. */
   blocks?: SlackBlock[]
   thread_ts?: string
   reply_count?: number
