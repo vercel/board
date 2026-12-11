@@ -3061,12 +3061,18 @@ dead-letters and holds up its thread's lane.
   retry) sends what its author has since edited, and nothing they deleted.
   Each sync delivers only to its own keys' targets.
 - **Attachments go where a platform takes them.** Slack gets the files
-  themselves. A new thread's root is one message, its files under its text:
-  the upload's `initial_comment` is the text, and the message's `ts` is read
-  from where Slack shared the file (`files.info`), so its receipt records the
-  files too. A reply's text posts first, and its receipt is recorded, then the
+  themselves. A new thread's root whose files are all images Slack shows in a
+  message (PNG, JPEG, GIF) is one message, under its author's name: each image
+  is uploaded as the app's own, shared nowhere, and the message's layout shows
+  it by Slack's ID for it (an image block's `slack_file`), so its receipt
+  records the files too. Slack drops a layout an edit leaves out, so an edit
+  to a root reads the message from Slack and sends its images again, and one
+  that couldn't read it is not made. Only an app that reads the channel's
+  history (`channels:history`, `groups:history`) shows images this way. A root
+  with any other file posts its text alone, as a reply does. A reply's text
+  posts first, and its receipt is recorded, then the
   files upload into the same thread as a message of their own, and
-  `message.files_synced` records Slack's IDs for them. So a reply's failed
+  `message.files_synced` records Slack's IDs for them. So a failed
   upload retries alone, without posting the text twice, and deleting the
   message on the board deletes the files on Slack too. If Slack refuses files (say, the
   app lacks `files:write`), the text is edited to add a line per file
@@ -3431,10 +3437,9 @@ board's built-in SVG avatar shows its person's Vercel avatar: the picture the
 person's CLI sent on their own messages, or else
 `vercel.com/api/www/avatar?u=<handle>`. Without either, it keeps the app's
 icon. This needs `chat:write.customize`, which the board checks once with
-`auth.test`; without it, every message posts as the app with the label. A new
-thread whose root carries files posts as the app with the label too, since a
-file upload can't set a sender. An edit leaves the label out only where Slack
-shows the message under its author's name.
+`auth.test`; without it, every message posts as the app with the label. An
+edit leaves the label out only where Slack shows the message under its
+author's name.
 
 **Message links.** A Slack permalink in a message (`…/archives/C0123/p…`)
 becomes one of the message's `links`; its text stays as written. A link to a

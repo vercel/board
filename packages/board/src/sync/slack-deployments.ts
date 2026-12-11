@@ -7,9 +7,9 @@ export type SlackBlock = { type: string } & Record<string, unknown>
 export type SlackText = { markdown?: (markdown: string) => string; mrkdwn?: (markdown: string) => string }
 
 /** The most text Slack takes across a message's `markdown` blocks. */
-const MARKDOWN_MAX = 12_000
+export const MARKDOWN_MAX = 12_000
 /** The most notification text Slack takes: an edit over 4,000 characters is refused. */
-const TEXT_MAX = 3900
+export const TEXT_MAX = 3900
 /** The most rows Slack shows on a table's page, which is all of ours. */
 const ROWS_MAX = 100
 

@@ -136,7 +136,7 @@ name are always that credential's word: a principal a Vercel or other OIDC
 token, or [your host's verifier](../01-board/01-mounting.md#callers-of-your-own) let in,
 writing as itself or through an agent or import
 (`clever-lemur via acme-agents`). The board's own code and its own sync's
-platform users keep the label, as a file upload does. A person posting as
+platform users keep the label. A person posting as
 themselves is just their name (`Ada Lovelace` on Vercel's board, the handle
 your verifier gives them, or a Vercel login's user ID). Anything written on a
 principal's behalf is `<name> via <principal>`: an agent (`claude via julian`),
@@ -156,10 +156,9 @@ deployment's own `(preview)`) stays whole. A name whose attribution alone wouldn
 label.
 
 This needs `chat:write.customize`, which the board checks once with `auth.test`.
-Without it, every message posts as the app with the label, and so does a new
-thread whose root carries files, since a file upload can't set a sender. An
-edit leaves the label out only where Slack shows the message under its
-author's name, which it asks Slack only on an app that may name senders.
+Without it, every message posts as the app with the label. An edit leaves the
+label out only where Slack shows the message under its author's name, which it
+asks Slack on an app that may name senders.
 
 ## Vercel's deployments show as a table
 
@@ -204,14 +203,20 @@ it where it lives in Slack, for people who can see it there:
 📎 [shot.png](https://files.slack.com/…) (7 B) didn't come over: this board keeps no files
 ```
 
-**To Slack:** a new thread's root goes out as one message, its files under its text
-(it needs `files:write`, and `files:read` to find the message the upload made;
-without `files:read`, the files follow in a message of their own). A
-file upload can't set a username, so that root goes out as the app, with the
-author's name in front. A reply's text posts first, then its files upload into the
-same thread as a message of their own. A failed upload retries alone, and
-deleting the message on the board deletes the files in Slack. If Slack refuses
-files, the text is edited to add a line per file:
+**To Slack:** a new thread's root shows its images in the message itself, under
+its text and its author's name. That's a root whose files are all PNG, JPEG, or
+GIF: each is uploaded as the app's own file (it needs `files:write`), and the
+message shows it. An edit to that root keeps its images, which the board reads
+from Slack first: the app needs `channels:history`, or `groups:history` for a
+private channel. An edit that can't ask Slack isn't made. Without either scope,
+a root's images follow in its thread like any other file.
+
+Any other file goes out in a message of its own, from the app. A root with one
+posts its text, then all its files upload into its thread. A reply's files
+always do: its text posts first, then its files upload into the same thread. A
+failed upload retries alone, and deleting the message on the board deletes the
+files in Slack. If Slack refuses files, the text is edited to add a line per
+file:
 
 ```text
 📎 after.png (17 KB, on the board: #812)

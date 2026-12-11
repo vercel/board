@@ -67,22 +67,26 @@ it("leaves a name to board: one it didn't resolve pings no one, though the adapt
   expect(sent).toEqual(['first', '@malte have a look'])
 })
 
-it('keeps them in the comment of a new thread that carries files, which Slack takes as its older mrkdwn', async () => {
-  const comments: string[] = []
+it('keeps them in a new thread that shows images, in its text and in what a notification says', async () => {
+  const layouts: { text?: string; blocks?: unknown[] }[] = []
   const client = {
-    conversations: { list: async () => ({}), info: async () => ({}) },
+    conversations: { list: async () => ({}), info: async () => ({}), replies: async () => ({ messages: [] }) },
     files: {
       delete: async () => ({}),
-      uploadV2: async (args: { initial_comment: string; file_uploads: { filename: string }[] }) => {
-        comments.push(args.initial_comment)
-        return { files: [{ files: args.file_uploads.map((file) => ({ id: `F_${file.filename}` })) }] }
-      },
-      info: async () => ({ file: { shares: { public: { C1: [{ ts: '1700000000.000400' }] } } } }),
+      uploadV2: async (args: { file_uploads: { filename: string }[] }) => ({ files: [{ files: args.file_uploads.map((file) => ({ id: `F_${file.filename}` })) }] }),
     },
-    auth: { test: async () => ({ response_metadata: { scopes: ['files:write', 'files:read'] } }) },
+    chat: {
+      postMessage: async (args: { text?: string; blocks?: unknown[] }) => {
+        layouts.push(args)
+        return { ts: '1700000000.000400' }
+      },
+    },
+    auth: { test: async () => ({ response_metadata: { scopes: ['files:write', 'channels:history'] } }) },
   }
   const { provider } = slackApi(client as SlackClient)
   const text = 'see @vercel/board, cc @nobody and <@U0456>'
   await provider.post('C1', 'channel', { markdown: text, files: [{ data: new Uint8Array([1]), filename: 'shot.png', mimeType: 'image/png' }] })
-  expect(comments).toEqual([text])
+  expect(layouts).toHaveLength(1)
+  expect(layouts[0]!.text).toBe(text)
+  expect(layouts[0]!.blocks?.[0]).toEqual({ type: 'markdown', text })
 })
