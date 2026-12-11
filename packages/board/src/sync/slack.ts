@@ -380,8 +380,6 @@ type SlackMessage = {
   ts?: string
   text?: string
   subtype?: string
-  /** What Slack shows for a message, which is all the words one it posts itself may have. */
-  blocks?: unknown
   /** The huddle a `huddle_thread` message stands for. */
   room?: SlackRoom
   /** The workspace it was posted in. */
