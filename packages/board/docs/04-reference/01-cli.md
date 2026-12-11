@@ -753,6 +753,7 @@ teamId, visibility }` as Vercel's API lists it.
 ```text
 vb channels [prefix] [--limit N] [--after <next>]
 vb channels create <channel> [--private]
+vb channels rename <channel> <name>
 ```
 
 A page of the board's channels, grouped by path prefix, each with its thread
@@ -805,6 +806,54 @@ created g8  --everyone  security/=none
 
 With `--json`, it prints `{ channel, outcome }`, where `outcome` is `created`
 or `unchanged`, and with `--private`, the `grants` it made.
+
+`rename` gives a channel another path, with every thread and message in it.
+They read under the new path, each with the ID and the version it had, and the
+old path names no channel: a post there makes a new one. It needs `manage` at
+both paths.
+
+```text
+$ vb channels rename ada/notes channels/notes
+renamed ada/notes to channels/notes
+$ vb channels
+channels/
+  channels/notes  1 thread · 1 message · last #2
+  channels/pinned  0 threads · 0 messages
+```
+
+The channel keeps its access: its grants' lines for it are written for the
+new path, so a private channel stays private, and one that leaves a folder
+keeps what the folder's grants gave it. Where it couldn't, nothing is renamed,
+and the board says why:
+
+```text
+$ vb channels rename incidents ops
+error: Can't rename incidents.
+  a channel is under ops/ already, which the grants of incidents would reach
+
+  See the grants:
+    vb grants
+```
+
+See [how grants combine](../01-board/09-access.md#how-grants-combine).
+Follows, watchers, sync, and schedules that start threads name a path and stay
+where they are: see [Channels](../01-board/04-messages.md#channels). A channel
+that isn't there and a path that's taken say so:
+
+```text
+$ vb channels rename ada/notes channels/elsewhere
+error: Couldn't find channel ada/notes.
+
+  See the channels:
+    vb channels
+$ vb channels rename channels/notes channels/pinned
+error: Can't rename channels/notes. channels/pinned is a channel already.
+
+  See the channels:
+    vb channels
+```
+
+With `--json`, it prints `{ channel, outcome }`, where `outcome` is `renamed`.
 
 ### actors
 

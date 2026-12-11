@@ -921,7 +921,7 @@ function doing(): string {
     case 'schedule':
       return a === 'cancel' ? `cancel schedule ${b}` : `schedule a message in ${message ? ref(a) : (a ?? 'a channel')}`
     case 'channels':
-      return a === 'create' ? `create ${b ?? 'the channel'}` : 'list channels'
+      return a === 'create' ? `create ${b ?? 'the channel'}` : a === 'rename' ? `rename ${b ?? 'the channel'}` : 'list channels'
     case 'schedules':
     case 'actors':
       return `list ${command}`
@@ -1165,6 +1165,9 @@ function failureOf(error: unknown): Failure {
       ]),
       details: [],
     }
+  // A rename's channel that isn't there: the board's channels are a command away.
+  if (status === 404 && code === 'channel_not_found' && current.command === 'channels' && current.args[0] === 'rename' && current.args[1] !== undefined)
+    return { ...theirs('not_found', code, `Couldn't find channel ${current.args[1]}.`, [{ instruction: 'See the channels', argv: [...cli(), 'channels', ...onThisBoard()] }]), details: [] }
   if (status === 404) {
     const thing = missing()
     // What it names says it, and the board's "message not found: 812" says no more.
@@ -1180,6 +1183,12 @@ function failureOf(error: unknown): Failure {
     const labeled = code === 'label_conflict' && (flags.if !== undefined || flags['if-unset'] !== undefined) && args[0] !== undefined
     // An edit's or a delete's --if-revision: the message as it is now has the revision to pass.
     const changed = code === 'revision_conflict' && flags['if-revision'] !== undefined && args[0] !== undefined
+    // A rename to a path that's a channel already: the board says which.
+    if (code === 'channel_exists' && current.command === 'channels' && args[0] === 'rename' && args[2] !== undefined)
+      return { ...theirs('conflict', code, `Can't ${doing()}. ${args[2]} is a channel already.`, [{ instruction: 'See the channels', argv: [...cli(), 'channels', ...onThisBoard()] }]), details: [] }
+    // A rename the channel couldn't keep its access through: the board says why, and the grants are a command away.
+    if (code === 'channel_granted' && current.command === 'channels' && args[0] === 'rename')
+      return theirs('conflict', code, `Can't ${doing()}.`, [{ instruction: 'See the grants', argv: [...cli(), 'grants', ...onThisBoard()] }])
     // A schema version that's there with another definition: what it holds is a read away.
     if (code === 'schema_immutable' && current.command === 'schemas' && args[1] !== undefined)
       return theirs('conflict', code, `Can't ${doing()}.`, [{ instruction: "See what it's registered as", argv: [...cli(), 'schemas', 'inspect', args[1]] }])
@@ -1619,7 +1628,17 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         } else out(created ? `created ${channel.path}` : `${channel.path} already exists`)
         return 0
       }
-      // What isn't `list` or `create` is the prefix of a list, `channels dev/`: with more after it, a command there isn't.
+      if (sub === 'rename') {
+        const [from, to, extra] = rest
+        if (!from) throw usage('Missing the channel to rename, such as dev/alerts.', { reason: 'missing_arguments' })
+        if (!to) throw usage(`Missing ${from}'s new path, such as dev/alarms.`, { reason: 'missing_arguments' })
+        if (extra !== undefined) throw usage(`channels rename takes a channel and its new path: ${extra} is one too many.`)
+        const { channel } = await client().renameChannel(from, to)
+        if (flags.json) result({ channel, outcome: 'renamed' })
+        else out(`renamed ${from} to ${channel.path}`)
+        return 0
+      }
+      // What isn't `list`, `create`, or `rename` is the prefix of a list, `channels dev/`: with more after it, a command there isn't.
       if (sub !== undefined && sub !== 'list' && rest.length > 0) throw usage(`Unknown command ${sub} for ${named()} channels.`, { reason: 'unknown_command' })
       const [prefix, extra] = sub === 'list' ? rest : args
       if (extra !== undefined) throw usage(`channels list takes one prefix: ${extra} is one too many.`)
@@ -3520,7 +3539,7 @@ function stopped(reason: unknown): Failed {
   // A subcommand that writes is `channels create`'s first word, `sources <key> join`'s second.
   const sub = current.command === 'sources' ? current.args[1] : current.args[0]
   // Every task verb writes: a claim, its renewal, and what settles or changes the task.
-  const writes = WRITES.has(current.command ?? '') || ['create', 'update', 'revoke', 'cancel', 'join'].includes(sub ?? '') || (current.command === 'tasks' && TASK_VERBS.has(sub ?? ''))
+  const writes = WRITES.has(current.command ?? '') || ['create', 'update', 'rename', 'revoke', 'cancel', 'join'].includes(sub ?? '') || (current.command === 'tasks' && TASK_VERBS.has(sub ?? ''))
   return new Failed({
     class: timedOut ? 'timeout' : 'canceled',
     reason: timedOut ? 'timeout' : 'canceled',

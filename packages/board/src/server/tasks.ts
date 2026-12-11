@@ -419,7 +419,7 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
     const { state, index } = await writes().session.state(channelsReducer)
     const { channel, ...rest } = filter
     const inside = (path: string) => !channel || path === channel.path || (channel.subtree && path.startsWith(`${channel.path}/`))
-    return { filter: { ...rest, channels: Object.keys(state).filter((path) => inside(path) && access.can(permission, path)) }, through: index }
+    return { filter: { ...rest, channels: Object.keys(state.byPath).filter((path) => inside(path) && access.can(permission, path)) }, through: index }
   }
 
   /**

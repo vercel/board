@@ -712,6 +712,15 @@ export function createBoardClient(options: ClientOptions) {
       return { ...page, next: page.next ?? null }
     },
     /**
+     * Gives a channel another path, with everything in it: `renameChannel('ada/notes', 'channels/notes')`
+     * moves it to another folder, since a folder is the start of a path. Needs `manage` where it is
+     * and where it goes. The channel keeps its access: the board writes the lines of its grants
+     * that decided it at its new path, a private channel's lock included, and refuses with 409
+     * `channel_granted` where it couldn't keep it. Watchers and follows name paths and stay where
+     * they are, and its old path is free.
+     */
+    renameChannel: (from: string, to: string) => call<{ channel: ChannelView }>('POST', '/channels/rename', { body: { from, to } }),
+    /**
      * Makes a channel before anything posts to it, as a first post would. Needs `read` and `post`
      * there. `created` is false when it was there already; it's left as it is.
      *

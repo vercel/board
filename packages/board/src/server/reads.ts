@@ -1,12 +1,13 @@
 import { consumer } from 'experimental-a2/server'
 import { boardContract } from '../contract/contract.ts'
 import { BOARD_SESSION, type BoardEvent } from '../contract/events.ts'
+import { channelsReducer } from '../contract/reducers.ts'
 import type { Message } from '../contract/folds.ts'
 import { TABLES_CONSUMER } from '../store/sql.ts'
 import type { MessageFilter, MessageTables, Page, ThreadsPage } from '../store/types.ts'
 import type { Access } from './access.ts'
 import type { BoardSession } from './a2.ts'
-import { linkedIds, type Reader } from './feed.ts'
+import { linkedIds, wasRenamed, type Reader } from './feed.ts'
 import { waitUntil } from './wait-until.ts'
 
 /** Keeps the tables from the board's log, one event at a time, from the first. */
@@ -102,6 +103,23 @@ export function createReads(tables: MessageTables, session: BoardSession, projec
     async messagesAt(ids: readonly number[], index: number, signal?: AbortSignal): Promise<Map<number, Message>> {
       await ensure(index, signal)
       return tables.messagesAt(ids, index)
+    },
+    /** The channel each of `ids` is in once the tables have applied `index`: a rename moves a message without changing it. */
+    async channelsOf(ids: readonly number[], index: number, signal?: AbortSignal): Promise<Map<number, string>> {
+      await ensure(index, signal)
+      return tables.channelsOf(ids)
+    },
+    /**
+     * The channel each of `ids` is in now, for what kept a message's channel from an earlier time (a
+     * schedule, a queued match) and answers for it later. Empty on a board that never renamed a
+     * channel: each message is still where it was written, and nothing is read for it.
+     */
+    async channelsNow(ids: readonly number[], signal?: AbortSignal): Promise<Map<number, string>> {
+      if (ids.length === 0) return new Map()
+      const { state, index } = await session.state(channelsReducer)
+      if (!wasRenamed(state)) return new Map()
+      await ensure(index, signal)
+      return tables.channelsOf(ids)
     },
     /** By event ID, as of the whole log: an ID doesn't say how far to wait. */
     async byEventId(eventId: string, signal?: AbortSignal): Promise<Message | null> {

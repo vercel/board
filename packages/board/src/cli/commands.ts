@@ -426,6 +426,19 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
           { name: 'one only you can see, until you grant others', value: 'channels create security --private' },
         ],
       },
+      {
+        name: 'rename',
+        description: "a channel's path, with everything in it and its access (follows and watchers name a path, and stay where they are)",
+        arguments: [
+          { name: 'channel', required: true, description: 'its path now, such as dev/alerts' },
+          { name: 'name', required: true, description: 'its new path, such as dev/alarms' },
+        ],
+        options: [],
+        examples: [
+          { name: 'rename a channel', value: 'channels rename dev/alerts dev/alarms' },
+          { name: 'move one under another prefix', value: 'channels rename ada/notes channels/notes' },
+        ],
+      },
     ],
   },
   {

@@ -34,7 +34,7 @@ import { compileWatcher, createWatchers, ID, registrantSession } from './watch.t
 import { ack, pull, pullInbox, type QueueSession } from './registered.ts'
 import { createRegistry, storedPrincipal, type SyncEntrySpec } from './registry.ts'
 import { METHODS } from './routing.ts'
-import { authorizeMessage, authorizeOwn, authorizePost, blindText, trusted, writeAttach, writeChannel, writeDelete, writeEdit, writeLabels, writeLinks, writePost, writeReaction, writeRoots, landedBatch, deploymentIdentity, landedFor, type Identity, type WriteContext } from './writes.ts'
+import { authorizeMessage, authorizeOwn, authorizePost, blindText, trusted, writeAttach, writeChannel, writeDelete, writeEdit, writeLabels, writeLinks, writePost, writeReaction, writeRename, writeRoots, landedBatch, deploymentIdentity, landedFor, type Identity, type WriteContext } from './writes.ts'
 import { SYNC_ACTOR, type WriteOrigin } from './origin.ts'
 import { derivedId, isKeyIdOf } from '../client/ids.ts'
 import { DroppedError, MIDDLEWARE_ACTOR } from './middleware.ts'
@@ -307,7 +307,16 @@ function build(options: A2Options, binding: BoardBinding) {
   })
   const session = server.session(BOARD_SESSION)
   const reads = createReads(store.tables, session, projection)
-  const writes: WriteContext = { session, reads }
+  const writes: WriteContext = {
+    session,
+    reads,
+    // The board's grants, made below: a rename writes a channel's lines at its new path through them.
+    grants: {
+      renaming: (identity, rename) => access.renaming(identity, rename),
+      renamed: (identity, rename) => access.renamed(identity, rename),
+      unrenamed: (identity, brought) => access.unrenamed(identity, brought),
+    },
+  }
 
   /** Sync's inbound: each platform event board()'s sync pushed here, one platform thread at a time. */
   const inbound = consumer({
@@ -365,7 +374,7 @@ function build(options: A2Options, binding: BoardBinding) {
   async function readable(filter: MessageFilter, access: Access): Promise<{ filter: MessageFilter; through: number }> {
     if (access.readsAll) return { filter, through: Number.POSITIVE_INFINITY }
     const { state, index } = await session.state(channelsReducer)
-    return { filter: readableFilter(filter, Object.keys(state), access), through: index }
+    return { filter: readableFilter(filter, Object.keys(state.byPath), access), through: index }
   }
 
   /** Who `access` sees, as last worked out, and where the tables stood then: asked again there, it's the same answer. */
@@ -551,7 +560,7 @@ function build(options: A2Options, binding: BoardBinding) {
       const { principal } = (await identityOf(caller))
       const { state, index } = await session.state(channelsReducer)
       // By path, and a page after the last path of the one before it.
-      const listed = Object.values(state)
+      const listed = Object.values(state.byPath)
         .filter((channel) => principal.access.readable(channel.path) && (prefix === undefined || channel.path.startsWith(prefix)) && (after === undefined || channel.path > after))
         .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
       const channels = listed.slice(0, limit)
@@ -559,6 +568,9 @@ function build(options: A2Options, binding: BoardBinding) {
     },
     async createChannel(caller, { path }) {
       return writeChannel(writes, { identity: await identityOf(caller), path })
+    },
+    async renameChannel(caller, { from, to }) {
+      return writeRename(writes, { identity: await identityOf(caller), from, to })
     },
     async actors(caller, { id: only, handle: handles, prefix, after, limit = ACTORS_LIMIT_DEFAULT }) {
       const { principal, actor } = (await identityOf(caller))
@@ -868,12 +880,12 @@ function build(options: A2Options, binding: BoardBinding) {
       ownWatchers(principal)
       if (!(await registry.state()).byOwner[principal.id]) throw notFound('this token has no watchers registered here', 'no_registration')
       const queue = queueOf(principal.id) as unknown as QueueSession
-      const pulling = { access: principal.access, limit: query.limit ?? 10 }
+      const pulling = { access: principal.access, limit: query.limit ?? 10, channelsNow: (ids: readonly number[]) => reads.channelsNow(ids, signal) }
       const deadline = Date.now() + (query.wait ?? 0) * 1000
       for (let pause = 100; ; pause = Math.min(pause * 2, 1000)) {
         const matches = await pull(queue, { ...pulling, now: Date.now() })
         if (matches.length > 0) {
-          // Each was made for what its registrant could read when it matched: its links show what it may read now.
+          // Each was made for what its registrant could read when it matched: it comes where its message is now, and its links show what it may read now.
           const reader = await reads.readerOf(principal.access, matches.flatMap((match) => viewLinkedIds(match.event)))
           return { matches: matches.map((match) => ({ ...match, event: viewedBy(match.event, reader) })) }
         }
@@ -919,7 +931,11 @@ function build(options: A2Options, binding: BoardBinding) {
       const until = Date.now() + (wait ?? 0) * 1000
       for (;;) {
         const now = whoTypes.list()
-        const typing = now.typing.filter((one) => principal.access.readable(one.channel) && typingIn(channel, one.channel))
+        // Each where its thread is now: a rename since they started moved the thread, and who reads it is asked of that path.
+        const placed = await reads.channelsNow(now.typing.map((one) => messageAt(one.thread)), signal)
+        const typing = now.typing
+          .map((one) => ({ ...one, channel: placed.get(messageAt(one.thread)) ?? one.channel }))
+          .filter((one) => principal.access.readable(one.channel) && typingIn(channel, one.channel))
         const cursor = await typingCursor(typing)
         const left = until - Date.now()
         // Held only while the caller has this very list: one it doesn't have is answered at once.

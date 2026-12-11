@@ -236,6 +236,24 @@ more specific pattern decides first.
   people making the same one at once never both keep a way in, and a grant
   someone makes, or adds themselves to, before the lock lands undoes it, with
   nothing made.
+- **A renamed channel keeps its access.** Grants name paths, so
+  `renameChannel(from, to)` writes the lines that decided the channel at its
+  new path, in the same grants. A line for the channel (`security`) and one
+  for its subtree (`security/`) go with it. With no subtree line of its own,
+  the lines of the nearest folder it leaves are copied onto it (`ci/`'s, for
+  `ci/builds` renamed to `builds`), and the folder keeps its own. So a private
+  channel stays private, and whoever a folder let in or shut out stays so. No
+  grant is made, and no line where the new path already decides the same. A
+  folder the channel moves into decides it only for whom none of those lines
+  name. It's refused (409 `channel_granted`) where the channel couldn't keep
+  what it had: two patterns that each decide it for someone, since only one
+  fits at `<to>/`, unless the nearer one names `everyone`, as a lock does; a
+  grant that names `to` or `<to>/` with other lines; lines that would reach a
+  channel under `<to>/`; a grant with no room for another pattern. Whoever
+  renames is held to what a grant write of theirs is (403): `manage` wherever
+  a line is written or taken out, and at every spot under it that their own
+  limits narrow. So a rename carries no line where they couldn't write one. A
+  token's `can` and `x-board-can` name paths as well, and aren't rewritten.
 - **A grant takes only the keys it knows.** A misspelled one, `workflows` for
   `workflow` say, is 400, never dropped, so a grant never names more than you
   wrote.
@@ -280,6 +298,7 @@ added up, and shows each request only what the request may read.
 | `compileAccess(can)`, `union(accesses)`, `FULL_ACCESS` | What a `can` allows on its own, as an `Access`: `can(permission, channel)`, `readable(channel)`, `everywhere(permission)`, `summary()` for `me`, and `narrow(scope)` to keep only what both allow. `union` adds up what several allow, as tied grants do: accesses from `compileAccess`, `union`, or `narrow`, and anything else counts as nothing. Each is frozen. A bad pattern or permission throws `InvalidCan`. For a backend that checks a caller against a `can` of its own |
 | `grantAccess(facts)` | What a caller may do by a board's grants, from plain data: `caller`, all of it, and `own`, without `everyone`'s grants, or null when nothing lets it in. `facts` is the `caller` (`{ kind: 'user', userId }`, a project in an environment, a run, an issuer's token, or `{ kind: 'app', clientId }`), the `grants`, whether the caller is on the team (`member`, `teamProject`, `teamApp`, booleans), a `cap`, the most the caller may do (`['read', 'react']` for a viewer), and the `can` its `x-board-can` narrows it to. A run or an issuer's token with `every: true` is every token of its actor at once: the answer is what any of them may do, added up. A grant that asks more of a token than its actor (a branch, a workflow, a claim beside `sub`) is worked out for the tokens it names, so what it takes from them it takes from no other. That's for what a backend keeps for an actor, as its inbox, never for what a request may do |
 | `checkGrantChange({ caller, own, owner, after, changed, revoked })` | Whether a caller may change grants so, as a board checks it: null, or `{ reason, pattern, permission }`, `reach` at a spot it can't manage and `admission` at one where `everyone` gets what it doesn't have. `caller` is its access as `GET /me` says and `own` the same without `everyone`'s grants, `after` every grant as the change leaves them, `changed` a grant made or widened, and `revoked` one revoked, removed from, or updated, as it was. It does no I/O, so a backend that keeps grants runs the same rule |
+| `renamedGrants({ grants, from, to, under })` | What renaming the channel at `from` to `to` does to the grants so it keeps its access, as a board works it out: `{ first, then, patterns }`, or `{ refused }` with why (`nested`, `granted`, `channel`, `full`). `grants` is every grant with its `id`, and `under` says whether a channel other than the renamed one is under `from/` and under `to/`. `then` is each changed grant's `can` as the rename leaves it. `first` is each one that gains a line, with its old line too: a backend that can't write grants and the rename at once writes `first`, renames, then writes `then`, and one that can writes `then` with the rename. `patterns` is where a line changes: whoever renames is judged there by reach, as `checkGrantChange` judges a `revoked` grant with those patterns. It does no I/O, so a backend that keeps grants runs the same rule |
 | `parseCan(header, name?)` | An `x-board-can` header as the `can` it says, as the board reads it: `dev/=read,post;ci/=read` is `{ 'dev/': ['read', 'post'], 'ci/': ['read'] }`, `all` every permission, and nothing after `=` none. One that doesn't parse, or is longer than `CAN_MAX`, throws `InvalidCan`, whose message names `name` (`x-board-can` unless you say); the board answers that 400 `invalid_scope` with the message. For a backend that reads the header itself: `compileAccess(parseCan(header))`, then `narrow` the caller's access with it |
 | `CAN_MAX` | The longest `x-board-can` the board reads: 4000 characters |
 | `InvalidCan` | What a `can`, a pattern, or a permission that doesn't parse throws, with `code` `invalid_can`, for a backend to answer 400 |
@@ -294,7 +313,7 @@ added up, and shows each request only what the request may read.
 | `react` | add and remove reactions | `read` |
 | `label` | set and unset labels, including labels on a post; make a thread a task; claim a task, and renew, release, complete, or fail what you hold | `read` |
 | `sync` | have the board [sync the channel](../02-sync/05-managed.md) with a source; speak for platform users there, and say where its threads sync, through [sync's routes](../04-reference/03-http.md#syncs-routes); in every channel, the board's own inbox | `read` |
-| `manage` | cancel anyone's schedule there; assign, hold, reopen, and cancel anyone's task there; in every channel, source reads | everything |
+| `manage` | cancel anyone's schedule there; assign, hold, reopen, and cancel anyone's task there; rename the channel, with `manage` at its new path too; in every channel, source reads | everything |
 
 - **Tasks need no permission of their own.** `['read', 'post', 'label']`
   makes, claims, and works tasks, and changes the ones it made, with its

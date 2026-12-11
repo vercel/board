@@ -22,6 +22,7 @@ export {
   parseCan,
   union,
   checkGrantChange,
+  renamedGrants,
   InvalidCan,
   FULL_ACCESS,
   type Access,
@@ -33,5 +34,8 @@ export {
   type GrantChange,
   type GrantChangeRefusal,
   type GrantShape,
+  type GrantsRename,
+  type GrantsRenamed,
+  type GrantsRenameRefusal,
 } from '../server/access.ts'
 export { explainGrants, grantAccess, subPrefix, type Caller, type DecidingGrant, type GrantExplanation, type GrantFacts, type GrantSource } from '../server/grants.ts'
