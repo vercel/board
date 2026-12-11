@@ -793,21 +793,21 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
       {
         name: 'complete',
         description: 'finish a task you hold: what waits only for it is ready',
-        arguments: [task(), { name: 'result', required: false, description: 'what it came to, in a line' }],
+        arguments: [task(), { name: 'result', required: false, description: 'what it came to, in a line; - reads it from stdin' }],
         options: [],
         examples: [{ name: 'complete a task', value: 'tasks complete 812 "fixed in a1b2c3, tests pass"' }],
       },
       {
         name: 'fail',
         description: "give up on a task you hold: what waits for it keeps waiting, until it's reopened",
-        arguments: [task(), { name: 'reason', required: true, description: 'why, in a line' }],
+        arguments: [task(), { name: 'reason', required: true, description: 'why, in a line; - reads it from stdin' }],
         options: [],
         examples: [{ name: 'fail a task', value: 'tasks fail 812 "the tests need a database"' }],
       },
       {
         name: 'block',
         description: 'hold a task for a person: with your claim, which it ends, or as its owner',
-        arguments: [task(), { name: 'reason', required: true, description: 'what you need from them' }],
+        arguments: [task(), { name: 'reason', required: true, description: 'what you need from them; - reads it from stdin' }],
         options: [option('kind')],
         examples: [{ name: 'ask for approval', value: 'tasks block 813 "approve the prod deploy?" --kind awaiting_approval' }],
       },
@@ -848,7 +848,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
       {
         name: 'cancel',
         description: 'cancel a task that has not completed, as its owner: any claim ends',
-        arguments: [task(), { name: 'reason', required: true, description: 'why, in a line' }],
+        arguments: [task(), { name: 'reason', required: true, description: 'why, in a line; - reads it from stdin' }],
         options: [],
         examples: [{ name: 'cancel a task', value: 'tasks cancel 812 "superseded by #820"' }],
       },

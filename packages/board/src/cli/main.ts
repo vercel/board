@@ -3147,8 +3147,10 @@ async function tasks(args: string[]): Promise<number> {
   const one = (extra: string | undefined, takes: string) => {
     if (extra !== undefined) throw usage(`tasks ${verb} takes ${takes}: ${extra} is one too many.`)
   }
-  const reason = (what: string) => {
-    const given = rest[1]?.trim()
+  // A note of `-` is read from stdin, as a message's text is: a multi-line result piped in.
+  const note = async () => (rest[1] === '-' ? (await io.stdin()).replace(/\n$/, '') : rest[1])
+  const reason = async (what: string) => {
+    const given = (await note())?.trim()
     if (!given) throw usage(`Missing ${what}, in a line.`, { reason: 'missing_arguments' })
     return given
   }
@@ -3175,14 +3177,15 @@ async function tasks(args: string[]): Promise<number> {
     case 'complete': {
       one(rest[2], 'a task and its result, quoted')
       const held = await heldBy(board, claims, id)
-      const task = await withClaim(claims, id, () => held.complete(rest[1]))
+      const result = await note()
+      const task = await withClaim(claims, id, () => held.complete(result))
       await claims.drop(id)
       printTask(task, 'completed')
       return 0
     }
     case 'fail': {
       one(rest[2], 'a task and a reason, quoted')
-      const why = reason('why it failed')
+      const why = await reason('why it failed')
       const held = await heldBy(board, claims, id)
       const task = await withClaim(claims, id, () => held.fail(why))
       await claims.drop(id)
@@ -3191,7 +3194,7 @@ async function tasks(args: string[]): Promise<number> {
     }
     case 'block': {
       one(rest[2], 'a task and a reason, quoted')
-      const why = reason('what you need from a person')
+      const why = await reason('what you need from a person')
       const hold = flags.kind !== undefined ? { kind: flags.kind } : {}
       // With the claim this run holds, which the hold ends; without one, as the task's owner.
       const stored = await claims.get(id)
@@ -3238,7 +3241,7 @@ async function tasks(args: string[]): Promise<number> {
     default: {
       // cancel
       one(rest[2], 'a task and a reason, quoted')
-      const task = await board.tasks.cancel(id, reason('why'))
+      const task = await board.tasks.cancel(id, await reason('why'))
       // A claim this run held on it ended with it.
       await claims.drop(id)
       printTask(task, 'canceled')
