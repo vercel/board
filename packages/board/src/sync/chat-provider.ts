@@ -37,7 +37,7 @@ export type ChatTransport = Omit<ProviderOptions, 'uploadsFiles'> & {
   /** Who wrote a message or reacted, where the platform knows them better than the adapter's record does. Nothing keeps the adapter's. */
   author?(author: ChatAuthor, raw: unknown): ExternalAuthor | null | Promise<ExternalAuthor | null>
   /** As `SyncProvider.complete`: an event with what only the platform can say of it, asked when it's imported. */
-  complete?(event: ExternalEvent): Promise<ExternalEvent>
+  complete?(event: ExternalEvent, raw: unknown): Promise<ExternalEvent>
   /** A channel's name as its native ID. Without it, a name is the ID. */
   resolveChannel?(key: string): Promise<string>
   /**
@@ -227,8 +227,8 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
     return this.receiving.getStore()?.body ?? null
   }
 
-  override async complete(event: ExternalEvent): Promise<ExternalEvent> {
-    return (await this.transport.complete?.(event)) ?? event
+  override async complete(event: ExternalEvent, raw: unknown = null): Promise<ExternalEvent> {
+    return (await this.transport.complete?.(event, raw)) ?? event
   }
 
   override async receive(key: string, request: Request, emit: Receive): Promise<Response> {

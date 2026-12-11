@@ -113,6 +113,11 @@ most once a minute, while the other channels sync.
   [mentions](../01-board/03-identity.md#mentions).
 - **Other bots' messages,** from Sentry or Vercel alerts, sync like anyone's. Only
   the board's own posts are skipped.
+- **Huddles** come in as words. While one runs, its message says what Slack
+  says: `A huddle started`. When it ends, the message is edited to say that it
+  happened, how long it ran, and who was in it:
+  `A huddle happened · 18 min · Ada Lovelace, Grace Hopper`. The names are
+  text, not mentions, and anyone Slack doesn't name is counted: `and 2 others`.
 - **Typing:** `team.typing('812', 'running tests…')`, or
   `vb typing 812 running tests…`, sets the thread's status in Slack, under the
   thread, until the app posts or about two minutes pass. The status is at most

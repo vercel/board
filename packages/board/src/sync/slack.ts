@@ -338,9 +338,16 @@ type SlackUser = {
 type SlackFile = { name?: string; title?: string; permalink?: string; mimetype?: string; size?: number; url_private?: string }
 /** A bot as Slack describes it: in `bots.info`, and in a message's `bot_profile`. */
 type SlackBot = { name?: string; icons?: { image_72?: string; image_48?: string } }
+/** A huddle, as Slack keeps it on the message it posts for one. */
+type SlackRoom = { has_ended?: boolean; date_start?: number; date_end?: number; participant_history?: string[] }
 type SlackMessage = {
   ts?: string
   text?: string
+  subtype?: string
+  /** What Slack shows for a message, which is all the words one it posts itself may have. */
+  blocks?: unknown
+  /** The huddle a `huddle_thread` message stands for. */
+  room?: SlackRoom
   /** The workspace it was posted in. */
   team?: string
   user?: string
@@ -464,6 +471,43 @@ export function forwardText(links: ExternalLink[]): string {
     const head = opensBlock(lines[0]!) ? [`> **${author}**:`, `> ${lines[0]}`] : [`> **${author}**: ${lines[0]}`]
     return [...head, ...lines.slice(1).map((line) => `> ${line}`)].map((line) => line.trimEnd()).concat('', link.url).join('\n')
   }).join('\n\n')
+}
+
+/** The text of a message's rich text blocks, a line per section. */
+function blocksText(blocks: unknown): string {
+  type Element = { type?: unknown; text?: unknown; elements?: unknown }
+  const each = (list: unknown) => (Array.isArray(list) ? (list as (Element | null)[]) : [])
+  return each(blocks)
+    .filter((block) => block?.type === 'rich_text')
+    .flatMap((block) => each(block!.elements))
+    .map((section) => each(section?.elements).map((part) => (part?.type === 'text' && typeof part.text === 'string' ? part.text : '')).join(''))
+    .join('\n')
+    .trim()
+}
+
+/** The huddle a Slack message stands for, or null for any other message. */
+const roomOf = (message: SlackMessage | null): SlackRoom | null =>
+  message && typeof message === 'object' && message.subtype === 'huddle_thread' && message.room && typeof message.room === 'object' ? message.room : null
+
+/**
+ * What a huddle says. Slack posts one as a message with no text and keeps the call beside it, in
+ * `room`. While it runs, that's Slack's own words for it; once it's over, that it happened and how
+ * long it ran, so the board reads a huddle, not "(no text)". Null for any other message.
+ */
+function huddleText(message: SlackMessage | null): string | null {
+  const room = roomOf(message)
+  if (!room) return null
+  if (room.has_ended !== true) return blocksText(message!.blocks) || 'A huddle started'
+  const minutes = Math.round((Number(room.date_end) - Number(room.date_start)) / 60)
+  if (!(minutes >= 0)) return 'A huddle happened'
+  return `A huddle happened · ${minutes < 60 ? `${Math.max(minutes, 1)} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`}`
+}
+
+/** Who was in a huddle that's over, each once, by their Slack ID: the first 50, and how many more there were. */
+function huddlePeople(message: SlackMessage | null): { users: string[]; more: number } {
+  const room = roomOf(message)
+  const all = room?.has_ended === true && Array.isArray(room.participant_history) ? [...new Set(room.participant_history.filter((user) => typeof user === 'string' && SLACK_USER_ID.test(user)))] : []
+  return { users: all.slice(0, MENTIONED_PER_MESSAGE_MAX), more: Math.max(all.length - MENTIONED_PER_MESSAGE_MAX, 0) }
 }
 
 /** Slack's answers that mean "no files from this app", not "try again". */
@@ -732,6 +776,23 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       return text.replace(CHANNEL_MENTIONED, (_, id: string) => names.get(id) ?? id)
     }
 
+    /**
+     * A huddle's words with who was in it, once it's over: by name and never as mentions, since being
+     * in a call isn't being told something. Those Slack names, then how many it doesn't. They come
+     * from `raw`, what Slack sent for the huddle, and go only on the words the webhook made of it:
+     * nothing a message's text says names anyone.
+     */
+    async function withHuddlePeople(text: string, raw: unknown): Promise<string> {
+      const message = raw as SlackMessage | null
+      const { users, more } = huddlePeople(message)
+      if (users.length === 0 || text !== huddleText(message)) return text
+      const names = (await Promise.all(users.map(async (user) => (await userOf(user))?.name))).filter((name): name is string => !!name)
+      const unnamed = users.length - names.length + more
+      if (unnamed === 0) return `${text} · ${names.join(', ')}`
+      if (names.length === 0) return `${text} · ${unnamed === 1 ? '1 person' : `${unnamed} people`}`
+      return `${text} · ${names.join(', ')} and ${unnamed === 1 ? '1 other' : `${unnamed} others`}`
+    }
+
     // Slack's own mrkdwn → markdown, the way Chat SDK reads every Slack message.
     const converter = (options.adapter as { formatConverter?: { toAst(text: string): Parameters<typeof stringifyMarkdown>[0] } }).formatConverter
     const mrkdwn = (text: string) => {
@@ -833,11 +894,13 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
         if (!channel.is_member) console.warn(`[board] slack: invite the app to ${key}; its events don't arrive until it's in`)
         return channel.id
       },
-      // A forward has no text of its own: it says what it shares.
+      // A huddle has no text of its own: it says what it is. Nor has a forward: it says what it shares.
       markdown(message) {
         const text = mentionsById(markdownOf(message))
         if (text.trim()) return text
-        const raw = message.raw as { attachments?: SlackAttachment[] } | null
+        const raw = message.raw as SlackMessage | null
+        const huddle = huddleText(raw)
+        if (huddle !== null) return huddle
         const shared = Array.isArray(raw?.attachments) ? raw.attachments.filter((att) => att.is_share) : []
         return shared.length ? forwardText(slackLinks('', '', shared, mrkdwn)) : text
       },
@@ -847,11 +910,11 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
         return users.slice(0, MENTIONED_PER_MESSAGE_MAX).map((user) => ({ id: `slack:user:${user}`, handle: user, name: user, avatar: null, isBot: false }))
       },
       // What a webhook left for the import to ask Slack: who its author and the users it mentions
-      // are, and the name of a channel its text mentions by ID alone.
-      async complete(event) {
+      // are, the name of a channel its text mentions by ID alone, and who was in a huddle, which `raw` says.
+      async complete(event, raw) {
         if (!('author' in event)) return event
         if (event.kind !== 'message' && event.kind !== 'edited') return { ...event, author: await described(event.author) }
-        const [author, mentioned, text] = await Promise.all([described(event.author), Promise.all((event.mentioned ?? []).map(described)), channelsNamed(event.text)])
+        const [author, mentioned, text] = await Promise.all([described(event.author), Promise.all((event.mentioned ?? []).map(described)), channelsNamed(event.text).then((text) => withHuddlePeople(text, raw))])
         return { ...event, author, text, ...(mentioned.length ? { mentioned } : {}) }
       },
       links(key, message) {
