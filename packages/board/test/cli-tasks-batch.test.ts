@@ -198,6 +198,33 @@ describe('vb tasks create --file', () => {
     expect(await ok(['channels'])).not.toMatch(/^nofiles\b/m)
   }, 60_000)
 
+  it('makes a plan that attaches files by path once under a key, however often it runs', async () => {
+    const dir = await tmp('board-plan-files-')
+    await writeFile(join(dir, 'job.json'), '{"build":"web"}')
+    const path = await planFile([{ key: 'build', text: 'build it', attachments: [join(dir, 'job.json')] }])
+    const first = JSON.parse(await ok(['tasks', 'create', 'keyed', '--file', path, '--idempotency-key', 'job-1', '--json'])) as { tasks: MessageView[] }
+    const again = JSON.parse(await ok(['tasks', 'create', 'keyed', '--file', path, '--idempotency-key', 'job-1', '--json'])) as { tasks: MessageView[] }
+    expect(again.tasks.map((made) => made.id)).toEqual(first.tasks.map((made) => made.id))
+    expect(rows(await ok(['tasks', 'keyed']))).toHaveLength(1)
+    // Another file under the key is another plan.
+    await writeFile(join(dir, 'job.json'), '{"build":"api"}')
+    const changed = await vb(['tasks', 'create', 'keyed', '--file', path, '--idempotency-key', 'job-1', '--json'])
+    expect([changed.code, failure(changed).reason]).toEqual([1, 'duplicate_id'])
+  }, 60_000)
+
+  it('refuses a task with more files than a message carries before uploading any', async () => {
+    const dir = await tmp('board-plan-files-')
+    const paths = await Promise.all(Array.from({ length: 11 }, async (_, n) => {
+      const file = join(dir, `f${n}.txt`)
+      await writeFile(file, String(n))
+      return file
+    }))
+    const plan = await planFile([{ text: 'too many', attachments: paths }])
+    const refused = await vb(['tasks', 'create', 'manyfiles', '--file', plan])
+    expect(refused).toMatchObject({ code: 2, stdout: '' })
+    expect(refused.stderr.split('\n')[0]).toBe(`error: Task 1 of ${plan} has 11 attachments. A message carries at most 10.`)
+  }, 60_000)
+
   it("says what to do with a task's text the board won't take, and makes none of its batch", async () => {
     const path = await planFile([{ text: 'fix CVE-123 in acme/web' }, { text: 'x'.repeat(10_001) }], 'long.json')
     const refused = await vb(['tasks', 'create', 'long', '--file', path])
