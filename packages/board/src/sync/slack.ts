@@ -515,6 +515,9 @@ const REFUSED = new Set([
   'file_upload_size_restricted',
 ])
 
+/** Slack's answers that mean "this app doesn't read that channel's messages", not "try again". */
+const UNREADABLE = new Set(['missing_scope', 'not_allowed_token_type', 'no_permission'])
+
 /** A Slack API error's code (`missing_scope`), with the scope it needed. */
 function slackError(error: unknown): string {
   const data = (error as { data?: { error?: string; needed?: string } }).data
@@ -1153,13 +1156,14 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
    * author's name: each image is uploaded as the app's own, shared nowhere, and the message's
    * layout shows it by Slack's ID for it. Only images Slack shows that way (PNG, JPEG, GIF); a
    * root with any other file posts its text, and its files follow in the thread.
-   * Null, with nothing left in Slack, where the client can't, the text is more than a layout
-   * takes, or Slack won't take the layout: the root goes out that same way.
+   * Null, with nothing left in Slack, where the client can't, the app can't read the message
+   * back (an edit has to), the text is more than a layout takes, or Slack won't take the layout:
+   * the root goes out that same way.
    */
   private async postWithImages(target: string, as: ProviderSender | undefined, markdown: string, files: ProviderFile[]): Promise<ProviderDelivery | null> {
     const adapter = (await this.ready()) as SlackInternals
     const web = await this.web()
-    if (!web?.chat || !web.files?.uploadV2) return null
+    if (!web?.chat || !web.files?.uploadV2 || !(await this.showsImages(web))) return null
     const username = as ? slackUsername(as) : null
     const named = as && username !== null && (await this.canCustomize(web)) ? { username, icon: slackIcon(as.avatar), name: as.name } : null
     const own = named ? withoutLabel(markdown, named.name) : markdown
@@ -1206,14 +1210,18 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
   /**
    * An edit keeps the label out only where the message went out under its author's name, and
    * sends a root's images again with its new text: Slack drops a layout an edit doesn't repeat.
+   * So an edit to a root Slack couldn't be asked about throws, with nothing changed.
    */
   override async edit(thread: string, message: string, body: ProviderPost) {
     const { as, deployments, external, ...given } = body
     const html = withoutHtml(given.markdown)
     const post = { ...given, markdown: external ? withoutBroadcasts(html) : html }
-    // Only an app that may name a message's sender ever sent one under a name, and only a thread's root shows images in its layout.
-    const mayName = as ? await this.web().then((web) => !!web && this.canCustomize(web), () => false) : false
-    const found = mayName || thread.slice(thread.indexOf(':') + 1) === message ? await this.sent(thread, message) : undefined
+    // Only an app that may name a message's sender ever sent one under a name, and only a thread's
+    // root shows images in its layout, on an app that shows them.
+    const web = await this.web().catch(() => undefined)
+    const mayName = as && web ? await this.canCustomize(web).catch(() => false) : false
+    const mayShow = web && thread.slice(thread.indexOf(':') + 1) === message ? await this.showsImages(web) : false
+    const found = mayName || mayShow ? await this.sent(thread, message, mayShow) : undefined
     const username = as ? slackUsername(as) : null
     const named = mayName && username !== null && found?.username === username
     const edited = named && as ? { ...post, markdown: withoutLabel(post.markdown, as.name) } : post
@@ -1321,6 +1329,15 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     return this.hasScope(web, 'chat:write.customize')
   }
 
+  /**
+   * Whether the app shows a root's images in the message itself: only where it can read that
+   * message back (`channels:history`, or `groups:history` for a private channel), which an edit
+   * has to do to keep them.
+   */
+  private async showsImages(web: SlackClient): Promise<boolean> {
+    return !!web.conversations.replies && ((await this.hasScope(web, 'channels:history')) || (await this.hasScope(web, 'groups:history')))
+  }
+
   /** Whether the app has a scope, from its scopes, asked once. */
   private async hasScope(web: SlackClient, scope: string): Promise<boolean> {
     this.scopes ??= (async () => (await web.auth?.test())?.response_metadata?.scopes ?? [])().catch((error: unknown) => {
@@ -1331,14 +1348,21 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     return (await this.scopes).includes(scope)
   }
 
-  /** A message as Slack has it: the name it went out under, and its layout. Undefined where board's client can't read it. */
-  private async sent(thread: string, message: string): Promise<SlackMessage | undefined> {
+  /**
+   * A message as Slack has it: the name it went out under, and its layout. Undefined where
+   * board's client can't read it, or the read failed. With `sure`, a read that failed throws,
+   * unless Slack said the app may not read there at all: what the message shows has to be known.
+   */
+  private async sent(thread: string, message: string, sure = false): Promise<SlackMessage | undefined> {
     const web = await this.web().catch(() => undefined)
     const channel = thread.slice(0, thread.indexOf(':'))
     if (!web?.conversations.replies || !channel) return undefined
     return web.conversations
       .replies({ channel, ts: message, oldest: message, latest: message, inclusive: true, limit: 1 })
-      .then((page) => page.messages?.find((m) => m.ts === message), () => undefined)
+      .then((page) => page.messages?.find((m) => m.ts === message), (error: unknown) => {
+        if (!sure || UNREADABLE.has((error as { data?: { error?: string } } | null)?.data?.error ?? '')) return undefined
+        throw new Error(`slack: couldn't read ${channel} ${message} to edit it (${slackError(error)})`)
+      })
   }
 
   /**

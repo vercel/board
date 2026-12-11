@@ -3065,7 +3065,9 @@ dead-letters and holds up its thread's lane.
   is uploaded as the app's own, shared nowhere, and the message's layout shows
   it by Slack's ID for it (an image block's `slack_file`), so its receipt
   records the files too. Slack drops a layout an edit leaves out, so an edit
-  to a root reads the message from Slack and sends its images again. A root
+  to a root reads the message from Slack and sends its images again, and one
+  that couldn't read it is not made. Only an app that reads the channel's
+  history (`channels:history`, `groups:history`) shows images this way. A root
   with any other file posts its text alone, as a reply does. A reply's text
   posts first, and its receipt is recorded, then the
   files upload into the same thread as a message of their own, and

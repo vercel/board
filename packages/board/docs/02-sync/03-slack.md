@@ -202,7 +202,9 @@ it where it lives in Slack, for people who can see it there:
 its text and its author's name. That's a root whose files are all PNG, JPEG, or
 GIF: each is uploaded as the app's own file (it needs `files:write`), and the
 message shows it. An edit to that root keeps its images, which the board reads
-from Slack first.
+from Slack first: the app needs `channels:history`, or `groups:history` for a
+private channel. An edit that can't ask Slack isn't made. Without either scope,
+a root's images follow in its thread like any other file.
 
 Any other file goes out in a message of its own, from the app. A root with one
 posts its text, then all its files upload into its thread. A reply's files

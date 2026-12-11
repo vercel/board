@@ -65,7 +65,13 @@ describe('a new thread with images, to Slack', () => {
   const invalidBlocks = () => Object.assign(new Error('An API error occurred: invalid_blocks'), { data: { error: 'invalid_blocks' } })
 
   /** The real Slack adapter, kept off the network: board's own client is a fake, which refuses a layout `refusals` times, and so is the adapter's post. */
-  function slackShowing({ scopes = ['files:write', 'chat:write.customize'], refusals = 0, upload, existing = [] }: { scopes?: string[]; refusals?: number; upload?: () => Promise<never>; existing?: Record<string, unknown>[] } = {}) {
+  function slackShowing({
+    scopes = ['files:write', 'channels:history', 'chat:write.customize'],
+    refusals = 0,
+    upload,
+    read,
+    existing = [],
+  }: { scopes?: string[]; refusals?: number; upload?: () => Promise<never>; read?: () => Promise<never>; existing?: Record<string, unknown>[] } = {}) {
     const adapter = createSlackAdapter({ signingSecret: 'secret', botToken: 'xoxb-test' })
     const internals = adapter as unknown as { initialize(chat: unknown): Promise<void>; chat: unknown }
     internals.initialize = async function (chat) {
@@ -86,7 +92,7 @@ describe('a new thread with images, to Slack', () => {
     const deleted: string[] = []
     let left = refusals
     const client = {
-      conversations: { list: async () => ({}), info: async () => ({}), replies: async ({ ts }: { ts: string }) => ({ messages: existing.filter((m) => m.ts === ts) }) },
+      conversations: { list: async () => ({}), info: async () => ({}), replies: read ?? (async ({ ts }: { ts: string }) => ({ messages: existing.filter((m) => m.ts === ts) })) },
       files: {
         delete: async ({ file }: { file: string }) => {
           deleted.push(file)
@@ -141,7 +147,7 @@ describe('a new thread with images, to Slack', () => {
   })
 
   it("shows them as the app, label and all, where the app can't name a sender", async () => {
-    const { provider, posted } = slackShowing({ scopes: ['files:write'] })
+    const { provider, posted } = slackShowing({ scopes: ['files:write', 'groups:history'] })
     await provider.post('C1', 'channel', { markdown: `**${julian.name}**: shipped`, as: julian, files: [png] })
     expect(posted).toHaveLength(1)
     expect(posted[0]).not.toHaveProperty('username')
@@ -176,6 +182,15 @@ describe('a new thread with images, to Slack', () => {
     expect(sent).not.toHaveProperty('files')
   })
 
+  it("posts the text alone, its files left to follow, where the app can't read the message back, which an edit has to", async () => {
+    const { provider, uploads, posted } = slackShowing({ scopes: ['files:write', 'chat:write.customize'] })
+    const sent = await provider.post('C1', 'channel', { markdown: `**${julian.name}**: shipped`, as: julian, files: [png] })
+    expect(uploads).toEqual([])
+    expect(posted).toEqual([expect.objectContaining({ channel: 'C1', markdown_text: 'shipped', username: julian.name })])
+    expect(posted[0]).not.toHaveProperty('blocks')
+    expect(sent).not.toHaveProperty('files')
+  })
+
   it("keeps a reply's files on the adapter", async () => {
     const { provider, uploads, posted, viaAdapter } = slackShowing()
     await provider.post('C1:1700000000.000100', 'thread', { markdown: 'see after', files: [png] })
@@ -196,7 +211,7 @@ describe('a new thread with images, to Slack', () => {
   it("takes its uploads back and posts the text alone, its files left to follow, when Slack won't take the layout", async () => {
     vi.useFakeTimers()
     try {
-      const { provider, posted, deleted, viaAdapter } = slackShowing({ scopes: ['files:write'], refusals: Infinity })
+      const { provider, posted, deleted, viaAdapter } = slackShowing({ scopes: ['files:write', 'channels:history'], refusals: Infinity })
       const posting = provider.post('C1', 'channel', { markdown: 'shipped', files: [png] })
       await vi.advanceTimersByTimeAsync(10_000)
       const sent = await posting
@@ -246,6 +261,28 @@ describe('a new thread with images, to Slack', () => {
       },
     ])
     expect(viaAdapter).toEqual([])
+  })
+
+  it("changes nothing on an edit to a root Slack couldn't be asked about, which could drop the images it shows", async () => {
+    const { provider, updates, viaAdapter } = slackShowing({
+      read: async () => {
+        throw new Error('socket hang up')
+      },
+    })
+    await expect(provider.edit('C1:1700000000.000400', '1700000000.000400', { markdown: `**${julian.name}**: shipped`, as: julian })).rejects.toThrow()
+    expect(updates).toEqual([])
+    expect(viaAdapter).toEqual([])
+  })
+
+  it("edits a root through the adapter where Slack says the app doesn't read that channel, so it shows no images there", async () => {
+    const { provider, updates, viaAdapter } = slackShowing({
+      read: async () => {
+        throw Object.assign(new Error('missing_scope'), { data: { error: 'missing_scope', needed: 'groups:history' } })
+      },
+    })
+    await provider.edit('C1:1700000000.000400', '1700000000.000400', { markdown: `**${julian.name}**: shipped`, as: julian })
+    expect(updates).toEqual([])
+    expect(viaAdapter).toEqual([{ markdown: `**${julian.name}**: shipped` }])
   })
 
   it('edits a root without images through the adapter, as it edits a reply', async () => {

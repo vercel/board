@@ -70,7 +70,7 @@ it("leaves a name to board: one it didn't resolve pings no one, though the adapt
 it('keeps them in a new thread that shows images, in its text and in what a notification says', async () => {
   const layouts: { text?: string; blocks?: unknown[] }[] = []
   const client = {
-    conversations: { list: async () => ({}), info: async () => ({}) },
+    conversations: { list: async () => ({}), info: async () => ({}), replies: async () => ({ messages: [] }) },
     files: {
       delete: async () => ({}),
       uploadV2: async (args: { file_uploads: { filename: string }[] }) => ({ files: [{ files: args.file_uploads.map((file) => ({ id: `F_${file.filename}` })) }] }),
@@ -81,7 +81,7 @@ it('keeps them in a new thread that shows images, in its text and in what a noti
         return { ts: '1700000000.000400' }
       },
     },
-    auth: { test: async () => ({ response_metadata: { scopes: ['files:write'] } }) },
+    auth: { test: async () => ({ response_metadata: { scopes: ['files:write', 'channels:history'] } }) },
   }
   const { provider } = slackApi(client as SlackClient)
   const text = 'see @vercel/board, cc @nobody and <@U0456>'

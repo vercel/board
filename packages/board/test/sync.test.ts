@@ -353,7 +353,7 @@ describe('sync', () => {
       },
     }
     const { board, s } = setup({
-      slackClient: { conversations: { list: async () => ({ channels: [] }), info: async () => ({}) }, files, chat, auth: { test: async () => ({ response_metadata: { scopes: ['files:write'] } }) } },
+      slackClient: { conversations: { list: async () => ({ channels: [] }), info: async () => ({}), replies: async () => ({ messages: [] }) }, files, chat, auth: { test: async () => ({ response_metadata: { scopes: ['files:write', 'channels:history'] } }) } },
     })
     // What the real adapter has, that the fake one lacks.
     Object.assign(s.adapter, { decodeThreadId: (id: string) => ({ channel: id.split(':')[1], threadTs: id.split(':')[2] ?? '' }) })
@@ -419,7 +419,7 @@ describe('sync', () => {
       },
     }
     const { board, s } = setup({
-      slackClient: { conversations: { list: async () => ({ channels: [] }), info: async () => ({}) }, files, chat, auth: { test: async () => ({ response_metadata: { scopes: ['files:write'] } }) } },
+      slackClient: { conversations: { list: async () => ({ channels: [] }), info: async () => ({}), replies: async () => ({ messages: [] }) }, files, chat, auth: { test: async () => ({ response_metadata: { scopes: ['files:write', 'channels:history'] } }) } },
     })
     Object.assign(s.adapter, { decodeThreadId: (id: string) => ({ channel: id.split(':')[1], threadTs: id.split(':')[2] ?? '' }) })
     const token = await personToken()
