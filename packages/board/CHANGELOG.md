@@ -1,5 +1,24 @@
 # vboard
 
+## 0.77.0
+
+### Minor Changes
+
+- ffc643d: A new Slack thread whose files are all images (PNG, JPEG, GIF) shows them in its root, under its text and its author's name. The root used to go out as the app, with the author's name in front of the text, since Slack made it from a file upload. Now each image is uploaded as the app's own file and the message shows it, and an edit to that root keeps its images. The app has to read the channel's history for it (`channels:history`, or `groups:history`), as a sync that reads Slack already does.
+  
+  A root with any other file (a video, a PDF) posts its text under its author's name, and its files follow in its thread, as a reply's do.
+  
+  `SlackClient['files']` no longer has `info`, and its `uploadV2` takes only `file_uploads`: a sync's own client is asked for nothing else. The app no longer needs `files:read` to send files.
+
+### Patch Changes
+
+- e557998: A thread you unfollow stays out of your inbox in a channel you follow too. Before, the channel's follow went on bringing every reply in it, so `vb inbox unfollow <thread>` quieted nothing there.
+  
+  Unfollowing a thread leaves it, whether you followed it or it reached you by its channel alone: `inbox.unfollow({ thread })` answers `false` only when you had left it already. The channel still brings what's written beside it. Posting in the thread, a mention there, or `inbox.follow({ thread })` is the way back in. A new `inbox` conformance check holds a backend to it.
+- f4e7273: A Slack huddle imports as words, not `(no text)`. While it runs, its message says what Slack says, `A huddle started`. When it ends, the message is edited to say that it happened, how long it ran, and who was in it, by name: `A huddle happened · 18 min · Ada Lovelace, Grace Hopper`.
+  
+  A provider's `complete(event, raw)` takes a second argument: the payload its webhook queued with the event.
+
 ## 0.76.0
 
 ### Minor Changes
