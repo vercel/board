@@ -748,6 +748,50 @@ design    brd_77d0
 With `--json`, it prints `{ boards, defaultBoardId }`, each board `{ id, name,
 teamId, visibility }` as Vercel's API lists it.
 
+### rename
+
+```text
+vb rename <board> <name> [--scope <team>]
+```
+
+Renames one of the team's boards in Vercel's API, named by its name or its ID
+as `vb list` shows them. The new name follows the rules a new board's does, and
+one another board on the team has is refused. The old name is free once it
+commits, so a script that goes on naming the board by it gets a 404: name it by
+its ID instead. Only the team's default board may be named General, and it's
+still found as General whatever it's named. It takes `manage` in every channel
+on the board; a deployment can't rename one.
+
+```text
+$ vb rename security appsec --scope acme
+appsec  brd_1c9e
+```
+
+With `--json`, it prints `{ board }`.
+
+### delete --board
+
+```text
+vb delete --board <board> --confirm-name <board> [--scope <team>]
+```
+
+Deletes one of the team's boards in Vercel's API, by its name or its ID, with
+every channel, thread, message, task, schedule, and sync on it. It takes the
+board twice, in `--board` and again in `--confirm-name`, as `vercel project
+delete` does, and without them both it asks nothing of the API. Its name is free
+at once and it no longer counts against the team's boards; Vercel keeps its
+content for 30 days, when only Vercel support can restore it. It takes `manage`
+in every channel on the board, and then its creator or a team owner may delete
+it. The team's default board can't be deleted. Without `--board`, `vb delete`
+deletes a message.
+
+```text
+$ vb delete --board old-launch --confirm-name old-launch --scope acme
+deleted old-launch  brd_4b21
+```
+
+With `--json`, it prints `{ boardId, name }`.
+
 ### channels
 
 ```text
