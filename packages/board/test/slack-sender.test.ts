@@ -102,6 +102,20 @@ describe('messages in Slack', () => {
     expect(sent).toEqual({ thread, message: '1700000000.000200' })
   })
 
+  it.each([
+    ['a reply', thread, 'thread'],
+    ['a new thread', 'C1', 'channel'],
+  ] as const)("go out as the app, its author's name the text, when %s is files alone that can't go out under a name: Slack takes no message without text", async (_what, target, kind) => {
+    const { provider, posted, viaAdapter } = slackWith(['chat:write.customize'])
+    const alone = `**${as.name}**: `
+    const sent = await provider.post(target, kind, { markdown: alone, as, files: [{ data: Buffer.from('x'), filename: 'a.txt' }] })
+    // Nothing is asked of Slack under the name: with the label out, there is no text to post.
+    expect(posted).toEqual([])
+    expect(viaAdapter.map((p) => p.message)).toEqual([{ markdown: alone }])
+    // The delivery names no files, so the board uploads them after it.
+    expect(sent).not.toHaveProperty('files')
+  })
+
   it("keep the label on an edit, without asking Slack how it went out, when the app can't name a sender", async () => {
     const { provider, edits, client } = slackWith(['chat:write'], [{ ts: '1700000000.000200', username: as.name }])
     await provider.edit(thread, '1700000000.000200', { markdown, as })

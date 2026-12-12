@@ -3070,7 +3070,8 @@ dead-letters and holds up its thread's lane.
   again, and one that couldn't read it is not made. Only an app that reads the
   channel's history (`channels:history`, `groups:history`) shows images this
   way. A message with any other file posts its text alone: the text
-  posts first, and its receipt is recorded, then the
+  posts first (for a message of files alone, its author's label, as the app's:
+  Slack takes no message without text), and its receipt is recorded, then the
   files upload into the same thread as a message of their own, and
   `message.files_synced` records Slack's IDs for them. So a failed
   upload retries alone, without posting the text twice, and deleting the

@@ -213,7 +213,9 @@ can't ask Slack isn't made. Without either scope, a message's images follow in
 its thread like any other file.
 
 Any other file goes out in a message of its own, from the app. A message with
-one posts its text, then all its files upload into its thread. A failed upload
+one posts its text, then all its files upload into its thread. A message that
+is only such files has no text to post under its author's name, so the app
+posts the name, then the files. A failed upload
 retries alone, and deleting the message on the board deletes the files in
 Slack. If Slack refuses files, the text is edited to add a line per file:
 

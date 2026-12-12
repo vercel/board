@@ -1371,13 +1371,17 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     const web = await this.web()
     const username = slackUsername(as)
     if (!web?.chat || !adapter.formatConverter?.toSlackPayload || username === null || !(await this.canCustomize(web))) return null
+    // A message of files alone is its label and nothing after it, and Slack takes no message
+    // without text: the label stays, and it goes out as the app's.
+    const own = withoutLabel(markdown, as.name)
+    if (!own.trim()) return null
     const threadId = this.toChat(target)
     const { channel, threadTs } = adapter.decodeThreadId(threadId)
     const icon = slackIcon(as.avatar)
     const sent = await web.chat.postMessage({
       channel,
       ...(threadTs ? { thread_ts: threadTs } : {}),
-      ...adapter.formatConverter.toSlackPayload({ markdown: withoutLabel(markdown, as.name) }),
+      ...adapter.formatConverter.toSlackPayload({ markdown: own }),
       unfurl_links: false,
       unfurl_media: false,
       username,
