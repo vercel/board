@@ -2007,6 +2007,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   const acrossFeeds = new Map<string, Promise<boolean>>()
   /** The API's refusal of the board's feed to a caller that doesn't read every channel, by its code: its cursors would count the rest. */
   const readsSome = (error: unknown): boolean => error instanceof HttpError && error.status === 403 && error.code === 'feed_needs_every_channel'
+  /** The API's refusal of a read of the board's feed in one: to these credentials, or by an API from before it, which wants a channel. */
+  const noAcrossFeed = (error: unknown): boolean =>
+    readsSome(error) || (error instanceof HttpError && error.status === 400 && /missing required property\W*channelId\b/i.test(error.message))
   /** A cursor whose events the API no longer keeps (410). */
   const expiredCursor = (error: unknown): boolean => error instanceof HttpError && error.status === 410 && error.code === 'cursor_expired'
   /** A cursor the API no longer reads on from: its events expired, or it is another feed's (400). */
@@ -2025,7 +2028,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         .then(
           () => true,
           (error: unknown) => {
-            if (readsSome(error) || (error instanceof HttpError && error.status === 400 && /missing required property\W*channelId\b/i.test(error.message))) return false
+            if (noAcrossFeed(error)) return false
             acrossFeeds.delete(key)
             throw error
           },
@@ -3395,16 +3398,23 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         const [channel] = await channelOfThread(who, query.re, query.channel, signal)
         return channel ? await newestOf(who, channel, query, signal) : await none()
       }
-      if (!(await acrossFeed(who))) throw noLastAcross()
-      return await newestOf(who, across(query.channel), query, signal)
+      // The read itself says whether the API reads the board's feed in one, unless that's known already:
+      // asking first is a round trip more before the newest events, which a page opens on.
+      const key = who.can ?? ''
+      if (acrossFeeds.has(key) && !(await acrossFeed(who))) throw noLastAcross()
+      const newest = await newestOf(who, across(query.channel), query, signal)
+      acrossFeeds.set(key, Promise.resolve(true))
+      return newest
     } catch (error) {
+      if (noAcrossFeed(error)) {
+        acrossFeeds.set(who.can ?? '', Promise.resolve(false))
+        throw noLastAcross()
+      }
       if (unknownParameter(error, 'last')) {
         readsLast = false
         throw noLast()
       }
-      if (!readsSome(error)) throw error
-      acrossFeeds.set(who.can ?? '', Promise.resolve(false))
-      throw noLastAcross()
+      throw error
     }
   }
 
@@ -4207,6 +4217,11 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     async discovery(caller) {
       const who: Who = { profile: null }
       const team = await teamId()
+      // The team's ID: the API says it when this board names the team by its slug, or not at all. Asked
+      // alongside the board's read, not after it: each is a round trip to the API.
+      const teamOf = team?.startsWith('team_') ? Promise.resolve(team) : self(who).then(({ teamId }) => teamId)
+      // A read that fails first answers the discovery: this one's failure then is no one's to hear.
+      teamOf.catch(() => {})
       const path = await onBoard(who)
       type Read = { board: { id?: string; name?: string } }
       // A board named by its ID is read, so `whoami` names only one there is and you can reach.
@@ -4225,8 +4240,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
                 throw error
               })
             : null
-      // The team's ID: the API says it when this board names the team by its slug, or not at all.
-      const id = team?.startsWith('team_') ? team : (await self(who)).teamId
+      const id = await teamOf
       return {
         version: VERSION,
         // With its team, so the URL alone finds it again: `--url` and `BOARD_URL` take it. By the board's

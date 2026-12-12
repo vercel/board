@@ -336,8 +336,8 @@ describe("vercel(): a feed's newest events (`last`)", () => {
       reads.push(feedReads())
     }
 
-    // Once to learn the API has the board's feed for this caller, and a read each.
-    expect(reads).toEqual([4, 4])
+    // A read each: the first is how it learns the API has the board's feed for this caller.
+    expect(reads).toEqual([3, 3])
   })
 
   it("names the events of the board's feed from what each says, with no request for a channel, however many there are", async () => {
@@ -434,7 +434,8 @@ describe("vercel(): a feed's newest events (`last`)", () => {
 
       await expect(team.poll({ last: 5 })).rejects.toMatchObject({ status: 501, code: 'not_supported', message: expect.stringContaining("read one channel's") })
       await expect(team.poll({ channel: 'dev/', last: 5 })).rejects.toMatchObject({ status: 501, code: 'not_supported' })
-      expect(feedReads()).toBe(1)
+      // The one read the refusal answers, made again without `with=actors`, which this API doesn't take: none of a channel's.
+      expect(feedReads()).toBe(2)
       expect(texts((await team.poll({ channel: 'dev/c1', last: 5 })).events)).toEqual(['in c1'])
     }
   })

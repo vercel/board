@@ -53,11 +53,12 @@ export async function createInspector(options: {
   visitor?: (request: IncomingMessage) => BoardClient | null | undefined
 }): Promise<InspectorPage> {
   const { client } = options
-  const me = await client.me()
+  // Who it acts as, and the board it acts on as that board names itself (a handle on one elsewhere has
+  // no URL of its own): asked together, since each is a round trip before the page can open.
+  const [me, discovered] = await Promise.all([client.me(), client.discovery().catch(() => null)])
   // Who it starts as (`--as claude`): the page's handle says who each request is, from there on.
   const started: ProfileOption = me.profile === null ? null : me.avatar ? { name: me.profile, avatar: me.avatar } : me.profile
-  // The board it acts on, as that board names itself: a handle on one elsewhere has no URL of its own.
-  const board = (await client.discovery().catch(() => null))?.url ?? client.url
+  const board = discovered?.url ?? client.url
   // The page it's given, or the one board is installed with.
   const app = options.page ?? (await bundle())
   const token = randomBytes(24).toString('base64url')
