@@ -157,6 +157,7 @@ describe('vercel()', () => {
       'tasks: makes none of a batch when one of its tasks can not be made, wherever it comes in it': 'passed',
       'tasks: holds a task for a person, by its owner or its claim, and gives it back when unblocked': 'passed',
       'tasks: keeps a task assigned to a profile for that actor alone': 'passed',
+      'tasks: says on a task who assigned it and who set what it waits for, whoever did last, and no one once it is for anyone or waits for nothing': 'passed',
       'tasks: takes a task for a profile under another, which claims it as itself, as the profile above it may': 'passed',
       'tasks: lists the tasks for an actor alone, and with a trailing / those for the profiles under it too': 'passed',
       'tasks: lets a profile change only the tasks it made, and its principal all of them': 'passed',

@@ -4237,7 +4237,9 @@ task: {
   owner: PrincipalId
   by: ActorId                                                                // the actor its owner made it a task as: who changes it as its owner
   for: ActorId | null                                                        // the profile it's assigned to
+  assignedBy: Author | null                                                  // who set `for` to what it is now
   needs: MessageId[]
+  needsBy: Author | null                                                     // who set `needs` to what they are now
   epoch: number
   claim: { actor: ActorId, until: string } | null                          // never its token
   blocked: { kind: string | null, reason: string } | null
@@ -4281,6 +4283,22 @@ Task changes are board facts, in the board log:
 - **A write a task has moved on from changes nothing in the fold:** an older
   epoch, a finished task, a second `task.created`. The writes refuse first;
   the fold is what holds for whoever folds the log themselves.
+- **A task says who assigned it and who had it wait.** `assignedBy` is the
+  `by` of the event that set `for` to what it is now, `task.created` or the
+  last `task.assigned`, and `needsBy` the `by` of the one that set `needs`,
+  `task.created` or the last `task.needs_changed`: an actor, its principal,
+  and its profile, as a message's `by`. `assignedBy` is null while the task
+  is for anyone, and `needsBy` while it waits for nothing. A write that
+  leaves the value as it was (the same assignee, the same needs in any
+  order) writes no event, so it leaves who set it.
+- **Each is kept with the version of the task's root, and shown only at
+  that version.** The fold keeps `{ author, at }` for each, in no view, and
+  carries `at` to the root's new version with every change it folds. A
+  board from before this, or a deployment halfway to it, folds a change to
+  the root and leaves them behind: the root's version moves on, so the view
+  names no one, whatever the task is for or waits for by then, the value it
+  had before included. A task from before this says null for both, and
+  nothing is migrated.
 
 - **They reach `/events` and watchers like any board event,** with the same
   filters: one is delivered if its root matched before or after it, so `vb
@@ -4355,7 +4373,8 @@ board that keeps none.
 - **`vercel()`** maps the routes onto Vercel's API, where a thread carries
   task state the same way: stored with the thread, with no text, channel, or
   ID of its own, and each task change a thread event in the feed, in order
-  with the thread's messages. It asks the API nothing first: where the API
+  with the thread's messages. Who assigned a task and who had it wait are
+  the API's to say, and null from an API that doesn't. It asks the API nothing first: where the API
   serves no task routes, a task call fails with the API's own error. The tasks that API had before, a record of
   their own beside threads, aren't board tasks: their routes stay as they are
   for the tools that call them, and `vb tasks` neither lists nor changes
@@ -4395,6 +4414,10 @@ board that keeps none.
   (`task_assigned`), even after its lease runs out.
 - A task for a profile under another is claimed as it, which holds it as
   itself, or as the profile above it, and never as the run itself.
+- A task says who assigned it and who set what it waits for: its maker for
+  what it was made with, then whoever changed it last, a profile or its
+  principal, and no one once it's for anyone or waits for nothing. Turning
+  ready leaves who set what it waited for.
 - Anyone but the owner editing a task's root blocks it (kind `edited`), and
   the claimant's next write is `claim_lost`.
 - A client write under `board.` (a label write, or a post's labels) is
@@ -4588,6 +4611,10 @@ that holds:
   it needs, a hold they lifted, or making it with needs that had completed,
   isn't told what they did. One who completed what it waited for is: that
   the next task can start is news to them like to anyone.
+- **Whose word it was is on the task.** An item carries its root, so its
+  task's `assignedBy` and `needsBy` ([The task view](#the-task-view)) say who
+  assigned it and who set what it waited for. An agent that starts work only
+  at its person's word reads the principal there, with no feed to follow.
 - **A task's news is read with its item.** Reading the thread's root, or a
   message written after the news, clears `unreadTask`, and so does the
   reader's own reply. A later news replaces the one before: an item says the
@@ -4931,8 +4958,6 @@ tests check.
   wait for is ready as it's made, unblocked, or reopened, with no
   `task.ready` in the log, so it reaches its `for` as assigned and no one
   after that.
-- An item says what its task did, and not who did it. A task's view has who
-  made it one (`by`), and not who assigned it or set what it waits for.
 - Whether more of a task should arrive: how it ended, for whoever made it,
   and a hold, for its owner.
 - A first request looks for where to start in messages as they read then, not

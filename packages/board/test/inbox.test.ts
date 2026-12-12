@@ -619,6 +619,32 @@ describe('a task reaches an inbox', () => {
     expect((await tasks(claude)).map((item) => item.unreadTask)).toEqual(['assigned', 'assigned'])
   })
 
+  it("with a task that says whose word it was: who assigned it to the agent, and who set what a ready one waited for, its person or a teammate who manages its channel", async () => {
+    const { julian, ada, claude } = await people()
+    /** What an agent goes by: what the task did, who it's for now, and the principals that assigned it and had it wait. */
+    const told = async (thread: string) => {
+      const item = (await claude.inbox.items()).items.find((one) => one.thread === thread)
+      const task = item?.first.task
+      return { unreadTask: item?.unreadTask, for: task?.for, assignedBy: task?.assignedBy?.principal ?? null, needsBy: task?.needsBy?.principal ?? null }
+    }
+    // Its person's task, which a teammate assigns to it: it arrives as assigned, as one its person assigns does, and says she did.
+    const { task: review } = await julian.tasks.create('work', 'review the fix')
+    await ada.tasks.assign(review.id, CLAUDE)
+    expect(await told(review.id)).toEqual({ unreadTask: 'assigned', for: CLAUDE, assignedBy: 'vercel:user:u_ada', needsBy: null })
+    // One its person made for it, which she has wait for a task of hers and then completes: it arrives as ready, on her word.
+    const { task: ship } = await julian.tasks.create('work', { text: 'ship it', for: CLAUDE })
+    expect(await told(ship.id)).toEqual({ unreadTask: 'assigned', for: CLAUDE, assignedBy: JULIAN, needsBy: null })
+    const { task: errand } = await ada.tasks.create('work', 'an errand of hers')
+    await ada.tasks.needs(ship.id, [errand.id])
+    await (await ada.tasks.claim(errand.id)).complete()
+    expect(await told(ship.id)).toEqual({ unreadTask: 'ready', for: CLAUDE, assignedBy: JULIAN, needsBy: 'vercel:user:u_ada' })
+    // And one that waited on its person's word: ready, with nothing of hers in it.
+    const { task: fix } = await julian.tasks.create('work', 'fix CVE-123 in acme/web')
+    const { task: deploy } = await julian.tasks.create('work', { text: 'deploy the fix', for: CLAUDE, needs: [fix.id] })
+    await (await ada.tasks.claim(fix.id)).complete()
+    expect(await told(deploy.id)).toEqual({ unreadTask: 'ready', for: CLAUDE, assignedBy: JULIAN, needsBy: JULIAN })
+  })
+
   it('not when the agent assigns it to itself: what a reader does adds nothing', async () => {
     const { julian, claude } = await people()
     await claude.tasks.create('work', { text: 'mine, by my own word', for: CLAUDE })

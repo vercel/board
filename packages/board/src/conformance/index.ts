@@ -2122,6 +2122,75 @@ const CHECKS: Check[] = [
   },
   {
     group: 'tasks',
+    name: 'says on a task who assigned it and who set what it waits for, whoever did last, and no one once it is for anyone or waits for nothing',
+    run: async (ctx) => {
+      /** Whether a task names `me` as who did it: by the actor, and by its principal, which says whose word it was. */
+      const by = (who: { actor: string; principal: string } | null | undefined, me: { actor: string; principal: string }, what: string) => {
+        same(who?.actor, me.actor, `${what}, by actor`)
+        same(who?.principal, me.principal, `${what}, by principal`)
+      }
+      // What it makes is canceled as it ends, the newest first: none is left ready for a claim to find.
+      const made: { id: string; cancel: () => Promise<unknown> }[] = []
+      const mine = async (text: string, options: TaskOptions = {}) => {
+        const { task: root } = await task(ctx, text, options)
+        made.push({ id: root.id, cancel: () => ctx.board.tasks.cancel(root.id, 'conformance: done checking') })
+        return root
+      }
+      try {
+        // For anyone, waiting for nothing: no one assigned it, and no one had it wait.
+        const needed = await mine('conformance: a task others wait for')
+        same(needed.task?.assignedBy, null, 'who assigned a task made for anyone')
+        same(needed.task?.needsBy, null, 'who set what a task made with no needs waits for')
+        // Made waiting: its maker had it wait.
+        const waits = await mine('conformance: a task made waiting', { needs: [needed.id] })
+        by(waits.task?.needsBy, ctx.me, 'who set what a task made waiting waits for')
+        // And given needs later: whoever did had it wait, until it waits for nothing.
+        const plain = await mine('conformance: a task given needs later')
+        by((await ctx.board.tasks.needs(plain.id, [needed.id])).task?.needsBy, ctx.me, 'who set what a task waits for, once its maker did')
+        by((await ctx.board.thread(plain.id)).message.task?.needsBy, ctx.me, 'who set what a task waits for, read as its thread')
+        same((await ctx.board.tasks.needs(plain.id, [])).task?.needsBy, null, 'who set what a task waits for, once it waits for nothing')
+        // Ready once what it waited for completes, it still says whose word had it wait: its other changes leave who did.
+        await (await ctx.board.tasks.claim(needed.id, { lease: 60 })).complete()
+        await soon(async () => (await taskState(ctx, waits.id)) === 'ready', 'the task should be ready once what it needs completed')
+        by((await ctx.board.thread(waits.id)).message.task?.needsBy, ctx.me, 'who set what a task waited for, once it is ready')
+
+        // The same credential, as a profile of its own: its actor, under the run's principal.
+        const fixer = ctx.board.as('conformance')
+        const assignee = await fixer.me()
+        if (assignee.principal !== ctx.me.principal) return "this handle's profiles are principals of their own, so none is its principal's actor"
+        if (assignee.actor === ctx.me.actor) return 'this credential writes as one actor only, so no other actor of its principal can try'
+        // A profile makes one for itself, waiting: it did both.
+        const { task: own } = await fixer.tasks.create(ctx.channel, { text: 'conformance: a task a profile made for itself', labels: ctx.labels, noSync: true, for: assignee.actor, needs: [needed.id] })
+        ctx.posted.push(own.id)
+        made.push({
+          id: own.id,
+          cancel: async () => {
+            await fixer.tasks.cancel(own.id, 'conformance: done checking')
+            // It follows the thread it started, and a task its principal assigned to it reached its inbox, where the board keeps one: the inbox checks read as the same profile, and find it as they left it.
+            await fixer.inbox.unfollow({ thread: own.id }).catch(() => {})
+            await fixer.inbox.remove(own.id).catch(() => {})
+          },
+        })
+        by(own.task?.assignedBy, assignee, 'who assigned a task a profile made for itself')
+        by(own.task?.needsBy, assignee, 'who set what a task a profile made waiting waits for')
+        if (ctx.me.actor !== ctx.me.principal) return "this run writes as a profile, so it can't change another profile's task as its principal"
+        // Its principal has it wait for another task: the needs are its word now, and who it's for is still the profile's.
+        const changed = (await ctx.board.tasks.needs(own.id, [waits.id])).task
+        by(changed?.needsBy, ctx.me, "who set what a profile's task waits for, once its principal did")
+        by(changed?.assignedBy, assignee, "who assigned a profile's task, after its principal changed what it waits for")
+        // Back in the pool no one assigned it, and assigned again, whoever did that did.
+        same((await ctx.board.tasks.assign(own.id, null)).task?.assignedBy, null, 'who assigned a task, back in the pool')
+        by((await ctx.board.tasks.assign(own.id, assignee.actor)).task?.assignedBy, ctx.me, "who assigned a profile's task, once its principal did")
+        const read = (await fixer.thread(own.id)).message.task
+        by(read?.assignedBy, ctx.me, "who assigned a profile's task, read as its thread by the profile")
+        by(read?.needsBy, ctx.me, "who set what a profile's task waits for, read as its thread by the profile")
+      } finally {
+        for (const one of made.reverse()) await one.cancel().catch(() => {})
+      }
+    },
+  },
+  {
+    group: 'tasks',
     name: 'takes a task for a profile under another, which claims it as itself, as the profile above it may',
     run: async (ctx) => {
       // A board that keeps no tasks says so first, whatever it takes as a profile's name.

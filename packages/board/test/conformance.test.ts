@@ -99,6 +99,7 @@ const PATHS = [
 /** The search check of a profile under another, which a board's own handle skips as it does the others of one. */
 const SEARCH_UNDER = 'finds threads by text by an actor alone, and with a trailing / by the profiles under it too'
 const TASK_UNDER = 'takes a task for a profile under another, which claims it as itself, as the profile above it may'
+const TASK_WHO = 'says on a task who assigned it and who set what it waits for, whoever did last, and no one once it is for anyone or waits for nothing'
 const TASKS_FOR_UNDER = 'lists the tasks for an actor alone, and with a trailing / those for the profiles under it too'
 /** The inbox checks, which a board's own code skips too: what a run posts is kept on the board, and reaches only a profile's inbox. */
 /** The inbox checks a board's own handle skips: its profiles are principals of their own, and it sends no headers. */
@@ -201,7 +202,7 @@ describe('the conformance kit', () => {
     // Every grant it made is gone, the ones that closed a pattern to everyone included.
     expect((await client.grants()).map((grant) => grant.id)).toEqual(['g1', 'g2', 'g3'])
     expect([...new Set(report.checks.map((check) => check.group))]).toEqual(['core', 'paging', 'search', 'schedules', 'tasks', 'inbox', 'typing', 'grants', 'schemas', 'attachments', 'watchers', 'sync'])
-    expect(report.checks.filter((check) => check.group === 'tasks').map((check) => check.status)).toEqual(Array.from({ length: 26 }, () => 'passed'))
+    expect(report.checks.filter((check) => check.group === 'tasks').map((check) => check.status)).toEqual(Array.from({ length: 27 }, () => 'passed'))
     expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 14 }, () => 'passed'))
     expect(report.checks.filter((check) => check.group === 'typing').map((check) => check.status)).toEqual(Array.from({ length: 6 }, () => 'passed'))
     expect(report.checks.filter((check) => [...PATHS, TASK_UNDER, TASKS_FOR_UNDER, LISTED_UNDER, 'lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names', SEARCH_UNDER].includes(check.name)).map((check) => check.status)).toEqual(Array(8).fill('passed'))
@@ -238,6 +239,8 @@ describe('the conformance kit', () => {
       ...PATHS.map((name) => [name, NONE_UNDER]),
       ...HEADERS.slice(2).map((name) => [name, NO_HEADERS]),
       OWN_PROFILES,
+      // What it says of a task its own actor made and changed passed first: no profile is another actor of its principal's to try.
+      [TASK_WHO, OWN_PROFILES[1]],
       [TASK_UNDER, NONE_UNDER],
       [TASKS_FOR_UNDER, NONE_UNDER],
       [TASKS_OWNED, NO_HEADERS],
@@ -302,6 +305,8 @@ describe('the conformance kit', () => {
       ['changes what a task needs: it waits for the new ones, is ready once they have completed, and at once with none', 'a ready task, once it needs one that has not completed: expected "waiting", got "ready"'],
       ['refuses a change of needs that would make a task wait for itself, straight back or through others', 'a task that would need itself: expected 400 invalid_needs, and it succeeded'],
       ['changes what a task needs only while no one holds it and it has not finished', 'changing what a claimed task needs: expected 409 task_claimed, and it succeeded'],
+      // What it waits for didn't change, so nobody set it.
+      [TASK_WHO, 'who set what a task waits for, once its maker did, by actor: expected "vercel:user:u_julian", got undefined'],
     ])
   }, 60_000)
 
@@ -611,7 +616,7 @@ describe('the conformance kit', () => {
     const report = await conformance(await clientOf(taskless))
     expect(report.ok).toBe(true)
     const tasks = report.checks.filter((check) => check.group === 'tasks')
-    expect(tasks).toHaveLength(26)
+    expect(tasks).toHaveLength(27)
     // The one that needs no task route is about labels, which a board has either way.
     expect(tasks.filter((check) => check.status !== 'skipped').map((check) => check.name)).toEqual([])
     expect([...new Set(tasks.map((check) => check.detail))]).toEqual(['not kept here: this board keeps no tasks'])
@@ -643,6 +648,8 @@ describe('the conformance kit', () => {
       ],
       // Nothing was made to wait for another, so no change closes a cycle.
       ['refuses a change of needs that would make a task wait for itself, straight back or through others', 'a task that would need one that waits for it: expected 400 invalid_needs, and it succeeded'],
+      // It was made waiting for nothing, so nobody had it wait.
+      [TASK_WHO, 'who set what a task made waiting waits for, by actor: expected "vercel:user:u_julian", got undefined'],
       ['shows a feed that filters on board.task=ready a task becoming ready and being claimed, and never a token', 'the feed should show the task become ready, within a few seconds'],
     ])
     // One that ignores latest: it lists the first made, as without it.

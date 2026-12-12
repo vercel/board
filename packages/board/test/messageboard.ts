@@ -102,7 +102,10 @@ type Task = {
   /** The actor its owner made it as: itself, or one of its profiles, which is held to the tasks it made. */
   by: string
   for: string | null
+  /** Who assigned it to `for`, and who set `needs`, as the API answers an actor: null for a task that's for anyone, or waits for nothing. */
+  assignedBy: Actor | null
   needs: string[]
+  needsBy: Actor | null
   epoch: number
   claim: { actor: string; until: number; hash: string; by: Actor } | null
   blocked: { kind: string | null; reason: string } | null
@@ -383,6 +386,7 @@ type Shared = {
   projectIdHandles: boolean
   unscopedSync: boolean
   tasks: boolean
+  taskAuthors: boolean
   /** False for an API without search, or a team it isn't turned on for: `POST /search` is 404 there, as any route it doesn't have is. */
   search: boolean
   /** Messages the search doesn't have yet, by ID, as Vercel's index trails its table: a test adds one, and deletes it once the index has caught up. */
@@ -566,9 +570,12 @@ function fakeBoard(shared: Shared, boardId: string) {
     return { events, cursor: at(from + taken.length), caughtUp: from + taken.length >= log.length }
   }
 
-  /** A task as every answer shows it: never its claim's token, or the hash kept of it. */
-  const showTask = ({ claim, completed: _completed, marked: _marked, ...task }: Task) => ({
+  /** An actor as a task keeps one: who they are, without the session their request named, or what it was narrowed to. */
+  const keptActor = ({ id, principal, profile }: Actor): Actor => ({ id, principal, ...(profile ? { profile } : {}) })
+  /** A task as every answer shows it: never its claim's token, or the hash kept of it. An API from before tasks said who assigned them answers neither field. */
+  const showTask = ({ claim, completed: _completed, marked: _marked, assignedBy, needsBy, ...task }: Task) => ({
     ...task,
+    ...(shared.taskAuthors ? { assignedBy, needsBy } : {}),
     needs: [...task.needs],
     claim: claim ? { actor: claim.actor, until: claim.until } : null,
     blocked: task.blocked ? { ...task.blocked } : null,
@@ -1501,7 +1508,7 @@ function fakeBoard(shared: Shared, boardId: string) {
   function makeTask(thread: Thread, actor: Actor, checked: ReturnType<typeof checkedTask>, operationId: unknown) {
     // One that needs others waits as it's made, always: when they have all completed already, its `task.ready` follows
     // in the same write, before its claim. One that needs none is ready as it's made, with no `task.ready`.
-    thread.task = { state: checked.needs.length > 0 ? 'waiting' : 'ready', owner: checked.owner, by: actor.id, for: checked.for, needs: checked.needs, epoch: 0, claim: null, blocked: null, result: null, reason: null }
+    thread.task = { state: checked.needs.length > 0 ? 'waiting' : 'ready', owner: checked.owner, by: actor.id, for: checked.for, assignedBy: checked.for === null ? null : keptActor(actor), needs: checked.needs, needsBy: checked.needs.length > 0 ? keptActor(actor) : null, epoch: 0, claim: null, blocked: null, result: null, reason: null }
     taskEvent(thread, 'task.made', actor, undefined, operationId)
     if (checked.for !== null) taskArrived(thread, 'assigned', actor.id)
     ready(thread, actor, operationId, { own: true })
@@ -1974,6 +1981,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         lapse()
         if (task.for !== to) {
           task.for = to
+          task.assignedBy = to === null ? null : keptActor(actor)
           taskEvent(thread, 'task.assigned', actor, from, op)
           if (to !== null) taskArrived(thread, 'assigned', actor.id)
         }
@@ -1995,6 +2003,7 @@ function fakeBoard(shared: Shared, boardId: string) {
           // It waits for them from this write, and its `task.ready` follows in it when they have all completed: with
           // none it's ready, and one held for a person stays held.
           task.needs = needs
+          task.needsBy = needs.length > 0 ? keptActor(actor) : null
           if (task.state !== 'blocked') task.state = needs.length > 0 ? 'waiting' : 'ready'
           taskEvent(thread, 'task.needs_changed', actor, from, op)
           ready(thread, actor, op, { own: true })
@@ -3550,6 +3559,8 @@ export function fakeMessageboard(
     unscopedSync?: boolean
     /** `false`: an API that serves no task routes, as Vercel's did before its threads carried tasks. Each is its 404, as any route it doesn't have is. */
     tasks?: boolean
+    /** `false`: an API from before a task said who assigned it and who set what it waits for. Its tasks carry neither field. */
+    taskAuthors?: boolean
     /** True for a team whose plan holds only its own board, as Hobby's does: making another is 400 `too_many_boards`. */
     oneBoard?: boolean
     /** `false`: an API without search, or a team it isn't turned on for, whose `POST /search` is 404. */
@@ -3597,6 +3608,7 @@ export function fakeMessageboard(
     projectIdHandles: options.projectIdHandles ?? false,
     unscopedSync: options.unscopedSync ?? false,
     tasks: options.tasks ?? true,
+    taskAuthors: options.taskAuthors ?? true,
     search: options.search ?? true,
     unindexed: new Set(),
     unshown: new Set(),
