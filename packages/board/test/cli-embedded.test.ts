@@ -609,6 +609,44 @@ describe('the embedded CLI', () => {
     }
   })
 
+  it("makes one of the team's boards with create, refusing a name another board has where --ensure would use it", async () => {
+    const home = await isolated()
+    vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')
+    const api = fakeMessageboard({ slug: 'acme', boards: [{ name: 'design', id: 'brd_design' }] })
+    const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => api.fetch(input, init))
+    const cwd = process.cwd()
+    process.chdir(home)
+    try {
+      const app = createApp({ appName: 'vercel board' })
+      const made = await capture(() => app.run(['create', 'launch', '--scope', 'acme']))
+      expect(made).toMatchObject({ code: 0, stdout: expect.stringMatching(/^launch  brd_\S+\n$/), stderr: '' })
+      const secret = JSON.parse((await capture(() => app.run(['create', 'secret', '--private', '--scope', 'acme', '--json']))).stdout)
+      expect(secret.board).toMatchObject({ name: 'secret', visibility: 'private' })
+      expect((await capture(() => app.run(['list', '--scope', 'acme']))).stdout).toBe(
+        `General  brd_test  default\ndesign   brd_design\nlaunch   ${made.stdout.trim().split(/\s+/)[1]}\nsecret   ${secret.board.id}  private\n`,
+      )
+      expect(api.requests.filter((request) => request === 'POST /boards')).toHaveLength(2)
+
+      // A name another board has, whatever its case, is refused rather than answered with that board.
+      const taken = await capture(() => app.run(['create', 'Design', '--scope', 'acme']))
+      expect(taken).toMatchObject({ code: 1, stdout: '' })
+      expect(taken.stderr).toMatch(/^error: Can't create board Design\.\n  A board has that name\./)
+      expect(await capture(() => app.run(['create', 'General', '--scope', 'acme']))).toMatchObject({ code: 1, stderr: expect.stringContaining("General is held for the team's default board") })
+
+      // It names its board itself, so --name, --ensure, a missing name, and a board of its own are misuse, asking nothing of the API.
+      const before = api.requests.length
+      expect(await capture(() => app.run(['create', 'x', '--scope', 'acme', '--name', 'design']))).toMatchObject({ code: 2, stderr: expect.stringContaining('--name picks one too') })
+      expect(await capture(() => app.run(['create', 'x', '--scope', 'acme', '--ensure']))).toMatchObject({ code: 2, stderr: expect.stringContaining('--ensure picks one too') })
+      expect(await capture(() => app.run(['create', '--scope', 'acme']))).toMatchObject({ code: 2, stderr: expect.stringContaining('create <name>') })
+      expect(await capture(() => app.run(['create', 'x', '--url', 'https://board.example.com/api/board']))).toMatchObject({ code: 2, stderr: expect.stringContaining('is a board of its own') })
+      expect(api.requests.slice(before).filter((request) => request.startsWith('POST'))).toEqual([])
+    } finally {
+      fetching.mockRestore()
+      process.chdir(cwd)
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it("says to run it again in seconds when Vercel's API rate-limits it, the same wait with --json", async () => {
     const home = await isolated()
     vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')

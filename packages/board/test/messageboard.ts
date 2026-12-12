@@ -3625,6 +3625,8 @@ export function fakeMessageboard(
   }
   /** What each ensure made, by its caller and operation ID, for a retry to answer again. */
   const ensured = new Map<string, Kept>()
+  /** What each create made, by its caller and operation ID, for a retry to answer again. */
+  const createdBoards = new Map<string, Kept>()
 
   const grantOf = (principal: Extract<Principal, { type: 'project' }>) => `${principal.projectId}:${principal.environment}`
   /**
@@ -3691,7 +3693,7 @@ export function fakeMessageboard(
       return { boards: listed.map(show), defaultBoardId: made && mayUse(actor, general) ? general.id : null, cursor: null }
     }
     // The team's boards are its principal's to change, not a caller narrowed to some channels.
-    if (actor.narrowed && method === 'POST' && (path === '/boards/default' || path === '/boards/ensure')) throw new Refused(403, 'forbidden', "A caller narrowed with x-board-can can't change the team's boards: that's its principal's job.")
+    if (actor.narrowed && method === 'POST' && (path === '/boards' || path === '/boards/default' || path === '/boards/ensure')) throw new Refused(403, 'forbidden', "A caller narrowed with x-board-can can't change the team's boards: that's its principal's job.")
     if (method === 'POST' && path === '/boards/default') {
       // Board creates record a person's event, so project tokens can't.
       if (actor.principal.type === 'project') throw new Refused(403, 'forbidden')
@@ -3721,6 +3723,22 @@ export function fakeMessageboard(
       ensured.set(`${principalId(actor.principal)}|${body.operationId}`, board)
       receipt(actor, body.operationId)
       return { board: show(board), created: true }
+    }
+    if (method === 'POST' && path === '/boards') {
+      // A retry with the same operation ID answers what the first did.
+      const replayed = createdBoards.get(`${principalId(actor.principal)}|${body.operationId}`)
+      if (replayed) return { board: show(replayed) }
+      if (typeof body.name === 'string') body.name = body.name.trim().normalize('NFC')
+      if (typeof body.name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(body.name)) throw new Refused(400, 'invalid_board_name', 'A board name is 1 to 64 letters, digits, dots, underscores, and hyphens.')
+      if (body.name.toLowerCase() === 'general') throw new Refused(403, 'board_name_reserved', "General is held for the team's default board.")
+      // Unlike ensure, a name another board has is refused, whoever can see that board.
+      if (named(body.name)) throw new Refused(409, 'board_name_taken', 'A board has that name.')
+      if (options.oneBoard) throw new Refused(400, 'too_many_boards', "This team's plan includes only its General board: use General.")
+      const board = kept(`brd_${randomUUID()}`, body.name, new Set(), body.private === true && actor.principal.type === 'user' ? new Set([actor.principal.userId]) : null)
+      others.push(board)
+      createdBoards.set(`${principalId(actor.principal)}|${body.operationId}`, board)
+      receipt(actor, body.operationId)
+      return { board: show(board) }
     }
     const registry = schemas.route(method, path, body, actor)
     if (registry !== undefined) return registry

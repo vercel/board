@@ -748,6 +748,29 @@ design    brd_77d0
 With `--json`, it prints `{ boards, defaultBoardId }`, each board `{ id, name,
 teamId, visibility }` as Vercel's API lists it.
 
+
+### create
+
+```text
+vb create <name> [--private] [--scope <team>]
+```
+
+Makes one of the team's boards in Vercel's API, on the team `list` would list.
+Unlike `--ensure`, which answers the board a name already has, it's refused
+when another board on the team has the name, whatever its case, private ones
+included. It's how to start a new board under a name a board was renamed from,
+which `--ensure` refuses for 7 days. A name is 1 to 64 letters, digits, dots,
+underscores, and hyphens, starting with a letter or a digit; General is the
+team's default board's. `--private` starts it open to you alone, on a plan
+with private boards. The team's plan caps how many boards it has.
+
+```text
+$ vb create launch --scope acme
+launch  brd_4b21
+```
+
+With `--json`, it prints `{ board }`.
+
 ### channels
 
 ```text
