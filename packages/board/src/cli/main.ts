@@ -2343,6 +2343,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         throw new Failed({
           class: 'timeout',
           reason: 'timeout',
+          expected: true,
           message: `Nothing matched within ${timeout}.`,
           // What was already there when it started never matches: the commonest reason a wait comes back empty.
           details: [waitsOn.after === undefined ? 'wait sees only what arrives after it starts. For what is already there, read, or pass --after <id>.' : `Nothing came after ${waitsOn.after}.`],
@@ -2466,6 +2467,7 @@ async function inbox(args: string[]): Promise<number> {
         throw new Failed({
           class: 'timeout',
           reason: 'timeout',
+          expected: true,
           message: `Nothing arrived in ${whoseInbox()} inbox within ${flags.wait}.`,
           details: [flags.after === undefined ? '--wait sees only what arrives after it starts. For what is already there, list it.' : `Nothing arrived after ${flags.after}.`],
           // From where this one stopped: what arrives before the next wait starts is that wait's.
@@ -2923,7 +2925,7 @@ async function claimFor(board: Board, claims: Claims, target: string | undefined
     return claim
   }
   if (controller.signal.aborted) return stop.interrupted() ? 130 : 0
-  if (wait !== undefined) throw new Failed({ class: 'timeout', reason: 'timeout', message: `Nothing was ready in ${target} within ${flags.wait}.` })
+  if (wait !== undefined) throw new Failed({ class: 'timeout', reason: 'timeout', expected: true, message: `Nothing was ready in ${target} within ${flags.wait}.` })
   throw new Failed({
     class: 'not_found',
     reason: 'nothing_ready',
