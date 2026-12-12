@@ -92,12 +92,6 @@ function olderAt(value: string): ThreadPosition {
   return { at: Number(match[1]), id: Number(match[2]) }
 }
 
-/** The message a ref in a request names, as its log index, or a 404 for one that names nothing here. */
-function messageAt(value: string): number {
-  const index = indexOf(value)
-  if (index === null || index === 0) throw notFound(`message not found: #${value}`, 'message_not_found')
-  return index
-}
 
 /**
  * A reply's `after`, as the index of a message. One that isn't one is 0, which names no message:
@@ -307,6 +301,17 @@ function build(options: A2Options, binding: BoardBinding) {
   })
   const session = server.session(BOARD_SESSION)
   const reads = createReads(store.tables, session, projection)
+  /**
+   * The message a ref in a request names, as its log index, or a 404 for one that names nothing here: a message's
+   * ID, or a thread's key (a message's `thread`), which names the thread's root.
+   */
+  async function messageAt(value: string): Promise<number> {
+    const index = indexOf(value)
+    if (index !== null && index !== 0) return index
+    const root = index === null ? await reads.byEventId(value) : null
+    if (root && root.re === null) return root.id
+    throw notFound(`message not found: #${value}`, 'message_not_found')
+  }
   const writes: WriteContext = { session, reads }
 
   /** Sync's inbound: each platform event board()'s sync pushed here, one platform thread at a time. */
@@ -470,7 +475,7 @@ function build(options: A2Options, binding: BoardBinding) {
   async function postNow(caller: Caller, identity: Identity, parsed: Protocol['post']['input']): Promise<Protocol['post']['output']> {
     const { principal } = identity
     withinLimits(parsed)
-    const body = { ...parsed, re: parsed.re === undefined ? undefined : messageAt(parsed.re) }
+    const body = { ...parsed, re: parsed.re === undefined ? undefined : await messageAt(parsed.re) }
     const proofs = await authorizePost(writes, principal.access, body)
     ownId(caller, principal, body.id)
     const attachments = await attachmentsFor(principal, body.attachments)
@@ -616,13 +621,14 @@ function build(options: A2Options, binding: BoardBinding) {
     },
     async message(caller, { id, after, limit }, signal) {
       const { principal } = (await identityOf(caller))
-      const at = messageAt(id)
+      const at = await messageAt(id)
       const message = await reads.message(at, signal)
       if (!message || !principal.access.readable(message.channel)) throw notFound(`message not found: #${at}`, 'message_not_found')
       const [{ messages, cursor }, { state: actors }] = await Promise.all([reads.thread(message.re ?? message.id, signal), session.state(actorsReducer)])
       const [root, ...all] = messages
       // The replies after one of its messages, the first `limit` of them; or with no message, the newest.
-      const from = after === undefined ? 0 : messages.findIndex((each) => each.id === messageAt(after))
+      const afterAt = after === undefined ? undefined : await messageAt(after)
+      const from = afterAt === undefined ? 0 : messages.findIndex((each) => each.id === afterAt)
       if (from === -1) throw new HttpError(400, 'invalid_request', `after: ${after} isn't a message of this thread`)
       const rest = all.slice(from)
       const replies = limit === undefined ? rest : after === undefined ? rest.slice(-limit) : rest.slice(0, limit)
@@ -647,32 +653,32 @@ function build(options: A2Options, binding: BoardBinding) {
     async edit(caller, { id, text, revision }) {
       withinLimits({ text })
       const identity = await identityOf(caller)
-      const authorized = await authorizeOwn(writes, identity, messageAt(id), 'edit')
+      const authorized = await authorizeOwn(writes, identity, await messageAt(id), 'edit')
       await writeEdit(writes, { identity, authorized, text, revision })
       return { ok: true as const }
     },
     async delete(caller, { id, revision }) {
       const identity = (await identityOf(caller))
-      const authorized = await authorizeOwn(writes, identity, messageAt(id), 'delete')
+      const authorized = await authorizeOwn(writes, identity, await messageAt(id), 'delete')
       await writeDelete(writes, { identity, authorized, revision })
       return { ok: true }
     },
     async react(caller, { id, emoji, remove }) {
       const identity = (await identityOf(caller))
-      const authorized = await authorizeMessage(writes, identity.principal.access, 'react', messageAt(id))
+      const authorized = await authorizeMessage(writes, identity.principal.access, 'react', await messageAt(id))
       await writeReaction(writes, { identity, authorized, emoji, remove })
       return { ok: true }
     },
     async label(caller, { id, set, unset, if: expected }) {
       const identity = (await identityOf(caller))
-      const authorized = await authorizeMessage(writes, identity.principal.access, 'label', messageAt(id))
+      const authorized = await authorizeMessage(writes, identity.principal.access, 'label', await messageAt(id))
       await writeLabels(writes, { identity, authorized, set, unset, if: expected })
       return { ok: true }
     },
     async schedule(caller, parsed) {
       withinLimits(parsed)
       const identity = (await identityOf(caller))
-      const body = { ...parsed, re: parsed.re === undefined ? undefined : messageAt(parsed.re) }
+      const body = { ...parsed, re: parsed.re === undefined ? undefined : await messageAt(parsed.re) }
       // Checked now, where the caller sees it, and again at every send.
       await authorizePost(writes, identity.principal.access, body)
       const attachments = await attachmentsFor(identity.principal, body.attachments)
@@ -682,7 +688,7 @@ function build(options: A2Options, binding: BoardBinding) {
       const { principal, actor } = (await identityOf(caller))
       let root: number | undefined
       if (query.re !== undefined) {
-        const at = messageAt(query.re)
+        const at = await messageAt(query.re)
         root = (await authorizeMessage(writes, principal.access, 'read', at)).message.re ?? at
       }
       const visible = (schedule: Schedule) => principal.access.readable(schedule.channel) || createdBy(schedule, { principal, actor })
@@ -714,7 +720,7 @@ function build(options: A2Options, binding: BoardBinding) {
       const identity = await identityOf(caller)
       const { principal } = identity
       const about = { needs: body.needs, for: body.for, claim: body.claim, lease: body.lease, token: body.token }
-      if (body.re !== undefined) return tasks.adopt(identity, messageAt(body.re), about)
+      if (body.re !== undefined) return tasks.adopt(identity, await messageAt(body.re), about)
       // A new thread, posted as any is: `post` where it lands, and `label` for the labels it carries.
       const proofs = await authorizePost(writes, principal.access, { channel: body.channel, labels: body.labels })
       ownId(caller, principal, body.id)
@@ -723,7 +729,7 @@ function build(options: A2Options, binding: BoardBinding) {
       const task = await writePost(writes, { attachments, identity, proofs, channel: body.channel, text: body.text ?? '', labels: body.labels, noSync: body.noSync, id: body.id, with: made.along })
       // A retry gets back the post that landed with its ID: one that was no task's is another write's.
       if (!task.task) throw duplicateId()
-      const claim = await made.claimed(messageAt(task.id))
+      const claim = await made.claimed(await messageAt(task.id))
       return { task, ...(claim ? { claim } : {}) }
     },
     async createTasks(caller, body) {
@@ -766,36 +772,36 @@ function build(options: A2Options, binding: BoardBinding) {
     },
     async claimTask(caller, { id, lease, token }) {
       taskLimits.lease(lease)
-      return tasks.claim(await identityOf(caller), messageAt(id), lease, token)
+      return tasks.claim(await identityOf(caller), await messageAt(id), lease, token)
     },
     async renewTask(caller, { id, epoch, token, lease }) {
       taskLimits.lease(lease)
-      return tasks.renew(await identityOf(caller), messageAt(id), { epoch, token }, lease)
+      return tasks.renew(await identityOf(caller), await messageAt(id), { epoch, token }, lease)
     },
-    releaseTask: async (caller, { id, epoch, token }) => tasks.settle(await identityOf(caller), messageAt(id), { epoch, token }, { type: 'task.released' }),
+    releaseTask: async (caller, { id, epoch, token }) => tasks.settle(await identityOf(caller), await messageAt(id), { epoch, token }, { type: 'task.released' }),
     async completeTask(caller, { id, epoch, token, result }) {
       taskLimits.note('result', result)
-      return tasks.settle(await identityOf(caller), messageAt(id), { epoch, token }, { type: 'task.completed', result: result ?? null })
+      return tasks.settle(await identityOf(caller), await messageAt(id), { epoch, token }, { type: 'task.completed', result: result ?? null })
     },
     async failTask(caller, { id, epoch, token, reason }) {
       taskLimits.note('reason', reason)
-      return tasks.settle(await identityOf(caller), messageAt(id), { epoch, token }, { type: 'task.failed', reason })
+      return tasks.settle(await identityOf(caller), await messageAt(id), { epoch, token }, { type: 'task.failed', reason })
     },
     async blockTask(caller, { id, reason, kind, epoch, token }) {
       taskLimits.note('reason', reason)
       taskLimits.kind(kind)
-      return tasks.block(await identityOf(caller), messageAt(id), { reason, kind, ...(epoch !== undefined && token !== undefined ? { proof: { epoch, token } } : {}) })
+      return tasks.block(await identityOf(caller), await messageAt(id), { reason, kind, ...(epoch !== undefined && token !== undefined ? { proof: { epoch, token } } : {}) })
     },
-    unblockTask: async (caller, { id }) => tasks.unblock(await identityOf(caller), messageAt(id)),
-    reopenTask: async (caller, { id }) => tasks.reopen(await identityOf(caller), messageAt(id)),
-    assignTask: async (caller, { id, for: actor }) => tasks.assign(await identityOf(caller), messageAt(id), actor),
+    unblockTask: async (caller, { id }) => tasks.unblock(await identityOf(caller), await messageAt(id)),
+    reopenTask: async (caller, { id }) => tasks.reopen(await identityOf(caller), await messageAt(id)),
+    assignTask: async (caller, { id, for: actor }) => tasks.assign(await identityOf(caller), await messageAt(id), actor),
     async setTaskNeeds(caller, { id, needs }) {
       taskLimits.needs(needs)
-      return tasks.needs(await identityOf(caller), messageAt(id), needs)
+      return tasks.needs(await identityOf(caller), await messageAt(id), needs)
     },
     async cancelTask(caller, { id, reason }) {
       taskLimits.note('reason', reason)
-      return tasks.cancel(await identityOf(caller), messageAt(id), reason)
+      return tasks.cancel(await identityOf(caller), await messageAt(id), reason)
     },
     grants: async (caller) => access.grants(await identityOf(caller)),
     createGrant: async (caller, body) => access.createGrant(await identityOf(caller), body),
@@ -901,7 +907,7 @@ function build(options: A2Options, binding: BoardBinding) {
     async typing(caller, { id, status, lease }, signal) {
       // Typing is a reply about to come: `post` where the thread is, and the sync that runs here shows it.
       const { principal, actor } = await identityOf(caller)
-      const found = await reads.message(messageAt(id), signal)
+      const found = await reads.message(await messageAt(id), signal)
       if (!found || found.deleted || !principal.access.readable(found.channel)) throw notFound(`message not found: #${id}`, 'message_not_found')
       if (!principal.access.can('post', found.channel)) throw forbidden(`this token can't post in ${found.channel}`)
       const typing: TypingView = {
@@ -945,7 +951,7 @@ function build(options: A2Options, binding: BoardBinding) {
     },
     async synced(caller, { id }, signal) {
       const { principal } = await identityOf(caller)
-      const message = await reads.message(messageAt(id), signal)
+      const message = await reads.message(await messageAt(id), signal)
       if (!message || !principal.access.readable(message.channel)) throw notFound(`message not found: #${id}`, 'message_not_found')
       await reads.ensure(undefined, signal)
       const { tables } = store
@@ -1028,7 +1034,7 @@ function build(options: A2Options, binding: BoardBinding) {
         let root: Message | null = null
         let channel = body.channel
         if (body.re !== undefined) {
-          re = messageAt(body.re)
+          re = await messageAt(body.re)
           root = await reads.message(re)
           if (!root || !principal.access.readable(root.channel)) throw notFound(`message not found: #${body.re}`, 'message_not_found')
           channel = root.channel
@@ -1096,7 +1102,7 @@ function build(options: A2Options, binding: BoardBinding) {
       // A message the caller can't read is missing; one it can, but can't sync, is a 403.
       const identity = (await identityOf(caller))
       unnarrowed(identity.principal, 'record what it synced')
-      const authorized = await authorizeMessage(writes, identity.principal.access, 'sync', messageAt(body.message))
+      const authorized = await authorizeMessage(writes, identity.principal.access, 'sync', await messageAt(body.message))
       const { message } = authorized
       if (body.kind === 'thread')
         return { ok: true, ...(await writeAttach(writes, { identity, authorized, target: { target: body.target, kind: body.targetKind }, cause: body.cause })) }
