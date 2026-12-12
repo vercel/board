@@ -1013,13 +1013,22 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     const place = inSubthread ? replyCopy.thread : externalThread
     const platform = platformOf(keyOf(target))
     let body = await renderFor(target, message, actors, false, renderer)
+    const mediaOnly = !body.markdown.trim() && message.attachments.length > 0 && platform.uploadsFiles
+    if (!body.markdown.trim() && !mediaOnly) throw badRequest('a renderer must return text unless the message has media')
     let files: string[] | null | undefined
     let sentId: string
-    if (!body.markdown.trim() && message.attachments.length && platform.uploadsFiles) {
+    if (message.attachments.length > 0 && (mediaOnly || platform.postsWithFiles)) {
       try {
-        const sent = await uploadMessageFiles(message, target, place)
-        sentId = sent.message
-        files = sent.files
+        if (platform.postsWithFiles) {
+          const sent = await platform.post(native(place), 'thread', { ...body, files: await messageFiles(message) })
+          sentId = sent.message
+          // A reply with text that went without its files (no `files`) has them follow, in `deliverFiles`.
+          files = mediaOnly ? (sent.files ?? []) : sent.files
+        } else {
+          const sent = await uploadMessageFiles(message, target, place)
+          sentId = sent.message
+          files = sent.files
+        }
       } catch (error) {
         // A platform that won't take them, or a board that no longer keeps them: the text says they were there.
         if (!platform.refusesFiles(error) && !keepsNoFiles(error)) throw error
@@ -1028,7 +1037,6 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         files = null
       }
     } else {
-      if (!body.markdown.trim()) throw badRequest('a renderer must return text unless the message has media')
       sentId = (await platform.post(native(place), 'thread', body)).message
     }
     const external = { thread: place, message: sentId, ...(files !== undefined ? { files } : {}) }
@@ -1046,13 +1054,24 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     })
   }
 
-  /** A message's files, as the board has them. */
+  /**
+   * A message's files, as the board has them, read once for a delivery: one whose files a
+   * platform's `post` didn't take hands them to its `uploadFiles` next.
+   */
+  const filesRead = new WeakMap<MessageView, Promise<{ data: Uint8Array; filename: string; mimeType: string }[]>>()
   async function messageFiles(message: MessageView) {
-    return Promise.all(message.attachments.map(async (a) => {
-      const { data } = await call('attachment', { id: a.id })
-      const bytes = data instanceof Uint8Array ? data : new Uint8Array(await new Response(data).arrayBuffer())
-      return { data: bytes, filename: a.name, mimeType: a.type }
-    }))
+    let read = filesRead.get(message)
+    if (!read) {
+      read = Promise.all(message.attachments.map(async (a) => {
+        const { data } = await call('attachment', { id: a.id })
+        const bytes = data instanceof Uint8Array ? data : new Uint8Array(await new Response(data).arrayBuffer())
+        return { data: bytes, filename: a.name, mimeType: a.type }
+      }))
+      filesRead.set(message, read)
+      // A read that failed is made again.
+      read.catch(() => filesRead.delete(message))
+    }
+    return (await read).map((file) => ({ ...file }))
   }
 
   async function uploadMessageFiles(message: MessageView, target: string, thread: string) {
@@ -1204,7 +1223,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         let uploaded: string[] | null | undefined
         const post = async () => {
           if (!mediaOnly) {
-            if (root.attachments.length === 0 || !platform.startsThreadsWithFiles) return platform.post(native(target), 'channel', body)
+            if (root.attachments.length === 0 || !platform.postsWithFiles) return platform.post(native(target), 'channel', body)
           }
           try {
             const sent = await platform.post(native(target), 'channel', { ...body, files: await messageFiles(root) })

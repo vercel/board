@@ -93,11 +93,13 @@ describe('messages in Slack', () => {
     expect(client.auth!.test).toHaveBeenCalledTimes(1)
   })
 
-  it("keep going through the adapter, label and all, with files, which can't go out under a name", async () => {
+  it("go out under its own name with files that can't, which are left to follow it", async () => {
     const { provider, posted, viaAdapter } = slackWith(['chat:write.customize'])
-    await provider.post(thread, 'thread', { markdown, as, files: [{ data: Buffer.from('x'), filename: 'a.txt' }] })
-    expect(posted).toEqual([])
-    expect(viaAdapter.map((p) => p.message)).toEqual([{ markdown, files: [{ data: Buffer.from('x'), filename: 'a.txt' }] }])
+    const sent = await provider.post(thread, 'thread', { markdown, as, files: [{ data: Buffer.from('x'), filename: 'a.txt' }] })
+    expect(posted).toEqual([expect.objectContaining({ channel: 'C1', thread_ts: '1700000000.000100', markdown_text: 'on it', username: as.name })])
+    // The files aren't sent with it, as the app: the delivery names none, so the board uploads them after.
+    expect(viaAdapter).toEqual([])
+    expect(sent).toEqual({ thread, message: '1700000000.000200' })
   })
 
   it("keep the label on an edit, without asking Slack how it went out, when the app can't name a sender", async () => {

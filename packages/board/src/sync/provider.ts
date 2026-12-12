@@ -85,8 +85,11 @@ export type ProviderOptions = {
   canStartThreads?: boolean
   singleReaction?: boolean
   uploadsFiles?: boolean
-  /** Whether a new thread's root can carry its files in the same message as its text. */
-  startsThreadsWithFiles?: boolean
+  /**
+   * Whether a message can carry its files in the message itself: `post` is handed them with its
+   * text, and a delivery that names no files has them follow in the thread.
+   */
+  postsWithFiles?: boolean
 }
 
 export const ReceivedEvent = z.object({ event: ExternalEvent, raw: z.unknown(), dedupe: z.string().min(1) })
@@ -102,7 +105,7 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
   readonly canStartThreads: boolean
   readonly singleReaction: boolean
   readonly uploadsFiles: boolean
-  readonly startsThreadsWithFiles: boolean
+  readonly postsWithFiles: boolean
   /** Which person on the board one of its users is, when this sync says: `ProviderOptions.person`. */
   readonly person: PersonOf | null
   // A method's parameter is checked both ways, so a SlackProvider is still a SyncProvider.
@@ -119,7 +122,7 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
     this.canStartThreads = options.canStartThreads ?? false
     this.singleReaction = options.singleReaction ?? false
     this.uploadsFiles = options.uploadsFiles ?? false
-    this.startsThreadsWithFiles = this.uploadsFiles && (options.startsThreadsWithFiles ?? false)
+    this.postsWithFiles = this.uploadsFiles && (options.postsWithFiles ?? false)
     this.person = options.person ?? null
   }
 

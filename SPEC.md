@@ -3061,15 +3061,15 @@ dead-letters and holds up its thread's lane.
   retry) sends what its author has since edited, and nothing they deleted.
   Each sync delivers only to its own keys' targets.
 - **Attachments go where a platform takes them.** Slack gets the files
-  themselves. A new thread's root whose files are all images Slack shows in a
-  message (PNG, JPEG, GIF) is one message, under its author's name: each image
-  is uploaded as the app's own, shared nowhere, and the message's layout shows
-  it by Slack's ID for it (an image block's `slack_file`), so its receipt
-  records the files too. Slack drops a layout an edit leaves out, so an edit
-  to a root reads the message from Slack and sends its images again, and one
-  that couldn't read it is not made. Only an app that reads the channel's
-  history (`channels:history`, `groups:history`) shows images this way. A root
-  with any other file posts its text alone, as a reply does. A reply's text
+  themselves. A message whose files are all images Slack shows in a message
+  (PNG, JPEG, GIF) is one message, under its author's name, a new thread's root
+  and a reply alike: each image is uploaded as the app's own, shared nowhere,
+  and the message's layout shows it by Slack's ID for it (an image block's
+  `slack_file`), so its receipt records the files too. Slack drops a layout an
+  edit leaves out, so an edit reads the message from Slack and sends its images
+  again, and one that couldn't read it is not made. Only an app that reads the
+  channel's history (`channels:history`, `groups:history`) shows images this
+  way. A message with any other file posts its text alone: the text
   posts first, and its receipt is recorded, then the
   files upload into the same thread as a message of their own, and
   `message.files_synced` records Slack's IDs for them. So a failed
@@ -3308,7 +3308,9 @@ Optional methods provide missing-root recovery, file downloads and uploads,
 native mentions, email lookup, link snapshots (`fetchLink`), on-demand reads
 (`read`), permalinks, edits, deletes, reactions, and typing. Defaults for absent
 change/typing operations are no-ops. `uploadsFiles` declares upload support;
-otherwise files get board attachment notes. `refusesFiles` distinguishes a
+otherwise files get board attachment notes. `postsWithFiles` hands `post` a
+message's files with its text, and a delivery that names no files has them
+uploaded after it. `refusesFiles` distinguishes a
 permanent upload refusal from a retryable failure. Providers also declare
 reaction cardinality. A native provider overrides these as class methods;
 `chatSdk()` takes them as hooks.
