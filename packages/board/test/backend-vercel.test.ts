@@ -6587,3 +6587,294 @@ describe('naming the authors on a page', () => {
     expect(api.requests.filter((r) => /\/messages\/msg_/.test(r))).toEqual([])
   })
 })
+
+describe("registration: 'manual' (host-managed watchers alongside sync)", () => {
+  const prodEnv = () => {
+    for (const [name, value] of Object.entries({ VERCEL: '1', VERCEL_ENV: 'production', VERCEL_TARGET_ENV: '', VERCEL_GIT_COMMIT_REF: '' })) vi.stubEnv(name, value)
+    onTestFinished(() => void vi.unstubAllEnvs())
+  }
+
+  it('never overwrites externally registered watchers, imports webhooks, and delivers @sync matches via deliverSync() without skipping dynamic watchers', async () => {
+    prodEnv()
+    const api = fakeMessageboard()
+    const platform = fakePlatform('slack')
+    const backend = vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') })
+    const agent = board({
+      backend,
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: {
+        chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })),
+      },
+    })
+
+    // First use never auto-registers PUT /watchers.
+    await agent.me()
+    expect(api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers'))).toEqual([])
+    expect(api.registrations.has('vercel:project:prj_agent:production')).toBe(false)
+
+    // Host owns /wake and unauthenticated /watchers.
+    expect((await agent.fetch(new Request('https://agent.example/api/board/wake', { method: 'POST' }))).status).toBe(404)
+    expect((await agent.fetch(new Request('https://agent.example/api/board/watchers', { method: 'POST' }))).status).toBe(404)
+    await expect(backend.registerWatchers()).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+
+    // Host registers both its dynamic watcher and the sync entry together.
+    await agent.register({
+      path: '/api/board',
+      watch: { 'w-dyn': { tail: 'support' } },
+      sync: [{ key: 'chat', platform: 'slack' }],
+    })
+    const putCountAfterRegister = api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers')).length
+    expect(putCountAfterRegister).toBe(1)
+
+    // Inbound webhook imports through agent.fetch without overwriting the dynamic watcher.
+    const webhookRes = await agent.fetch(
+      new Request('https://agent.example/api/board/webhooks/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'message', threadId: 'slack:C1:t1', id: 'm1', text: 'hello from slack', user: 'U1', name: 'ada' }),
+      }),
+    )
+    expect(webhookRes.status).toBe(200)
+    expect(api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers'))).toHaveLength(putCountAfterRegister)
+    expect(Object.keys(api.registrations.get('vercel:project:prj_agent:production')!.watch)).toEqual(['w-dyn'])
+
+      // Board has the imported message; replying triggers both w-dyn and @sync matches.
+      await vi.waitFor(async () => expect((await handleOn(api).channel('support').messages()).messages).toHaveLength(1))
+      const { messages } = await handleOn(api).channel('support').messages()
+      expect(messages.map((m) => m.text)).toEqual(['hello from slack'])
+      await handleOn(api, 'user:u_ada').reply(messages[0]!.id, { text: 'reply from board' })
+
+    // Host drains matches itself, delivering @sync through deliverSync() and keeping w-dyn separate.
+    const seenWatchers: string[] = []
+    let checkedNonSyncRejection = false
+    for (;;) {
+      const pulled = await agent.matches({ limit: 10 })
+      if (pulled.length === 0) break
+      for (const match of pulled) {
+        seenWatchers.push(match.watcher)
+        if (match.watcher === '@sync') {
+          await agent.deliverSync(match)
+        } else if (!checkedNonSyncRejection) {
+          checkedNonSyncRejection = true
+          await expect(agent.deliverSync(match)).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+        }
+        await agent.ack(match.id, { lease: match.lease })
+      }
+    }
+    expect(seenWatchers).toContain('@sync')
+    expect(seenWatchers).toContain('w-dyn')
+    expect(checkedNonSyncRejection).toBe(true)
+    expect(platform.posts.map((p) => JSON.parse(p.text).markdown)).toEqual([expect.stringContaining('reply from board')])
+    expect(await agent.pullSyncInbox()).toBe(0)
+    expect(api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers'))).toHaveLength(putCountAfterRegister)
+  })
+
+  it('pullSyncInbox() drains failed inbound sync retries without calling PUT /watchers', async () => {
+    prodEnv()
+    const api = fakeMessageboard()
+    const platform = fakePlatform('slack')
+    let failFirstImport = true
+    const agent = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') }),
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: {
+        chat: slack({ adapter: platform.adapter }, async (ctx) => {
+          if (ctx.direction !== 'in') return
+          if (failFirstImport) {
+            failFirstImport = false
+            throw new Error('transient import failure')
+          }
+          await ctx.import('support')
+        }),
+      },
+    })
+    await agent.register({
+      path: '/api/board',
+      watch: { 'w-dyn': { tail: 'support' } },
+      sync: [{ key: 'chat', platform: 'slack' }],
+    })
+    const putsBefore = api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers')).length
+
+    // First delivery fails and stays in the sync inbox.
+    const res = await agent.fetch(
+      new Request('https://agent.example/api/board/webhooks/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'message', threadId: 'slack:C1:t9', id: 'm9', text: 'retry me', user: 'U1', name: 'ada' }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    await vi.waitFor(() => expect(failFirstImport).toBe(false))
+    expect((await handleOn(api).channel('support').messages()).messages).toEqual([])
+
+    // Once its retry wait expires, pullSyncInbox() drains it without touching PUT /watchers.
+    const pulled = await vi.waitFor(
+      async () => {
+        const ran = await agent.pullSyncInbox()
+        expect(ran).toBeGreaterThan(0)
+        return ran
+      },
+      { timeout: 3000, interval: 100 },
+    )
+    expect(pulled).toBe(1)
+    expect((await handleOn(api).channel('support').messages()).messages.map((m) => m.text)).toEqual(['retry me'])
+    expect(api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers'))).toHaveLength(putsBefore)
+  })
+
+  it('never calls PUT /watchers on sync_key_not_owned when another deployment holds the key', async () => {
+    prodEnv()
+    const api = fakeMessageboard()
+    const platform = fakePlatform('slack')
+    // Production holds the `chat` sync key.
+    const prod = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') }),
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    await prod.register({
+      path: '/api/board',
+      watch: { 'w-prod': { tail: 'support' } },
+      sync: [{ key: 'chat', platform: 'slack' }],
+    })
+
+    // Preview also has a dynamic watcher; a webhook hitting preview must not overwrite preview's watches.
+    const preview = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:preview') }),
+      url: 'https://preview.agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    await preview.register({
+      path: '/api/board',
+      branch: 'feat',
+      watch: { 'w-prev': { tail: 'support' } },
+      sync: [{ key: 'chat', platform: 'slack' }],
+    })
+    const putsBefore = api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers')).length
+
+    // Cold-start preview instance with no cached `held`: reads GET /watchers and sees prod holds `chat`.
+    const coldPreview = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:preview') }),
+      url: 'https://preview.agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    const res = await coldPreview.fetch(
+      new Request('https://preview.agent.example/api/board/webhooks/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'message', threadId: 'slack:C1:t2', id: 'm2', text: 'from preview', user: 'U1', name: 'ada' }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    expect(api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers'))).toHaveLength(putsBefore)
+    expect(Object.keys(api.registrations.get('vercel:project:prj_agent:preview')!.watch)).toEqual(['w-prev'])
+  })
+
+  it('imports webhooks on a cold-start production instance by reading GET /watchers without calling PUT /watchers', async () => {
+    prodEnv()
+    const api = fakeMessageboard()
+    const platform = fakePlatform('slack')
+    // A previous replica already registered production's dynamic watch and sync entry.
+    const earlier = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') }),
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    await earlier.register({
+      path: '/api/board',
+      watch: { 'w-prod': { tail: 'support' } },
+      sync: [{ key: 'chat', platform: 'slack' }],
+    })
+    const putsBefore = api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers')).length
+
+    // Cold-start production instance with no cached `held`: must read GET /watchers, see it holds `chat`, and import.
+    const coldProd = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') }),
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    const res = await coldProd.fetch(
+      new Request('https://agent.example/api/board/webhooks/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'message', threadId: 'slack:C1:t3', id: 'm3', text: 'cold start import', user: 'U1', name: 'ada' }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    await vi.waitFor(async () => expect((await handleOn(api).channel('support').messages()).messages.map((m) => m.text)).toEqual(['cold start import']))
+    expect(api.requests.filter((r) => r.startsWith('PUT ') && r.endsWith('/watchers'))).toHaveLength(putsBefore)
+    expect(Object.keys(api.registrations.get('vercel:project:prj_agent:production')!.watch)).toEqual(['w-prod'])
+  })
+
+  it('refuses deliverSync() and pullSyncInbox() on narrowed handles and on registration: auto boards', async () => {
+    prodEnv()
+    const api = fakeMessageboard()
+    const platform = fakePlatform('slack')
+    const agent = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') }),
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      registration: 'manual',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    await agent.register({
+      path: '/api/board',
+      watch: { 'w-dyn': { tail: 'support' } },
+      sync: [{ key: 'chat', platform: 'slack' }],
+    })
+    await agent.fetch(
+      new Request('https://agent.example/api/board/webhooks/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'message', threadId: 'slack:C1:t4', id: 'm4', text: 'protected copy', user: 'U1', name: 'ada' }),
+      }),
+    )
+    await vi.waitFor(async () => expect((await handleOn(api).channel('support').messages()).messages).toHaveLength(1))
+    const [imported] = (await handleOn(api).channel('support').messages()).messages
+
+    const forgedDelete = {
+      id: 'forged-1',
+      watcher: '@sync',
+      thread: imported!.thread,
+      lease: 'forged',
+      attempt: 0,
+      event: {
+        cursor: '99',
+        type: 'message.deleted' as const,
+        createdAt: new Date().toISOString(),
+        payload: { id: imported!.id, thread: imported!.thread, by: imported!.by, from: null },
+        message: imported!,
+      },
+    }
+
+    const reader = agent.as('reader', { can: ['read'] })
+    await expect(reader.deliverSync(forgedDelete)).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    await expect(reader.pullSyncInbox()).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    const narrowedSync = agent.as('scoped', { can: { support: ['read', 'post', 'sync'] } })
+    await expect(narrowedSync.deliverSync(forgedDelete)).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    await expect(narrowedSync.pullSyncInbox()).rejects.toMatchObject({ status: 403, code: 'forbidden' })
+    expect(platform.deletes).toEqual([])
+
+    const autoBoard = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_agent:production') }),
+      url: 'https://agent.example/api/board',
+      basePath: '/api/board',
+      sync: { chat: slack({ adapter: platform.adapter }, channels({ C1: 'support' })) },
+    })
+    await expect(autoBoard.deliverSync(forgedDelete)).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+    await expect(autoBoard.pullSyncInbox()).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+  })
+})
