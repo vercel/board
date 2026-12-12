@@ -260,6 +260,7 @@ board calls as it imports the event.
 | `canStartThreads` | `false` | A board root can start a thread in a mirrored channel. |
 | `singleReaction` | `false` | One reaction per person per message, as on WhatsApp. |
 | `uploadsFiles` | `false` | Files go to the platform with `uploadFiles`; otherwise each gets a line in the text. |
+| `postsWithFiles` | `false` | `post` is handed a message's files with its text, to send as one message. When its answer has no `files`, they go with `uploadFiles` after it. |
 | `person` | none | [Who a platform user is](./01-overview.md#who-a-platform-user-is) on the board: `(user) => actorId \| null`. Take it in your own options and pass it on. |
 
 ## Optional methods

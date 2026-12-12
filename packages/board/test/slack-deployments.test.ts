@@ -202,13 +202,14 @@ describe('the comment goes out as markdown, a line per deployment, as before', (
     expect(discord.edits.map((edit) => JSON.parse(edit.text))).toEqual([{ markdown }])
   })
 
-  it('with files, which go with its text', async () => {
+  it('with files, which follow its text', async () => {
     const { provider, posted, viaAdapter } = slackWith(['chat:write'])
     const files = [{ data: Buffer.from('x'), filename: 'a.txt' }]
-    await provider.post(thread, 'thread', { ...body, files })
+    const sent = await provider.post(thread, 'thread', { ...body, files })
     expect(posted).toEqual([])
-    // The adapter gets the text and the files, and nothing it has no use for.
-    expect(viaAdapter).toEqual([{ markdown, files }])
+    // The adapter gets the text, and nothing it has no use for. The delivery names no files, so the board uploads them after it.
+    expect(viaAdapter).toEqual([{ markdown }])
+    expect(sent).not.toHaveProperty('files')
   })
 
   it("when a renderer wrote the deployments its own way, so there's no list to put a table in place of", async () => {

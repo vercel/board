@@ -883,7 +883,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       platform: 'slack',
       adapter: options.adapter,
       canStartThreads: true,
-      startsThreadsWithFiles: true,
+      postsWithFiles: true,
       // The adapter uploads files given without text as their own message: here, right after the text.
       async uploadFiles(thread, files) {
         const sent = await options.adapter.postMessage(thread, { markdown: '', files })
@@ -1198,13 +1198,13 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       const laidOut = await this.postDeployments(target, as, post.markdown, deployments)
       if (laidOut) return laidOut
     }
-    if (kind === 'channel' && post.files?.length) {
+    if (post.files?.length) {
       if (post.files.every((file) => LAYOUT_IMAGES.has(file.mimeType ?? ''))) {
         const sent = await this.postWithImages(target, as, post.markdown, post.files)
         if (sent) return sent
       }
       if (post.markdown.trim()) {
-        // Text alone, as a reply's goes: without `files`, the engine uploads them under it.
+        // Text alone: without `files`, the engine uploads them under it.
         const { files: _files, ...text } = post
         return (as ? await this.postNamed(target, as, text.markdown) : null) ?? super.post(target, kind, text)
       }
@@ -1213,13 +1213,14 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
   }
 
   /**
-   * A new thread whose root shows its images in the message itself, under its text and its
-   * author's name: each image is uploaded as the app's own, shared nowhere, and the message's
-   * layout shows it by Slack's ID for it. Only images Slack shows that way (PNG, JPEG, GIF); a
-   * root with any other file posts its text, and its files follow in the thread.
+   * A message that shows its images in the message itself, under its text and its author's
+   * name, a new thread's first or a reply: each image is uploaded as the app's own, shared
+   * nowhere, and the message's layout shows it by Slack's ID for it. Only images Slack shows
+   * that way (PNG, JPEG, GIF); a message with any other file posts its text, and its files
+   * follow in the thread.
    * Null, with nothing left in Slack, where the client can't, the app can't read the message
    * back (an edit has to), the text is more than a layout takes, or Slack won't take the layout:
-   * the root goes out that same way.
+   * the message goes out that same way.
    */
   private async postWithImages(target: string, as: ProviderSender | undefined, markdown: string, files: ProviderFile[]): Promise<ProviderDelivery | null> {
     const adapter = (await this.ready()) as SlackInternals
@@ -1232,7 +1233,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     const text = named && own.trim() === `**${named.name}**:` ? '' : own
     const names = files.map((file) => slackFileName(file.filename, file.mimeType))
     if (!imagesLayout(text, [], textOf(adapter))) return null
-    const { channel } = adapter.decodeThreadId(this.toChat(target))
+    const { channel, threadTs } = adapter.decodeThreadId(this.toChat(target))
     const uploaded = await web.files.uploadV2({ file_uploads: files.map((file, at) => ({ file: Buffer.from(file.data), filename: names[at]! })) })
     const ids = (uploaded.files ?? []).flatMap((group) => group.files ?? []).map((file) => file.id).filter((id): id is string => !!id)
     // The uploads are the app's alone, so one no message shows is taken back.
@@ -1247,6 +1248,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       try {
         sent = await web.chat.postMessage({
           channel,
+          ...(threadTs ? { thread_ts: threadTs } : {}),
           ...layout,
           unfurl_links: false,
           unfurl_media: false,
@@ -1265,23 +1267,23 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       }
     }
     if (!sent.ts) throw new Error('slack: chat.postMessage returned no ts')
-    return { thread: this.toNative(`${adapter.name}:${channel}:${sent.ts}`), message: sent.ts, files: ids }
+    return { thread: this.toNative(`${adapter.name}:${channel}:${threadTs || sent.ts}`), message: sent.ts, files: ids }
   }
 
   /**
    * An edit keeps the label out only where the message went out under its author's name, and
-   * sends a root's images again with its new text: Slack drops a layout an edit doesn't repeat.
-   * So an edit to a root Slack couldn't be asked about throws, with nothing changed.
+   * sends a message's images again with its new text: Slack drops a layout an edit doesn't
+   * repeat. So an edit to a message Slack couldn't be asked about throws, with nothing changed.
    */
   override async edit(thread: string, message: string, body: ProviderPost) {
     const { as, deployments, external, ...given } = body
     const html = withoutHtml(given.markdown)
     const post = { ...given, markdown: external ? withoutBroadcasts(html) : html }
-    // Only an app that may name a message's sender ever sent one under a name, and only a thread's
-    // root shows images in its layout, on an app that shows them.
+    // Only an app that may name a message's sender ever sent one under a name, and only one that
+    // shows images ever put them in a message's layout.
     const web = await this.web().catch(() => undefined)
     const mayName = as && web ? await this.canCustomize(web).catch(() => false) : false
-    const mayShow = web && thread.slice(thread.indexOf(':') + 1) === message ? await this.showsImages(web) : false
+    const mayShow = web ? await this.showsImages(web) : false
     const found = mayName || mayShow ? await this.sent(thread, message, mayShow) : undefined
     const username = as ? slackUsername(as) : null
     const named = mayName && username !== null && found?.username === username
@@ -1295,7 +1297,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     await super.edit(thread, message, edited)
   }
 
-  /** An edit to a root that shows images: its text, replaced, over the same images. False, with nothing changed, where a post would be null, or board's client can't edit. */
+  /** An edit to a message that shows images: its text, replaced, over the same images. False, with nothing changed, where a post would be null, or board's client can't edit. */
   private async editWithImages(thread: string, message: string, markdown: string, images: { id: string; name: string }[]): Promise<boolean> {
     const adapter = (await this.ready()) as SlackInternals
     const web = await this.web().catch(() => undefined)
@@ -1391,7 +1393,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
   }
 
   /**
-   * Whether the app shows a root's images in the message itself: only where it can read that
+   * Whether the app shows a message's images in the message itself: only where it can read that
    * message back (`channels:history`, or `groups:history` for a private channel), which an edit
    * has to do to keep them.
    */

@@ -59,7 +59,7 @@ describe('files to Slack', () => {
   })
 })
 
-describe('a new thread with images, to Slack', () => {
+describe('a message with images, to Slack', () => {
   const julian = { name: 'Julián Benegas', avatar: 'https://cdn.example.com/julian.png' }
   const png = { data: new Uint8Array([1, 2, 3]), filename: 'count.png', mimeType: 'image/png' }
   const invalidBlocks = () => Object.assign(new Error('An API error occurred: invalid_blocks'), { data: { error: 'invalid_blocks' } })
@@ -191,12 +191,40 @@ describe('a new thread with images, to Slack', () => {
     expect(sent).not.toHaveProperty('files')
   })
 
-  it("keeps a reply's files on the adapter", async () => {
+  it("shows a reply's images in the reply itself, under its author's name, in the thread it answers", async () => {
     const { provider, uploads, posted, viaAdapter } = slackShowing()
-    await provider.post('C1:1700000000.000100', 'thread', { markdown: 'see after', files: [png] })
+    const sent = await provider.post('C1:1700000000.000100', 'thread', { markdown: `**${julian.name}**: see after`, as: julian, files: [png] })
+    expect(uploads).toEqual([{ file_uploads: [{ file: Buffer.from([1, 2, 3]), filename: 'count.png' }] }])
+    expect(posted).toEqual([
+      {
+        channel: 'C1',
+        thread_ts: '1700000000.000100',
+        text: 'see after',
+        blocks: [
+          { type: 'markdown', text: 'see after' },
+          { type: 'image', slack_file: { id: 'F_count.png' }, alt_text: 'count.png' },
+        ],
+        unfurl_links: false,
+        unfurl_media: false,
+        username: julian.name,
+        icon_url: julian.avatar,
+      },
+    ])
+    // Nothing else goes into the thread: no upload of the adapter's, as the app.
+    expect(viaAdapter).toEqual([])
+    // The reply is in the thread it answers, not one of its own.
+    expect(sent).toEqual({ thread: 'C1:1700000000.000100', message: '1700000000.000400', files: ['F_count.png'] })
+  })
+
+  it("posts a reply's text alone under its author's name, its files left to follow, when one of them is no image Slack shows in a message", async () => {
+    const { provider, uploads, posted, viaAdapter } = slackShowing()
+    const sent = await provider.post('C1:1700000000.000100', 'thread', { markdown: `**${julian.name}**: before and after`, as: julian, files: [png, { data: new Uint8Array([4]), filename: 'after.mp4', mimeType: 'video/mp4' }] })
     expect(uploads).toEqual([])
-    expect(posted).toEqual([])
-    expect(viaAdapter).toHaveLength(1)
+    expect(posted).toEqual([expect.objectContaining({ channel: 'C1', thread_ts: '1700000000.000100', markdown_text: 'before and after', username: julian.name })])
+    expect(posted[0]).not.toHaveProperty('blocks')
+    // No file went with the text, and the delivery names none: the board uploads them after it.
+    expect(viaAdapter).toEqual([])
+    expect(sent).not.toHaveProperty('files')
   })
 
   it('asks Slack again for a layout it refuses right behind the upload, and posts once', async () => {
@@ -285,10 +313,46 @@ describe('a new thread with images, to Slack', () => {
     expect(viaAdapter).toEqual([{ markdown: `**${julian.name}**: shipped` }])
   })
 
-  it('edits a root without images through the adapter, as it edits a reply', async () => {
+  it('edits a root without images through the adapter', async () => {
     const { provider, updates, viaAdapter } = slackShowing({ existing: [{ ts: '1700000000.000400', username: julian.name }] })
     await provider.edit('C1:1700000000.000400', '1700000000.000400', { markdown: `**${julian.name}**: shipped`, as: julian })
     expect(updates).toEqual([])
     expect(viaAdapter).toEqual([{ markdown: 'shipped' }])
+  })
+
+  it("sends a reply's images again with an edit, shown as the app where it can't name a sender", async () => {
+    const reply = {
+      ts: '1700000000.000500',
+      thread_ts: '1700000000.000100',
+      blocks: [
+        { type: 'rich_text', elements: [] },
+        { type: 'image', slack_file: { id: 'F_count.png.yekoRi9g' }, image_url: 'https://files.slack.com/files-pri/T1-F1/count.png', alt_text: 'count.png' },
+      ],
+    }
+    const { provider, updates, viaAdapter } = slackShowing({ scopes: ['files:write', 'channels:history'], existing: [reply] })
+    await provider.edit('C1:1700000000.000100', '1700000000.000500', { markdown: `**${julian.name}**: see the count`, as: julian })
+    expect(updates).toEqual([
+      {
+        channel: 'C1',
+        ts: '1700000000.000500',
+        text: `*${julian.name}*: see the count`,
+        blocks: [
+          { type: 'markdown', text: `**${julian.name}**: see the count` },
+          { type: 'image', slack_file: { id: 'F_count' }, alt_text: 'count.png' },
+        ],
+      },
+    ])
+    expect(viaAdapter).toEqual([])
+  })
+
+  it("changes nothing on an edit to a reply Slack couldn't be asked about, which could drop the images it shows", async () => {
+    const { provider, updates, viaAdapter } = slackShowing({
+      read: async () => {
+        throw new Error('socket hang up')
+      },
+    })
+    await expect(provider.edit('C1:1700000000.000100', '1700000000.000500', { markdown: `**${julian.name}**: shipped`, as: julian })).rejects.toThrow()
+    expect(updates).toEqual([])
+    expect(viaAdapter).toEqual([])
   })
 })

@@ -14,6 +14,7 @@ import { github, repos, type GitHubEvent } from '../src/sync/github.ts'
 import type { MountOptions } from './harness.ts'
 import { BOARD_URL, caller, deploymentToken, personToken, syncThread, testBoard } from './harness.ts'
 import { memory as boardMemory } from '../src/store/memory.ts'
+import { memoryBlob } from '../src/server/blob.ts'
 import type { MessageTables } from '../src/store/types.ts'
 import { VERCEL_BUILDING } from './vercel-fixtures.ts'
 import { fakeQueue } from './queue.ts'
@@ -33,6 +34,7 @@ function setup(
     watch?: MountOptions['watch']
     basePath?: string
     store?: MountOptions['store']
+    blob?: MountOptions['blob']
   } = {},
 ) {
   const s = fakePlatform('slack', options.slackClient ? withSlackClient(options.slackClient, !!options.asyncToken) : undefined)
@@ -51,6 +53,7 @@ function setup(
     ...(options.watch ? { watch: options.watch } : {}),
     ...(options.basePath !== undefined ? { basePath: options.basePath } : {}),
     ...(options.store ? { store: options.store } : {}),
+    ...(options.blob ? { blob: options.blob } : {}),
   })
   const webhook = (key: string, body: unknown, headers: Record<string, string> = {}) =>
     board.fetch(
@@ -396,6 +399,133 @@ describe('sync', () => {
     expect(uploads).toHaveLength(1)
     expect(layouts).toHaveLength(1)
     warn.mockRestore()
+  })
+
+  it("puts a reply's images in the reply itself on Slack, under its author's name, and notes them when Slack refuses", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let refuse = false
+    let uploaded = 0
+    const layouts: Record<string, unknown>[] = []
+    const taken: string[] = []
+    const files = {
+      delete: async ({ file }: { file: string }) => {
+        taken.push(file)
+        return {}
+      },
+      uploadV2: async () => {
+        if (refuse) throw Object.assign(new Error('missing_scope'), { data: { error: 'missing_scope' } })
+        return { files: [{ files: [{ id: `F${++uploaded}` }] }] }
+      },
+    }
+    const chat = {
+      postMessage: async (args: Record<string, unknown>) => {
+        layouts.push(args)
+        return { ts: `1900.${layouts.length + 1}` }
+      },
+    }
+    const { board, s, webhook } = setup({
+      slackClient: {
+        conversations: { list: async () => ({ channels: [] }), info: async () => ({}), replies: async () => ({ messages: [] }) },
+        files,
+        chat,
+        auth: { test: async () => ({ response_metadata: { scopes: ['files:write', 'channels:history', 'chat:write.customize'] } }) },
+      },
+    })
+    // What the real adapter has, that the fake one lacks.
+    Object.assign(s.adapter, { decodeThreadId: (id: string) => ({ channel: id.split(':')[1], threadTs: id.split(':')[2] ?? '' }) })
+    const token = await personToken()
+    const julian = caller(board.fetch, token, {})
+    const upload = async () => {
+      const response = await board.fetch(
+        new Request(`${BOARD_URL}/attachments`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'image/png', 'x-board-filename': 'after.png' },
+          body: new Uint8Array([1, 2, 3]),
+        }),
+      )
+      return ((await response.json()) as { attachment: { id: string } }).attachment.id
+    }
+
+    await webhook('slack', { type: 'message', threadId: 'slack:C1:1900.1', id: '1900.1', text: 'login is broken', user: 'U1' })
+    await vi.waitFor(async () => expect(await read(julian, 'firehose')).toHaveLength(1))
+    const [root] = await read(julian, 'firehose')
+
+    // Text and an image: one message in the thread, under the author's name, the image under the text.
+    const reply = (await julian('POST', '/messages', { re: root!.id, text: 'fixed, see after', attachments: [await upload()] })).body.message
+    await vi.waitFor(() => expect(layouts).toHaveLength(1))
+    expect(layouts[0]).toMatchObject({ channel: 'C1', thread_ts: '1900.1', username: expect.any(String) })
+    expect(layouts[0]!.blocks).toEqual([
+      { type: 'markdown', text: 'fixed, see after' },
+      { type: 'image', slack_file: { id: 'F1' }, alt_text: 'after.png' },
+    ])
+
+    // An image alone: the same, with no text over it.
+    await julian('POST', '/messages', { re: root!.id, text: '', attachments: [await upload()] })
+    await vi.waitFor(() => expect(layouts).toHaveLength(2))
+    expect(layouts[1]).toMatchObject({ channel: 'C1', thread_ts: '1900.1', username: layouts[0]!.username })
+    expect(layouts[1]!.blocks).toEqual([{ type: 'image', slack_file: { id: 'F2' }, alt_text: 'after.png' }])
+
+    // Deleting the first on the board deletes that message and the image it showed: its receipt names both.
+    await julian('POST', `/messages/${reply.id}/delete`, {})
+    await vi.waitFor(() => expect(taken).toEqual(['F1']))
+    expect(s.deletes).toEqual([{ threadId: 'slack:C1:1900.1', messageId: '1900.2' }])
+    // And that is all that went to the thread: no image followed in a message of its own.
+    expect(s.posts).toEqual([])
+
+    refuse = true
+    await julian('POST', '/messages', { re: root!.id, text: 'another fix', attachments: [await upload()] })
+    await vi.waitFor(() => expect(s.posts).toHaveLength(1))
+    expect(s.posts[0]!.threadId).toBe('slack:C1:1900.1')
+    expect(s.posts[0]!.text).toContain('another fix')
+    expect(s.posts[0]!.text).toContain('📎 after.png')
+    expect(layouts).toHaveLength(2)
+    warn.mockRestore()
+  })
+
+  it("reads a reply's file from the board once, though Slack takes it in a message of its own after the text", async () => {
+    const kept = memoryBlob()
+    let reads = 0
+    const blob = {
+      put: kept.put,
+      get: async (key: string) => {
+        reads++
+        return kept.get(key)
+      },
+    }
+    const { board, s, webhook } = setup({ blob })
+    const token = await personToken()
+    const julian = caller(board.fetch, token, {})
+    await webhook('slack', { type: 'message', threadId: 'slack:C1:1950.1', id: '1950.1', text: 'login is broken', user: 'U1' })
+    await vi.waitFor(async () => expect(await read(julian, 'firehose')).toHaveLength(1))
+    const [root] = await read(julian, 'firehose')
+    const upload = async () => {
+      const response = await board.fetch(
+        new Request(`${BOARD_URL}/attachments`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'video/mp4', 'x-board-filename': 'after.mp4' },
+          body: new Uint8Array([1, 2, 3]),
+        }),
+      )
+      return ((await response.json()) as { attachment: { id: string } }).attachment.id
+    }
+    /** What the store is asked while `run` runs. */
+    const readsDuring = async (run: () => Promise<unknown>) => {
+      const before = reads
+      await run()
+      return reads - before
+    }
+    // What one read of a file costs this board's store, and what a reply that stays on the board costs it.
+    const file = await upload()
+    const once = await readsDuring(() => board.fetch(new Request(`${BOARD_URL}/attachments/${file}`, { headers: { authorization: `Bearer ${token}` } })))
+    const unsynced = await readsDuring(() => julian('POST', '/messages', { re: root!.id, text: 'a note to self', attachments: [file], noSync: true }))
+    expect(once).toBeGreaterThan(0)
+    // A reply that goes to Slack costs one read more: its file is read once, for the text's post and the upload after it.
+    const synced = await readsDuring(async () => {
+      await julian('POST', '/messages', { re: root!.id, text: 'fixed, see after', attachments: [await upload()] })
+      await vi.waitFor(() => expect(s.posts).toHaveLength(2))
+    })
+    expect(JSON.parse(s.posts[1]!.text)).toMatchObject({ markdown: '', files: [{ filename: 'after.mp4' }] })
+    expect(synced - unsynced).toBe(once)
   })
 
   it("posts a new thread's root with images once, though Slack fails the post at first, and takes back the upload nothing shows", async () => {

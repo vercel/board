@@ -203,20 +203,19 @@ it where it lives in Slack, for people who can see it there:
 📎 [shot.png](https://files.slack.com/…) (7 B) didn't come over: this board keeps no files
 ```
 
-**To Slack:** a new thread's root shows its images in the message itself, under
-its text and its author's name. That's a root whose files are all PNG, JPEG, or
-GIF: each is uploaded as the app's own file (it needs `files:write`), and the
-message shows it. An edit to that root keeps its images, which the board reads
-from Slack first: the app needs `channels:history`, or `groups:history` for a
-private channel. An edit that can't ask Slack isn't made. Without either scope,
-a root's images follow in its thread like any other file.
+**To Slack:** a message shows its images in the message itself, under its text
+and its author's name, whether it starts a thread or replies in one. That's a
+message whose files are all PNG, JPEG, or GIF: each is uploaded as the app's own
+file (it needs `files:write`), and the message shows it. An edit to that message
+keeps its images, which the board reads from Slack first: the app needs
+`channels:history`, or `groups:history` for a private channel. An edit that
+can't ask Slack isn't made. Without either scope, a message's images follow in
+its thread like any other file.
 
-Any other file goes out in a message of its own, from the app. A root with one
-posts its text, then all its files upload into its thread. A reply's files
-always do: its text posts first, then its files upload into the same thread. A
-failed upload retries alone, and deleting the message on the board deletes the
-files in Slack. If Slack refuses files, the text is edited to add a line per
-file:
+Any other file goes out in a message of its own, from the app. A message with
+one posts its text, then all its files upload into its thread. A failed upload
+retries alone, and deleting the message on the board deletes the files in
+Slack. If Slack refuses files, the text is edited to add a line per file:
 
 ```text
 📎 after.png (17 KB, on the board: #812)
