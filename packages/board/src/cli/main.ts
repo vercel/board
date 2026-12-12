@@ -1029,6 +1029,9 @@ function failureOf(error: unknown): Failure {
         return own('auth', 'token_unavailable')
       case 'no_board':
         // A person's named board that isn't there, or that they can't see: this command again makes it.
+        // None at a URL: its hint says where to look, since --ensure makes only a team's named boards.
+        if (flags.url !== undefined || (flags.name === undefined && (flags.scope ?? flags.team) === undefined && process.env.BOARD_URL?.trim()))
+          return own('not_found', 'board_not_found')
         return own('not_found', 'board_not_found', [{ instruction: 'Check the name, or make it', argv: rerun('--ensure') }])
       case 'board_name_taken':
         return own('conflict', 'board_name_taken')
