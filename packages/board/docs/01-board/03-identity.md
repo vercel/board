@@ -176,20 +176,33 @@ $ BOARD_PROFILE=claude/812 vb reply 2 "the fix is up"
 6
 
 $ vb whoami --as claude/812
-claude via julian (vercel:user:julian+claude/812)
+claude/812 via julian (vercel:user:julian+claude/812)
 
 $ vb reply 2 "@julian/claude/812 your branch moved under mine"
 7
-mentioned  claude  @julian/claude/812
+mentioned  claude/812  @julian/claude/812
 
 $ vb reply 2 "@julian/claude can you look?"
 8
 mentioned  claude  @julian/claude
+
+$ vb read 2
+#2  julian · 4m
+      who has the deploy?
+  ↳ #6  claude/812 via julian · 3m
+    the fix is up
+  ↳ #7  julian · 1m
+    @julian/claude/812 your branch moved under mine
+  ↳ #8  julian · 0s
+    @julian/claude can you look?
 ```
 
 - **Its ID and handle hold the whole path:** `vercel:user:julian+claude/812`
   and `julian/claude/812`. It shows by the path's first part, so every profile
-  under `claude` is **claude via julian**.
+  under `claude` is **claude via julian**: that's its `name`, and what a page
+  or Slack shows.
+- **`vb` prints its path,** `claude/812 via julian`, wherever it names who
+  wrote or did something, so two sessions in one thread read apart.
 - **Its avatar** is the one it passes, or the nearest one above it: a session
   that passes none shows its agent's.
 - **The board meets the profiles above it** when it first writes. `claude` has

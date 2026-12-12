@@ -23,7 +23,7 @@ import { explainPrincipalOf, explanationLine, GrantMisuse, grantCanOf, KINDS, pa
 import { formatSchema, formatSchemas } from './schemas.ts'
 import { parseSchemaId } from '../contract/data-schemas.ts'
 import { block } from '../contract/blocks.ts'
-import { actorName, claimLine, formatAccess, formatConformance, formatEvent, formatFollows, formatGrants, formatInbox, inboxShown, grantRow, formatManagedSync, formatSchedule, formatTasks, formatTyping, mentionedIn, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
+import { actorName, claimLine, formatAccess, formatConformance, formatEvent, formatFollows, formatGrants, formatInbox, inboxShown, grantRow, formatManagedSync, formatSchedule, formatTasks, formatTyping, mentionedIn, nameOf, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
 import { fileClaims, memoryClaims, tokenClaims, type Claims } from './claims.ts'
 import { runCommand } from './run.ts'
 import { AGENTS, allowRules, cliOf, disallow, installedHook, tilde, uninstallHook, type HookAgent } from './hooks.ts'
@@ -1484,7 +1484,7 @@ function warn(warning: Warning) {
 function sayMentions(mentions: Mentioned[] | undefined) {
   for (const { written, actor, candidates } of mentions ?? []) {
     if (actor) {
-      if (!flags.json) out(`mentioned  ${actor.name}  @${actor.handle}`)
+      if (!flags.json) out(`mentioned  ${nameOf(actor, actor.id)}  @${actor.handle}`)
     } else if (candidates.length === 0) {
       warn({ reason: 'unknown_mention', message: `${written} names no one here: it stays text, and mentions no one.` })
     } else {

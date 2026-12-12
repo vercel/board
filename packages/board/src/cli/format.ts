@@ -5,7 +5,7 @@ import { byVercelBot, displayText } from '../contract/bots.ts'
 import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
 import { findBlocks } from '../contract/blocks.ts'
 import { PREVIEW_REMOVED } from '../contract/external.ts'
-import { shownName, type Via } from '../contract/profiles.ts'
+import { actorParts, isProfileName, shownName, type Via } from '../contract/profiles.ts'
 import type { CheckResult, ConformanceReport } from '../conformance/index.ts'
 
 /**
@@ -23,16 +23,33 @@ export const terminalText = (text: string): string =>
 /** As `terminalText`, for what shows within one line: tab and newline show as their pictures too. */
 export const lineText = (text: string): string => terminalText(text).replace(/[\t\n]/g, (char) => String.fromCharCode(0x2400 + char.charCodeAt(0)))
 
+/**
+ * An actor's name as the CLI says it. A profile under another shows by its first part (`claude`),
+ * which every session of an agent shares: here the rest of its path follows (`claude/812`), from
+ * the actor's `id`, so a reader tells one from the next. The name a board answers, a page shows,
+ * and a sync posts stays the first part alone.
+ */
+export function nameOf(actor: { name: string }, id: string): string {
+  const { profile } = actorParts(id)
+  // A platform user's profile (`slack:user:U0456`) is no path, whatever its ID holds.
+  const under = profile !== null && isProfileName(profile) ? profile.indexOf('/') : -1
+  return under === -1 ? actor.name : `${actor.name}${profile!.slice(under)}`
+}
+
+/** An actor as the CLI says it, with who it acts through: `claude via julian`, `claude/812 via julian`. */
+const shown = (actor: { name: string; via?: Via | undefined }, id: string): string => shownName({ name: nameOf(actor, id), via: actor.via })
+
 /** Who you are, as your messages show you: `claude via julian` with a profile, your name otherwise. */
-export const who = (me: Pick<Me, 'name' | 'via'>): string => shownName(me)
+export const who = (me: Pick<Me, 'actor' | 'name' | 'via'>): string => shown(me, me.actor)
 
 /**
  * A message's author as people see them: their name, and who they act through when they have a
  * profile, an agent's person (`claude via julian`) or the principal whose sync imported a
- * platform user (`Malte via www (preview)`).
+ * platform user (`Malte via www (preview)`). A profile under another shows its path
+ * (`claude/812 via julian`).
  */
 export function authorName(message: Pick<MessageView, 'author' | 'by'>): string {
-  return message.author ? shownName(message.author) : message.by.actor
+  return message.author ? shown(message.author, message.by.actor) : message.by.actor
 }
 
 export function ago(iso: string, now = Date.now()): string {
@@ -84,7 +101,7 @@ export function mentionedIn(messages: MessageView[]): string[] {
 }
 
 /** An actor's display name from `/actors`, the way a message's author shows: `claude via julian`. */
-export const actorName = (actor: { name: string; via?: Via | undefined }): string => shownName(actor)
+export const actorName = (actor: { id: string; name: string; via?: Via | undefined }): string => shown(actor, actor.id)
 
 /**
  * A message's text as a terminal shows it: a bot's in its readable form, and each block as one
@@ -480,11 +497,11 @@ export function formatEvent(event: BoardEventView): string {
     case 'reaction.removed':
       return `#${message.id}  ${where}  ${displayEmoji(event.payload.emoji)} ${
         event.type === 'reaction.added' ? 'added' : 'removed'
-      } by ${event.actor?.name ?? event.payload.by.actor}`
+      } by ${event.actor ? nameOf(event.actor, event.actor.id) : event.payload.by.actor}`
     case 'labels.changed': {
       const set = Object.entries(event.payload.set).map(([k, v]) => `${k}=${v}`)
       const unset = event.payload.unset.map((k) => `-${k}`)
-      return `#${message.id}  ${where}  labels ${[...set, ...unset].join(' ')}${event.actor ? ` by ${event.actor.name}` : ''}`
+      return `#${message.id}  ${where}  labels ${[...set, ...unset].join(' ')}${event.actor ? ` by ${nameOf(event.actor, event.actor.id)}` : ''}`
     }
     case 'message.sync_failed':
       return `#${message.id}  ${where}  ✗ didn't reach ${event.payload.target}: ${event.payload.error}`

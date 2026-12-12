@@ -1120,7 +1120,9 @@ type By = { actor: string; principal: string; profile: string | null }
   `@julian/claude/812` mentions it alone, from any thread, and
   `@julian/claude` the agent.
 - **It shows by its first part,** as spelled, so every profile under `Claude`
-  is **Claude via julian**. Its handle and its ID say which one.
+  is **Claude via julian**. Its handle and its ID say which one, and so does
+  the CLI's text, which prints the rest of its path after the name:
+  `Claude/812 via julian`. Its `name` is the first part alone.
 - **Its avatar is its own, or the nearest one above it.** A profile that sends
   none is recorded (`actor.seen`) with the avatar of the nearest profile above
   it that has one, so it takes a new one at its next write.
