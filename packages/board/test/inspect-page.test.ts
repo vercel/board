@@ -1,3 +1,5 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { MessageView, ScheduleView } from '../src/api/routes.ts'
 
@@ -6,8 +8,8 @@ import type { MessageView, ScheduleView } from '../src/api/routes.ts'
 
 type Asked = { method: string; path: string; query: Record<string, string>; body: unknown }
 const asked: Asked[] = []
-/** What the board answers next for a route, by `METHOD /path`: each is used once, then the route's usual answer. */
-const next = new Map<string, (() => Response)[]>()
+/** What the board answers next for a route, by `METHOD /path`, and when: each is used once, then the route's usual answer. */
+const next = new Map<string, ((request: Request) => Response | Promise<Response>)[]>()
 const refuse = (status: number, code: string, message: string) => () => Response.json({ error: { code, message } }, { status })
 
 const schedule = (text: string): ScheduleView =>
@@ -70,7 +72,7 @@ beforeAll(async () => {
       .catch(() => null)
     asked.push({ method, path, query: Object.fromEntries(url.searchParams), body })
     const route = `${method} ${path}`
-    return next.get(route)?.shift()?.() ?? usual[route]?.(body) ?? Response.json({ error: { code: 'not_found', message: `no ${route} here` } }, { status: 404 })
+    return (await next.get(route)?.shift()?.(request)) ?? usual[route]?.(body) ?? Response.json({ error: { code: 'not_found', message: `no ${route} here` } }, { status: 404 })
   })
   page = await import('../inspector/board.ts')
   // As the page's entry does: the handle `vb inspect` sets up, on its proxy.
@@ -146,6 +148,61 @@ describe("the inspector's page, sending files", () => {
     await page.send({ channel: 'dev', re: null, text: 'the trace', noSync: false, labels: {}, files: [new File(['trace'], 'trace.log', { type: 'text/plain' })] })
     expect(shown).toEqual([[{ name: 'trace.log', size: 5 }], [{ name: 'trace.log', size: 5, sent: 5 }]])
     page.discard(page.getState().pending.at(-1)!.key)
+  })
+
+  it("stops a post's other file when the board refuses one, and shows nothing of it on the post sent again", async () => {
+    const kept = () => Response.json({ attachment: { id: 'a'.repeat(22), name: 'trace.log', type: 'text/plain', size: 5 } }, { status: 201 })
+    const turn = () => new Promise((resolve) => setTimeout(resolve, 25))
+    // The board refuses one file once it has been asked for both, and answers for the other only when told to.
+    let answer!: () => void
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    let asking!: (request: Request) => void
+    const both = new Promise<Request>((resolve) => (asking = resolve))
+    next.set('POST /attachments', [() => both.then(refuse(413, 'too_large', 'that file is too big')), (request) => (asking(request), answered.then(kept))])
+    const files = [new File(['trace'], 'trace.log', { type: 'text/plain' }), new File(['other'], 'other.log', { type: 'text/plain' })]
+    await page.send({ channel: 'dev', re: null, text: 'two files', noSync: false, labels: {}, files })
+    const failed = page.getState().pending.at(-1)!
+    expect(failed.error).toBe('that file is too big')
+    // The request for the other file was stopped: the post isn't going.
+    expect((await both).signal.aborted).toBe(true)
+
+    // Sent again, with the board slow to answer for either file. The first try's answer comes in meanwhile.
+    let go!: () => void
+    const gone = new Promise<void>((resolve) => (go = resolve))
+    next.set('POST /attachments', [() => gone.then(kept), () => gone.then(kept)])
+    const again = page.retry(failed)
+    answer()
+    await turn()
+    // It's not this try's, so no line is drawn under a file that hasn't left yet.
+    expect(page.getState().pending.at(-1)!.files).toEqual([
+      { name: 'trace.log', size: 5 },
+      { name: 'other.log', size: 5 },
+    ])
+    go()
+    await again
+    page.discard(page.getState().pending.at(-1)!.key)
+  })
+
+  it('draws the line under each file as long as the part that has left, and whole under a file with nothing in it', async () => {
+    const { PendingRow } = await import('../inspector/message.tsx')
+    const me = page.getState().me ?? ({ actor: 'local:user:julian', principal: 'local:user:julian', kind: 'person', handle: 'julian', name: 'julian', avatar: null, profile: null } as NonNullable<ReturnType<typeof page.getState>['me']>)
+    const post = { channel: 'dev', re: null, text: '', noSync: false, labels: {}, key: 'k', createdAt: '2026-10-01T10:00:00.000Z', error: null }
+    /** The line under each file of a post on its way, by the file's name: how long it is, or `null` with none drawn. */
+    const lines = (files: { name: string; size: number; sent?: number }[], error: string | null = null) => {
+      const html = renderToStaticMarkup(createElement(PendingRow, { post: { ...post, files, error }, me }))
+      return Object.fromEntries(
+        [...html.matchAll(/<span class="file"(?: style="background-size:([^"]*)")?>.*?<span class="file-name">([^<]*)</g)].map(([, line, name]) => [name, line ?? null]),
+      )
+    }
+    const files = [
+      { name: 'waiting.log', size: 10 },
+      { name: 'half.log', size: 10, sent: 5 },
+      { name: 'whole.log', size: 10, sent: 10 },
+      { name: 'empty.log', size: 0, sent: 0 },
+    ]
+    expect(lines(files)).toEqual({ 'waiting.log': null, 'half.log': '50% 2px', 'whole.log': '100% 2px', 'empty.log': '100% 2px' })
+    // A post that didn't go draws none: what left of it isn't on the board.
+    expect(lines(files, 'that file is too big')).toEqual({ 'waiting.log': null, 'half.log': null, 'whole.log': null, 'empty.log': null })
   })
 })
 
