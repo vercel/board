@@ -1077,7 +1077,7 @@ export type SchemaView = {
  * owner's actors made it one (`by`, who changes it as its owner), what it waits for, and who holds
  * it until when. A claim's token shows nowhere but in the answer that made it.
  */
-export type TaskView = Omit<Task, 'needs' | 'claim' | 'assignedBy' | 'needsBy'> & {
+export type TaskView = Omit<Task, 'needs' | 'claim' | 'assigner' | 'needsSetter'> & {
   /**
    * Who assigned it to `for`: whoever made it for that actor, or assigned it to them since. Null when it's for anyone,
    * and for a task assigned before boards kept who did.

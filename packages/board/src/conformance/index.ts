@@ -2149,6 +2149,10 @@ const CHECKS: Check[] = [
         by((await ctx.board.tasks.needs(plain.id, [needed.id])).task?.needsBy, ctx.me, 'who set what a task waits for, once its maker did')
         by((await ctx.board.thread(plain.id)).message.task?.needsBy, ctx.me, 'who set what a task waits for, read as its thread')
         same((await ctx.board.tasks.needs(plain.id, [])).task?.needsBy, null, 'who set what a task waits for, once it waits for nothing')
+        // Ready once what it waited for completes, it still says whose word had it wait: its other changes leave who did.
+        await (await ctx.board.tasks.claim(needed.id, { lease: 60 })).complete()
+        await soon(async () => (await taskState(ctx, waits.id)) === 'ready', 'the task should be ready once what it needs completed')
+        by((await ctx.board.thread(waits.id)).message.task?.needsBy, ctx.me, 'who set what a task waited for, once it is ready')
 
         // The same credential, as a profile of its own: its actor, under the run's principal.
         const fixer = ctx.board.as('conformance')

@@ -4291,13 +4291,14 @@ Task changes are board facts, in the board log:
   is for anyone, and `needsBy` while it waits for nothing. A write that
   leaves the value as it was (the same assignee, the same needs in any
   order) writes no event, so it leaves who set it.
-- **Each is kept beside the value it set, and shown only while the task
-  still has that value.** The fold keeps `{ author, for }` and
-  `{ author, needs }`, in no view. A board from before this, or a deployment
-  halfway to it, folds `task.assigned` and `task.needs_changed` and leaves
-  them as they were: what it wrote no longer matches, so the view names no
-  one, never whoever set the value before. A task from before this says
-  null for both, and nothing is migrated.
+- **Each is kept with the version of the task's root, and shown only at
+  that version.** The fold keeps `{ author, at }` for each, in no view, and
+  carries `at` to the root's new version with every change it folds. A
+  board from before this, or a deployment halfway to it, folds a change to
+  the root and leaves them behind: the root's version moves on, so the view
+  names no one, whatever the task is for or waits for by then, the value it
+  had before included. A task from before this says null for both, and
+  nothing is migrated.
 
 - **They reach `/events` and watchers like any board event,** with the same
   filters: one is delivered if its root matched before or after it, so `vb
@@ -4415,7 +4416,8 @@ board that keeps none.
   itself, or as the profile above it, and never as the run itself.
 - A task says who assigned it and who set what it waits for: its maker for
   what it was made with, then whoever changed it last, a profile or its
-  principal, and no one once it's for anyone or waits for nothing.
+  principal, and no one once it's for anyone or waits for nothing. Turning
+  ready leaves who set what it waited for.
 - Anyone but the owner editing a task's root blocks it (kind `edited`), and
   the claimant's next write is `claim_lost`.
 - A client write under `board.` (a label write, or a post's labels) is

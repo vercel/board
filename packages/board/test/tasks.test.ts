@@ -1852,31 +1852,58 @@ describe("the fold, for whoever folds the board's events themselves", () => {
     expect(folded(['task.needs_changed', { id: 2, thread: 'root', needs: [7], by }]).byId[2]!.task).toBeUndefined()
   })
 
-  it("names no one for an assignee or needs that a board from before tasks kept who set them wrote: its fold changes them, and leaves who set the ones before", () => {
-    const shown = (state: MessagesState) => taskView(state.byId[1]!.task!)
-    const made: [string, object] = ['task.created', { ...about, needs: [7, 8], for: `${ADA}+fixer`, by }]
-    // As this board folds them: who made it, then whoever changed each last.
-    expect(shown(folded(made))).toMatchObject({ assignedBy: by, needsBy: by })
-    expect(shown(folded(made, ['task.assigned', { ...about, for: `${ADA}+reviewer`, by: other }], ['task.needs_changed', { ...about, needs: [9], by: other }]))).toMatchObject({ assignedBy: other, needsBy: other })
-    // A log from before sessions were gone names one on each author, which no view shows.
-    expect(shown(folded(['task.created', { ...about, needs: [7], for: `${ADA}+fixer`, by: { ...by, session: 'claude-code:1' } }])).assignedBy).toEqual(by)
-
-    // An older board's fold applies an assignment: `for` moves, and who assigned it to the actor before stays on the task.
-    const reassigned = folded(made)
-    reassigned.byId[1]!.task!.for = `${ADA}+reviewer`
-    expect(shown(reassigned)).toMatchObject({ for: `${ADA}+reviewer`, assignedBy: null, needsBy: by })
-    reassigned.byId[1]!.task!.for = null
-    expect(shown(reassigned).assignedBy).toBeNull()
-    // And a change of needs: to others, to fewer of the same, to none.
-    for (const needs of [[7, 9], [7], []]) {
-      const rewired = folded(made)
-      rewired.byId[1]!.task!.needs = needs
-      expect(shown(rewired), JSON.stringify(needs)).toMatchObject({ assignedBy: by, needsBy: null })
+  it("names no one once a board from before tasks kept who set them folds a change to the task's root, even one that puts back what it had", () => {
+    const shown = (state: MessagesState) => taskView(state.byId[1]!.task!, state.byId[1]!.version)
+    let index = 100
+    /**
+     * One more event, folded as this board does, or as a board from before did: every change this
+     * fold makes, the root's version among them, but for who set what its task has, which it never knew of.
+     */
+    const then = (state: MessagesState, [type, payload]: [string, object], fold: 'this' | 'older' = 'this') => {
+      const task = state.byId[1]!.task!
+      const kept = structuredClone({ assigner: task.assigner, needsSetter: task.needsSetter })
+      index += 1
+      foldMessages(state, { index, id: `e${index}`, type, payload, createdAt: at(index * SECOND), sessionId: 'board' } as unknown as BoardEvent)
+      if (fold === 'older') {
+        for (const key of ['assigner', 'needsSetter'] as const) {
+          if (kept[key]) task[key] = kept[key]
+          else delete task[key]
+        }
+      }
+      return state
     }
-    // A task it made itself says no one, as one kept from before does.
-    const before = folded(['task.created', { ...about, needs: [], for: null, by }])
-    Object.assign(before.byId[1]!.task!, { for: `${ADA}+fixer`, needs: [7] })
-    expect(shown(before)).toMatchObject({ assignedBy: null, needsBy: null })
+    const fixer = `${ADA}+fixer`
+    const made: [string, object] = ['task.created', { ...about, needs: [7, 8], for: fixer, by }]
+    const assigned = (to: string | null, who = other): [string, object] => ['task.assigned', { ...about, for: to, by: who }]
+    const needing = (needs: number[], who = other): [string, object] => ['task.needs_changed', { ...about, needs, by: who }]
+    const labeled: [string, object] = ['labels.changed', { ...about, set: { step: 'fix' }, unset: [], by: other }]
+
+    // As this board folds them: who made it, then whoever changed each last, whatever else changes its root after.
+    expect(shown(folded(made))).toMatchObject({ assignedBy: by, needsBy: by })
+    const changed = folded(made, assigned(`${ADA}+reviewer`), needing([9]))
+    expect(shown(changed)).toMatchObject({ assignedBy: other, needsBy: other })
+    expect(shown(then(then(changed, labeled), ['task.blocked', { ...about, kind: null, reason: 'hold', by }]))).toMatchObject({ assignedBy: other, needsBy: other })
+    // A log from before sessions were gone names one on each author, which no view shows.
+    expect(shown(folded(['task.created', { ...about, needs: [7], for: fixer, by: { ...by, session: 'claude-code:1' } }])).assignedBy).toEqual(by)
+
+    // An older board's fold assigns it to another profile: who assigned it to the one before no longer says who.
+    const reassigned = then(folded(made), assigned(`${ADA}+reviewer`), 'older')
+    expect(shown(reassigned)).toMatchObject({ for: `${ADA}+reviewer`, assignedBy: null, needsBy: null })
+    // Nor once it puts the task back as it was, for the profile its maker made it for.
+    expect(shown(then(reassigned, assigned(fixer), 'older'))).toMatchObject({ for: fixer, assignedBy: null })
+    // Nor after this board folds what comes next: what the older one left behind is gone.
+    expect(shown(then(reassigned, labeled))).toMatchObject({ for: fixer, assignedBy: null, needsBy: null })
+    // Until someone assigns it here, who is who it says.
+    expect(shown(then(reassigned, assigned(`${ADA}+reviewer`)))).toMatchObject({ assignedBy: other, needsBy: null })
+
+    // The same for what it waits for: changed and put back by an older board, no one's word.
+    const rewired = then(then(folded(made), needing([9]), 'older'), needing([7, 8]), 'older')
+    expect(shown(rewired)).toMatchObject({ needs: ['7', '8'], needsBy: null })
+    expect(shown(then(rewired, needing([9])))).toMatchObject({ needsBy: other })
+    // And for any change an older board folds, since nothing says what it changed.
+    expect(shown(then(folded(made), labeled, 'older'))).toMatchObject({ assignedBy: null, needsBy: null })
+    // One that changes nothing is no change: an assignment to who it's for already.
+    expect(shown(then(folded(made), assigned(fixer), 'older'))).toMatchObject({ assignedBy: by, needsBy: by })
   })
 
   it('keeps tasks on roots that are there: a reply is no task, and a deleted root wears no label', () => {

@@ -116,12 +116,12 @@ export const scheduleRef = (index: number): string => `s${index}`
 export const indexOf = (value: string): number | null => (/^(0|[1-9]\d{0,15})$/.test(value) ? Number(value) : null)
 
 /**
- * A task as every reader sees it: the tasks it waits for as refs, its claim without the token, hashed or not, and who
- * assigned it and set what it waits for, where the task says who did that to what it has now.
+ * A task as every reader sees it, on a message at `version`: the tasks it waits for as refs, its claim without the
+ * token, hashed or not, and who assigned it and set what it waits for, where the task still says who at that version.
  */
-export function taskView(task: Task): TaskView {
-  const { needs, claim, assignedBy: _assigned, needsBy: _set, ...shown } = task
-  const [assigned, set] = [assignedBy(task), needsBy(task)]
+export function taskView(task: Task, version: number | undefined): TaskView {
+  const { needs, claim, assigner: _assigner, needsSetter: _setter, ...shown } = task
+  const [assigned, set] = [assignedBy(task, version), needsBy(task, version)]
   return {
     ...shown,
     assignedBy: assigned && { ...assigned },
@@ -138,7 +138,7 @@ export function view(message: Message, actors: ActorsState, reader: Reader): Mes
   const { blind, version, revision, schedule, task, platformText, mentions: _mentions, ...shown } = message as Message & { mentions?: unknown }
   return {
     ...shown,
-    ...(task ? { task: taskView(task) } : {}),
+    ...(task ? { task: taskView(task, version) } : {}),
     by: authorView(message.by),
     ...(blind ? { blind } : {}),
     id: ref(message.id),
