@@ -1323,6 +1323,15 @@ export type { ActorView, BoardEventView, ChannelView, Discovery, EventsPage, Me,
  * It refuses a token that expired or was revoked with a 403 marked `invalidToken`: `invalid_token`, which a
  * refreshed or new login fixes, and a grant doesn't either.
  */
+/**
+ * Where to look when `url` answered `status` instead of a board: a 404 from a URL that isn't an app's
+ * board() route is often the site around it, whose board answers under `/api/board`.
+ */
+export function apiPathHint(url: string, status: number): { hint?: string } {
+  if (status !== 404 || /\/api\/board$/.test(new URL(url).pathname.replace(/\/+$/, ''))) return {}
+  return { hint: `If it's an app's board(), use ${url.replace(/\/+$/, '')}/api/board, where it answers.` }
+}
+
 export function refusalCode(status: number, error: { code?: string; saml?: unknown; invalidToken?: unknown } | undefined): string | undefined {
   if (status === 403 && error?.saml === true) return 'reauthentication_required'
   if (status === 403 && error?.invalidToken === true) return 'invalid_token'

@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { decodeJwt } from 'jose'
 import { exchangeVercelOidcToken, getVercelOidcToken, getVercelToken } from '@vercel/oidc'
 import type { Discovery } from '../api/routes.ts'
-import { BoardError, type ProfileOption, type Resolvable } from './client.ts'
+import { apiPathHint, BoardError, type ProfileOption, type Resolvable } from './client.ts'
 
 export const configDir = () =>
   join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'board')
@@ -368,7 +368,7 @@ export function connect(
   let discovery: Promise<Discovery> | undefined
   const discover = () =>
     (discovery ??= doFetch(url).then(async (response) => {
-      if (!response.ok) throw new BoardError('no_board', `There's no board at ${url}: it answered ${response.status}.`, response.status)
+      if (!response.ok) throw new BoardError('no_board', `There's no board at ${url}: it answered ${response.status}.`, response.status, apiPathHint(url, response.status))
       const found = (await response.json()) as Discovery
       if (found.audience !== url)
         throw new BoardError('wrong_audience', `The board at ${url} says its URL is ${shown(found.audience, URL_SHAPE) ?? 'another one'}.`, 0, {
