@@ -618,7 +618,7 @@ describe('cli', () => {
     // Someone of this test's own: the file's other tests write as others.
     const lister = { BOARD_TOKEN: await personToken('u_lister', url) }
     for (const as of [[], ['--as', 'claude'], ['--as', 'claude/812'], ['--as', 'claude/790']]) await vb(['post', 'listed', 'hello', ...as], lister)
-    const session = (id: string) => `@u_lister/claude/${id}  claude via u_lister  vercel:user:u_lister+claude/${id}\n`
+    const session = (id: string) => `@u_lister/claude/${id}  claude/${id} via u_lister  vercel:user:u_lister+claude/${id}\n`
     // With no prefix, down to the profiles directly under someone.
     expect((await vb(['actors'], lister)).stdout.split('\n').filter((line) => line.startsWith('@u_lister'))).toEqual([
       '@u_lister  u_lister  vercel:user:u_lister',
@@ -641,6 +641,42 @@ describe('cli', () => {
     expect(await vb(['actors', 'u_nobody/'], lister)).toEqual({ code: 0, stdout: 'no actors under u_nobody/\n', stderr: '' })
     expect(await vb(['actors', 'u_lister/', 'more'], lister)).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: actors takes one prefix: more is one too many\./) })
     expect(await vb(['actors', '--limit', '501'], lister)).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: --limit takes 1 to 500 actors/) })
+  })
+
+  it('names a profile under another by its path, so the sessions of one agent read apart', async () => {
+    // Someone of this test's own: the file's other tests write as others.
+    const teller = { BOARD_TOKEN: await personToken('u_teller', url) }
+    const run = async (...args: string[]) => (await vb(args, teller)).stdout
+    const root = (await run('post', 'sessions', 'who has the deploy?')).trim()
+    const [agent, s812, s790] = [(await run('reply', root, 'one of mine does', '--as', 'claude')).trim(), (await run('reply', root, 'mine', '--as', 'claude/812')).trim(), (await run('reply', root, 'no, mine', '--as', 'claude/790')).trim()]
+    // One that reacts without having written in the thread, and one that spells its first part its own way.
+    await run('react', root, 'eyes', '--as', 'claude/455')
+    await run('react', root, 'eyes', '--as', 'claude/790')
+    const spelled = (await run('reply', root, 'drawing it', '--as', 'Ink/W-7K/msg_0e6d3fc9_1')).trim()
+
+    const read = (await run('read', root)).split('\n')
+    const head = (id: string) => read.find((line) => line.includes(`#${id}  `))?.replace(/ · \d+s.*$/, '')
+    expect([agent, s812, s790, spelled].map(head)).toEqual([
+      `  ↳ #${agent}  claude via u_teller`,
+      `  ↳ #${s812}  claude/812 via u_teller`,
+      `  ↳ #${s790}  claude/790 via u_teller`,
+      // The name it shows by, as it spells it, then the rest of its path as the board keeps it.
+      `  ↳ #${spelled}  Ink/w-7k/msg_0e6d3fc9_1 via u_teller`,
+    ])
+    // Who reacted: one named from the thread's own messages, one looked up.
+    expect(read.find((line) => line.includes('👀'))).toBe('      👀 claude/455 via u_teller, claude/790 via u_teller')
+    // The channel's summary says which of them wrote last.
+    expect(await run('read', 'sessions')).toContain(`4 replies · last #${spelled} Ink/w-7k/msg_0e6d3fc9_1 via u_teller · `)
+
+    // A line of wait, which tail prints the same: what came after the agent's own reply.
+    expect(await run('wait', root, '--after', agent, '--timeout', '1')).toContain(`#${s812}  sessions ↳ #${root}  claude/812 via u_teller: mine\n`)
+
+    // An inbox's row, a write's mention, and who a session is told it is.
+    const asked = await vb(['post', 'sessions', '@u_teller/claude/790 yours?', '--as', 'claude/812'], teller)
+    expect(asked.stdout).toMatch(/^\d+\nmentioned  claude\/790  @u_teller\/claude\/790\n$/)
+    expect(await run('inbox', '--as', 'claude/790')).toContain(`#${asked.stdout.split('\n')[0]}  sessions  claude/812 via u_teller: `)
+    expect(await run('whoami', '--as', 'claude/812')).toMatch(/^claude\/812 via u_teller \(vercel:user:u_teller\+claude\/812\)\n/)
+    expect(await run('whoami', '--as', 'claude')).toMatch(/^claude via u_teller \(vercel:user:u_teller\+claude\)\n/)
   })
 
   // Some forty CLI runs: past the harness's 20s whenever the runner is busy.

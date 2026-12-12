@@ -34,6 +34,37 @@ describe('CLI output has no emoji', () => {
   })
 })
 
+describe('a profile under another', () => {
+  const session = { id: 'vercel:user:j+claude/812', kind: 'agent', handle: 'julian/claude/812', name: 'claude', avatar: null, via: { name: 'julian', environment: null } }
+  const message = {
+    id: '812', channel: 'dev', text: 'hi', re: null, replyTo: null, thread: 't', labels: {}, reactions: {}, by: { actor: session.id, principal: 'vercel:user:j', profile: 'claude/812' },
+    noSync: false, origin: null, from: null, createdAt: new Date().toISOString(), editedAt: null, deleted: false, undelivered: {}, attachments: [], links: [], author: session,
+  } as unknown as MessageView
+
+  it('is named by its path in what the feed says it did, and as who made a schedule', () => {
+    const event = (type: string, payload: object) => ({ cursor: '900', type, createdAt: message.createdAt, payload, message, actor: session }) as unknown as BoardEventView
+    expect(formatEvent(event('reaction.added', { message: '812', emoji: 'eyes', by: message.by }))).toBe('#812  dev  👀 added by claude/812')
+    expect(formatEvent(event('labels.changed', { message: '812', set: { state: 'open' }, unset: [] }))).toBe('#812  dev  labels state=open by claude/812')
+    expect(formatEvent(event('task.released', { message: '812', epoch: 1 }))).toBe('#812  dev  task released by claude/812 via julian')
+    const schedule = {
+      id: 's12', channel: 'dev', re: null, text: 'ping', labels: {}, noSync: false, attachments: [], first: '', every: null, until: null, times: null, sent: 0,
+      next: new Date(Date.now() + 120_000).toISOString(), last: null, state: 'pending', canceled: null, by: message.by, author: session, createdAt: '',
+    } as unknown as ScheduleView
+    expect(formatSchedule(schedule)).toMatch(/ · by claude\/812 via julian\n    ping$/)
+  })
+
+  it('leaves a platform user as their sync names them, whatever their ID holds', () => {
+    // A sync key with a `/` in it, and a user's ID there with one: a platform user's profile is no path.
+    const profile = 'jira/acme:user:7/12'
+    const imported = {
+      ...message,
+      by: { actor: `vercel:project:prj_support:production+${profile}`, principal: 'vercel:project:prj_support:production', profile },
+      author: { kind: 'external', handle: 'support/malte', name: 'Malte', avatar: null, via: { name: 'support', environment: null } },
+    } as unknown as MessageView
+    expect(formatMessage(imported)).toMatch(/^#812  Malte via support · \d+s\n/)
+  })
+})
+
 describe('read <channel>', () => {
   it("cuts a root's first line to fit 80 columns, and marks that more follows", () => {
     const root = (text: string) =>
