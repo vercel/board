@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -659,14 +660,17 @@ async function attachments(board: ReturnType<typeof client>): Promise<Attachment
     files.push({ path, data })
   }
   const uploaded: Attachment[] = []
-  for (const { path, data } of files) {
-    try {
-      uploaded.push(await board.upload({ data: new Uint8Array(data), name: basename(path) }))
-    } catch (error) {
-      throw error instanceof BoardError && error.code === 'attachment_type_mismatch' ? mismatched(path) : error
-    }
-  }
+  for (const { path, data } of files) uploaded.push(await uploadFile(board, path, data))
   return uploaded
+}
+
+/** Uploads one file a command read, saying so of its path when the board refuses its bytes. */
+async function uploadFile(board: Pick<ReturnType<typeof client>, 'upload'>, path: string, data: Uint8Array): Promise<Attachment> {
+  try {
+    return await board.upload({ data: new Uint8Array(data), name: basename(path) })
+  } catch (error) {
+    throw error instanceof BoardError && error.code === 'attachment_type_mismatch' ? mismatched(path) : error
+  }
 }
 
 /** A file a board refused because its bytes aren't the type its name says. */
@@ -2607,13 +2611,15 @@ async function createPlan(target: string, text: string | undefined, path: string
   }
   const board = client()
   // --no-sync is each task's that doesn't say: one with its own noSync keeps it.
-  const tasks = (await planFrom(parsed, path, board)).map((task) => (flags['no-sync'] && task.noSync === undefined ? { ...task, noSync: true } : task))
+  const planned = await planFrom(parsed, path, board)
+  const tasks = planned.tasks.map((task) => (flags['no-sync'] && task.noSync === undefined ? { ...task, noSync: true } : task))
   // Each root is a message: the longest says what a backend's refusal of one's text means, as for a task made alone.
   sentLength = Math.max(0, ...tasks.map((task) => (typeof task.text === 'string' ? task.text.length : 0)))
   const key = flags['idempotency-key'] ?? crypto.randomUUID()
   let made: MessageView[]
   try {
-    made = await createTasksInChunks(board, target, tasks, { id: key })
+    // A file uploaded again is a new attachment: a plan that names files goes by what's in them, so the same command again is the same request.
+    made = await createTasksInChunks(board, target, tasks, { id: key, ...(planned.files.size > 0 ? { request: (chunk) => planRequest(target, chunk, planned.files) } : {}) })
   } catch (error) {
     if (!(error instanceof TasksInChunksError)) throw error
     const there = error.created.filter((task) => task !== undefined)
@@ -2729,8 +2735,11 @@ async function planSource(path: string): Promise<unknown> {
   }
 }
 
-/** The tasks a plan's `--file` holds: a JSON array. An ID may be written `#812`, and `for` as a profile's name. */
-async function planFrom(parsed: unknown, path: string, board: Board): Promise<TaskInBatch[]> {
+/**
+ * The tasks a plan's `--file` holds: a JSON array. An ID may be written `#812`, and `for` as a profile's name.
+ * `files` is each attachment uploaded from a path, by its ID, as what the file was: its name and its bytes' digest.
+ */
+async function planFrom(parsed: unknown, path: string, board: Board): Promise<{ tasks: TaskInBatch[]; files: Map<string, string> }> {
   const where = path === '-' ? 'stdin' : path
   const shape = 'A plan is a JSON array of tasks: [{"key": "fix", "text": "…"}, {"text": "…", "needs": [{"key": "fix"}]}].'
   if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some((task) => typeof task !== 'object' || task === null || Array.isArray(task))) throw usage(`${where} holds no tasks. ${shape}`, { next: [planHelp()] })
@@ -2740,11 +2749,84 @@ async function planFrom(parsed: unknown, path: string, board: Board): Promise<Ta
   const named = plan.some((task) => typeof task.for === 'string' && !task.for.includes(':'))
   const principal = named ? (await board.me()).principal : ''
   const keys = new Set(plan.flatMap((task) => (typeof task.key === 'string' ? [task.key] : [])))
-  return plan.map((task) => ({
+  const uploads = new Map<string, string>()
+  const files = await planAttachments(plan, where, board, uploads)
+  const tasks = plan.map((task, at) => ({
     ...task,
+    ...(files[at] ? { attachments: files[at] } : {}),
     ...(Array.isArray(task.needs) ? { needs: task.needs.map((need) => boardNeed(need, keys)) } : {}),
     ...(typeof task.for === 'string' && !task.for.includes(':') ? { for: profileActor(principal, task.for) } : {}),
   })) as TaskInBatch[]
+  return { tasks, files: uploads }
+}
+
+/**
+ * What a chunk of a plan asks for, as a board's digest says it, with each file uploaded from a path
+ * as what it was rather than the attachment this run made of it. A chunk without one is the board's to say.
+ */
+async function planRequest(channel: string, chunk: TaskInBatch[], files: ReadonlyMap<string, string>): Promise<string | undefined> {
+  // A chunk with no file uploaded goes by the board's digest, so one made before a later task gained a file is still found.
+  const idOf = (file: string | Attachment) => (typeof file === 'string' ? file : file.id)
+  if (!chunk.some((task) => task.attachments?.some((file) => files.has(idOf(file))))) return undefined
+  const tasks = chunk.map((task) => [
+    task.key ?? null,
+    task.text,
+    Object.entries(task.labels ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)),
+    task.noSync ?? false,
+    (task.attachments ?? []).map((file) => files.get(idOf(file)) ?? idOf(file)),
+    task.needs ?? [],
+    task.for ?? null,
+  ])
+  return createHash('sha256').update(JSON.stringify(['plan-files', channel, tasks])).digest('hex').slice(0, 32)
+}
+
+/**
+ * A plan's attachments as the board takes them: an attachment's ID goes as it is, and anything
+ * else is a file's path, uploaded as `--attach` uploads one. Every file is read before any is sent,
+ * so a path that isn't there makes nothing.
+ */
+async function planAttachments(plan: Record<string, unknown>[], where: string, board: Board, uploads: Map<string, string>): Promise<((Attachment | string)[] | undefined)[]> {
+  const read: ((string | { path: string; data: Uint8Array })[] | undefined)[] = []
+  for (const [at, task] of plan.entries()) {
+    if (task.attachments === undefined) {
+      read.push(undefined)
+      continue
+    }
+    if (!Array.isArray(task.attachments) || task.attachments.some((file) => typeof file !== 'string' || file.length === 0))
+      throw usage(`Task ${at + 1} of ${where} has attachments that aren't a list of files, such as ["job.json"].`, { next: [planHelp()] })
+    if (task.attachments.length > ATTACHMENTS_PER_MESSAGE_MAX)
+      throw usage(`Task ${at + 1} of ${where} has ${task.attachments.length} attachments. A message carries at most ${ATTACHMENTS_PER_MESSAGE_MAX}.`, { next: [planHelp()] })
+    const files: (string | { path: string; data: Uint8Array })[] = []
+    for (const file of task.attachments as string[]) {
+      if (AttachmentId.safeParse(file).success) {
+        files.push(file)
+        continue
+      }
+      const data = await io.readFile(file)
+      if (!data) throw usage(`Can't attach ${file} to task ${at + 1} of ${where}. There's no such file.`, { reason: 'file_not_found', next: [] })
+      if (data.byteLength > DIRECT_UPLOAD_BYTES_MAX) throw tooLarge(file)
+      files.push({ path: file, data })
+    }
+    read.push(files)
+  }
+  const uploaded: ((Attachment | string)[] | undefined)[] = []
+  for (const files of read) {
+    if (files === undefined) {
+      uploaded.push(undefined)
+      continue
+    }
+    const sent: (Attachment | string)[] = []
+    for (const file of files) {
+      if (typeof file === 'string') sent.push(file)
+      else {
+        const attachment = await uploadFile(board, file.path, file.data)
+        uploads.set(attachment.id, `file:${basename(file.path)}:${createHash('sha256').update(file.data).digest('hex')}`)
+        sent.push(attachment)
+      }
+    }
+    uploaded.push(sent)
+  }
+  return uploaded
 }
 
 /** `--claim`, on `tasks create`: a flag there (`optionsFor`), where a grant's takes a value. */
@@ -2994,7 +3076,7 @@ async function tasks(args: string[]): Promise<number> {
     const [target, body, extra] = rest
     if (!target) throw usage("Missing a channel to start a task in, or a thread's ID to make one of.", { reason: 'missing_arguments' })
     if (extra !== undefined) throw usage(`tasks create takes a channel and quoted text: ${extra} is one too many.`)
-    if (flags.file !== undefined && flags.attach?.length) throw usage("Can't use --attach with --file: a plan's tasks take their files as attachments, by ID.", { next: [planHelp()] })
+    if (flags.file !== undefined && flags.attach?.length) throw usage("Can't use --attach with --file: a plan's tasks take their files as attachments, by path.", { next: [planHelp()] })
     if (flags.file !== undefined) return createPlan(target, body, flags.file)
     const lease = seconds('lease')
     if (lease !== undefined && !claimFlag()) throw usage('--lease is how long a claim holds the task: pass --claim too.')

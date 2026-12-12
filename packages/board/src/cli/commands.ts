@@ -741,7 +741,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
           claimNow,
           option('lease', 'with --claim: how long to hold it'),
           option('attach', 'for a new thread: attach a file, up to 10, each up to 100 MB (4 MB on some boards)'),
-          option('file', 'a plan, from a JSON file (- reads stdin): an array of tasks, each { key?, text, labels?, needs?, for?, noSync?, attachments? }, all made, in as many writes as it takes. needs takes a key of the plan ("fix" or {"key": "fix"}) or a task that\'s there by its ID ("812" or {"id": "812"})'),
+          option('file', 'a plan, from a JSON file (- reads stdin): an array of tasks, each { key?, text, labels?, needs?, for?, noSync?, attachments? }, all made, in as many writes as it takes. needs takes a key of the plan ("fix" or {"key": "fix"}) or a task that\'s there by its ID ("812" or {"id": "812"}). attachments takes files by path, as --attach does, or an attachment\'s ID from a message that has it'),
           option('no-sync', 'for a new thread, not one that is there: keep it on the board, sync it nowhere. With --file, each task that sets no noSync of its own'),
           option('idempotency-key', 'for a new thread or a plan, not a thread that is there: sending the same one again makes it once'),
         ],

@@ -635,9 +635,10 @@ export function createBoardClient(options: ClientOptions) {
    * made. A board makes 100 at most, and throws a 400 `batch_too_large` for more, or for more than it
    * holds in one write: `createTasksInChunks` makes a longer plan, in several.
    */
-  async function createTasks(channel: string, tasks: TaskInBatch[], opts: { id?: string } = {}): Promise<MessageView[]> {
+  async function createTasks(channel: string, tasks: TaskInBatch[], opts: { id?: string; request?: string } = {}): Promise<MessageView[]> {
     const sent = tasks.map((task) => (task.attachments?.length ? { ...task, attachments: task.attachments.map((file) => (typeof file === 'string' ? file : file.id)) } : task))
-    return (await call<{ tasks: MessageView[] }>('POST', '/tasks/batch', { body: { channel, tasks: sent, ...(opts.id !== undefined ? { id: opts.id } : {}) } })).tasks
+    const under = opts.id !== undefined ? { id: opts.id, ...(opts.request !== undefined ? { request: opts.request } : {}) } : {}
+    return (await call<{ tasks: MessageView[] }>('POST', '/tasks/batch', { body: { channel, tasks: sent, ...under } })).tasks
   }
 
   /**

@@ -180,6 +180,66 @@ describe('vb tasks create --file', () => {
     expect([(await task(quietFix!)).noSync, (await task(announce!)).noSync]).toEqual([true, false])
   }, 60_000)
 
+  it("attaches the files a plan's tasks name by path, as --attach does, and passes an attachment's ID through", async () => {
+    const dir = await tmp('board-plan-files-')
+    await writeFile(join(dir, 'job.json'), '{"build":"web"}')
+    const path = await planFile([{ key: 'build', text: 'build it', attachments: [join(dir, 'job.json')] }])
+    const made = JSON.parse((await vb(['tasks', 'create', 'files', '--file', path, '--json'])).stdout) as { tasks: MessageView[] }
+    expect(made.tasks[0]!.attachments).toMatchObject([{ name: 'job.json', size: 15 }])
+    // An ID a message already carries goes as it is: the same file, not another upload.
+    const id = made.tasks[0]!.attachments![0]!.id
+    const again = JSON.parse(await ok(['tasks', 'create', 'files', '--file', await planFile([{ text: 'build it again', attachments: [id] }]), '--json'])) as { tasks: MessageView[] }
+    expect(again.tasks[0]!.attachments).toMatchObject([{ id, name: 'job.json' }])
+    // A path that isn't there is refused before anything is made.
+    const plan = await planFile([{ text: 'build it', attachments: [join(dir, 'gone.json')] }])
+    const missing = await vb(['tasks', 'create', 'nofiles', '--file', plan])
+    expect(missing).toMatchObject({ code: 2, stdout: '' })
+    expect(missing.stderr.split('\n')[0]).toBe(`error: Can't attach ${join(dir, 'gone.json')} to task 1 of ${plan}. There's no such file.`)
+    expect(await ok(['channels'])).not.toMatch(/^nofiles\b/m)
+  }, 60_000)
+
+  it('makes a plan that attaches files by path once under a key, however often it runs', async () => {
+    const dir = await tmp('board-plan-files-')
+    await writeFile(join(dir, 'job.json'), '{"build":"web"}')
+    const path = await planFile([{ key: 'build', text: 'build it', attachments: [join(dir, 'job.json')] }])
+    const first = JSON.parse(await ok(['tasks', 'create', 'keyed', '--file', path, '--idempotency-key', 'job-1', '--json'])) as { tasks: MessageView[] }
+    const again = JSON.parse(await ok(['tasks', 'create', 'keyed', '--file', path, '--idempotency-key', 'job-1', '--json'])) as { tasks: MessageView[] }
+    expect(again.tasks.map((made) => made.id)).toEqual(first.tasks.map((made) => made.id))
+    expect(rows(await ok(['tasks', 'keyed']))).toHaveLength(1)
+    // Another file under the key is another plan.
+    await writeFile(join(dir, 'job.json'), '{"build":"api"}')
+    const changed = await vb(['tasks', 'create', 'keyed', '--file', path, '--idempotency-key', 'job-1', '--json'])
+    expect([changed.code, failure(changed).reason]).toEqual([1, 'duplicate_id'])
+  }, 60_000)
+
+  it('finishes a plan that stopped midway under its key when a task it had not reached gains a file', async () => {
+    const dir = await tmp('board-plan-files-')
+    await writeFile(join(dir, 'job.json'), '{"build":"web"}')
+    // Task 150 waits for a task that isn't there: the first batch, tasks 1 to 100, lands, and the board refuses the second.
+    const steps = Array.from({ length: 150 }, (_, n) => ({ text: `step ${n}` }))
+    const stopped = await vb(['tasks', 'create', 'resumed', '--file', await planFile(steps.map((task, n) => (n === 149 ? { ...task, needs: ['999999'] } : task))), '--idempotency-key', 'resume-1'])
+    expect(stopped.code).not.toBe(0)
+    expect(rows(await ok(['tasks', 'resumed', '--limit', '500']))).toHaveLength(100)
+    const fixed = await planFile(steps.map((task, n) => (n === 149 ? { ...task, attachments: [join(dir, 'job.json')] } : task)))
+    const made = JSON.parse(await ok(['tasks', 'create', 'resumed', '--file', fixed, '--idempotency-key', 'resume-1', '--json'])) as { tasks: MessageView[] }
+    expect(made.tasks).toHaveLength(150)
+    expect(made.tasks[149]!.attachments).toMatchObject([{ name: 'job.json' }])
+    expect(rows(await ok(['tasks', 'resumed', '--limit', '500']))).toHaveLength(150)
+  }, 60_000)
+
+  it('refuses a task with more files than a message carries before uploading any', async () => {
+    const dir = await tmp('board-plan-files-')
+    const paths = await Promise.all(Array.from({ length: 11 }, async (_, n) => {
+      const file = join(dir, `f${n}.txt`)
+      await writeFile(file, String(n))
+      return file
+    }))
+    const plan = await planFile([{ text: 'too many', attachments: paths }])
+    const refused = await vb(['tasks', 'create', 'manyfiles', '--file', plan])
+    expect(refused).toMatchObject({ code: 2, stdout: '' })
+    expect(refused.stderr.split('\n')[0]).toBe(`error: Task 1 of ${plan} has 11 attachments. A message carries at most 10.`)
+  }, 60_000)
+
   it("says what to do with a task's text the board won't take, and makes none of its batch", async () => {
     const path = await planFile([{ text: 'fix CVE-123 in acme/web' }, { text: 'x'.repeat(10_001) }], 'long.json')
     const refused = await vb(['tasks', 'create', 'long', '--file', path])
