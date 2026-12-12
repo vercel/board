@@ -7,7 +7,7 @@ import type { Link } from '../contract/external.ts'
 import { FULL_ACCESS, type Access } from './access.ts'
 import { hasCriteria } from './watch-spec.ts'
 import { channelsReducer } from '../contract/reducers.ts'
-import { foldActors, foldMessages, iso, type Actor, type ActorsState, type Message, type MessagesState, type Task } from '../contract/folds.ts'
+import { assignedBy, foldActors, foldMessages, iso, needsBy, type Actor, type ActorsState, type Message, type MessagesState, type Task } from '../contract/folds.ts'
 import { blocksIn } from '../contract/blocks.ts'
 import { authorView, type Author } from '../contract/schemas.ts'
 import { actorParts, leads, nameOrUnder, underPrefix, type Via } from '../contract/profiles.ts'
@@ -115,12 +115,18 @@ export const scheduleRef = (index: number): string => `s${index}`
 /** The log index a ref names on this board, or null for a string that names nothing here. */
 export const indexOf = (value: string): number | null => (/^(0|[1-9]\d{0,15})$/.test(value) ? Number(value) : null)
 
-/** A task as every reader sees it: the tasks it waits for as refs, and its claim without the token, hashed or not. */
+/**
+ * A task as every reader sees it: the tasks it waits for as refs, its claim without the token, hashed or not, and who
+ * assigned it and set what it waits for, where the task says who did that to what it has now.
+ */
 export function taskView(task: Task): TaskView {
-  const { needs, claim, ...shown } = task
+  const { needs, claim, assignedBy: _assigned, needsBy: _set, ...shown } = task
+  const [assigned, set] = [assignedBy(task), needsBy(task)]
   return {
     ...shown,
+    assignedBy: assigned && { ...assigned },
     needs: needs.map(ref),
+    needsBy: set && { ...set },
     claim: claim && { actor: claim.actor, until: claim.until },
     blocked: task.blocked && { ...task.blocked },
   }

@@ -149,7 +149,8 @@ message has it.
 
 A task is a thread with a state, so a page shows one from its root. The
 root's `task` says its `state`, its `owner`, who it's `for`, what it `needs`,
-and its `claim`: who holds it, and `until` when.
+and its `claim`: who holds it, and `until` when. `assignedBy` and `needsBy`
+say who set the first two.
 
 ```ts inspector/tasks.ts
 import { board, type TaskView } from '@vercel/board'

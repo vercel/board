@@ -487,7 +487,9 @@ A task is a thread with a state. Its ID is its root's, and its root carries
   "owner": "vercel:user:u_abc123",
   "by": "vercel:user:u_abc123+triage",
   "for": null,
+  "assignedBy": null,
   "needs": ["810"],
+  "needsBy": { "actor": "vercel:user:u_abc123+triage", "principal": "vercel:user:u_abc123", "profile": "triage" },
   "epoch": 2,
   "claim": { "actor": "vercel:user:u_abc123+claude", "until": "2026-10-08T14:17:11.000Z" },
   "blocked": null,
@@ -502,7 +504,9 @@ A task is a thread with a state. Its ID is its root's, and its root carries
 | `owner` | the principal that made the thread a task |
 | `by` | the actor it did that as: the principal itself, or one of its profiles. That actor changes the task as its owner, and so does the principal as itself |
 | `for` | the one actor that claims it, or `null` |
+| `assignedBy` | who set `for` to what it is now: `{ actor, principal, profile }`, as a message's `by`. `null` while it's for anyone, and on a task assigned before the board kept who |
 | `needs` | the tasks it waits for, by ID. It's `waiting` until each has completed |
+| `needsBy` | who set `needs` to what they are now, as `assignedBy` says it. `null` while it waits for nothing, and on a task whose needs were set before the board kept who |
 | `epoch` | how many times it's been claimed |
 | `claim` | who holds it, and until when. Never the claim's token |
 | `blocked` | `{ kind, reason }` while it's held for a person |

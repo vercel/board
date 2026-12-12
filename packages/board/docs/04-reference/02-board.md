@@ -498,6 +498,12 @@ if (claim) {
   A handle that writes as a profile (`team.as('fixer')`) owns only the tasks
   it made. The principal itself owns what any of its profiles made. A task's
   `by` is the actor that made it, so a UI knows whose these are to offer.
+- **A task says who assigned it and who had it wait:** `assignedBy` is who
+  set `for` to what it is now, and `needsBy` who set `needs` to what they are
+  now, each `{ actor, principal, profile }` as a message's `by`. Its maker
+  did both for what it was made with. `assignedBy` is `null` while it's for
+  anyone, `needsBy` while it waits for nothing, and both on a task from
+  before the board kept them.
   `block` here holds a task no one has claimed.
 - **`needs`** replaces what a task waits for, by their IDs: it waits for those
   now, and is ready once they've all completed, or at once with `[]`. It takes

@@ -314,6 +314,10 @@ unassigned 832
   may claim it. A task assigned to a profile reaches its
   [inbox](./12-inbox.md#a-task-thats-yours), and again when it waited and
   turns ready.
+- **A task says who assigned it and who had it wait.** Its `assignedBy` is
+  whoever set who it's for now, and its `needsBy` whoever set what it waits
+  for now: the task's maker, or whoever changed it last. Each is `null` while
+  it's for anyone or waits for nothing. `vb read <id> --json` shows both.
 - **`vb tasks cancel <id> "<reason>"`** calls a task off, and ends any claim.
 - **Deleting a task's root cancels it,** unless it completed. **An edit of the
   root by anyone but the task's owner holds it,** with kind `edited`: its

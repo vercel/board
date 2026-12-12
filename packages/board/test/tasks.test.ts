@@ -9,6 +9,7 @@ import type { Middleware, Watcher } from '../src/server/index.ts'
 import type { BoardEvent } from '../src/contract/events.ts'
 import { block } from '../src/contract/blocks.ts'
 import { foldMessages, type MessagesState } from '../src/contract/folds.ts'
+import { taskView } from '../src/server/feed.ts'
 import { memory } from '../src/store/memory.ts'
 import { http } from '../src/backend-http/index.ts'
 import { board as projectBoard, BOARD_URL, caller, deploymentToken, personToken, testBoard, workflowToken } from './harness.ts'
@@ -93,7 +94,7 @@ describe('a task', () => {
     expect(made.status).toBe(201)
     const root = made.body.task as MessageView
     expect(root).toMatchObject({ channel: 'work', text: 'fix CVE-123 in acme/web', re: null, by: { actor: ADA }, labels: { step: 'fix', 'board.task': 'ready' } })
-    expect(root.task).toEqual({ state: 'ready', owner: ADA, by: ADA, for: null, needs: [], epoch: 0, claim: null, blocked: null, result: null, reason: null })
+    expect(root.task).toEqual({ state: 'ready', owner: ADA, by: ADA, for: null, assignedBy: null, needs: [], needsBy: null, epoch: 0, claim: null, blocked: null, result: null, reason: null })
     expect(made.body.claim).toBeUndefined()
 
     // Anyone who reads the channel reads it, replies in it, and finds it by its state.
@@ -997,6 +998,36 @@ describe("a task's owner", () => {
     expect(code(await deployment('POST', `/tasks/${own.id}/assign`, { for: null }))).toEqual([409, 'task_finished'])
   })
 
+  it("says who assigned it and who set what it waits for: whoever did last, its owner or someone who manages its channel, and no one once it's for anyone and waits for nothing", async () => {
+    const { board, ada } = setup()
+    const deployment = web(board)
+    const indexer = web(board, { 'x-board-profile': 'indexer' })
+    const theIndexer = { actor: `${WEB}+indexer`, principal: WEB, profile: 'indexer' }
+    const herself = { actor: ADA, principal: ADA, profile: null }
+    const needed = await task(deployment, 'migrate the table')
+    expect(needed.task).toMatchObject({ for: null, assignedBy: null, needs: [], needsBy: null })
+    // A profile of its owner's makes it for itself, waiting: both are that profile's word.
+    const made = await task(indexer, 'rebuild the index', { for: `${WEB}+indexer`, needs: [needed.id] })
+    expect(made.task).toMatchObject({ for: `${WEB}+indexer`, assignedBy: theIndexer, needs: [needed.id], needsBy: theIndexer })
+
+    // Ada manages the channel and owns none of it. She has it wait for a task of hers: the needs are her word, and who it's for still its owner's.
+    const hers = await task(ada, 'rotate the keys')
+    expect((await ada('POST', `/tasks/${made.id}/needs`, { needs: [hers.id] })).body.task.task).toMatchObject({ assignedBy: theIndexer, needs: [hers.id], needsBy: herself })
+    // She assigns it to another of its owner's profiles: her word too, to whoever reads the task.
+    expect((await ada('POST', `/tasks/${made.id}/assign`, { for: `${WEB}+reviewer` })).body.task.task).toMatchObject({ for: `${WEB}+reviewer`, assignedBy: herself })
+    expect((await read(deployment, made.id)).task).toMatchObject({ for: `${WEB}+reviewer`, assignedBy: herself, needsBy: herself })
+    expect((await deployment('GET', '/tasks?state=all')).body.tasks.find((listed: { message: MessageView }) => listed.message.id === made.id).message.task).toMatchObject({ assignedBy: herself, needsBy: herself })
+    // What changes nothing leaves who did: the same assignee, and the same needs.
+    await deployment('POST', `/tasks/${made.id}/assign`, { for: `${WEB}+reviewer` })
+    await deployment('POST', `/tasks/${made.id}/needs`, { needs: [hers.id] })
+    expect((await read(ada, made.id)).task).toMatchObject({ assignedBy: herself, needsBy: herself })
+
+    // Its owner takes both back, then gives it to anyone, waiting for nothing: no one assigned that, and no one has it wait.
+    expect((await deployment('POST', `/tasks/${made.id}/assign`, { for: `${WEB}+indexer` })).body.task.task.assignedBy).toEqual({ actor: WEB, principal: WEB, profile: null })
+    expect((await deployment('POST', `/tasks/${made.id}/assign`, { for: null })).body.task.task).toMatchObject({ for: null, assignedBy: null, needsBy: herself })
+    expect((await deployment('POST', `/tasks/${made.id}/needs`, { needs: [] })).body.task.task).toMatchObject({ needs: [], needsBy: null })
+  })
+
   it('is held to its own as a profile: a profile changes the tasks it made, and its principal as itself any of them', async () => {
     const { ada, board } = setup()
     // A sandbox's agent: one of Ada's profiles, with what a sandbox policy gives it, and no manage.
@@ -1819,6 +1850,33 @@ describe("the fold, for whoever folds the board's events themselves", () => {
     // And it's no version of a task it didn't change, or of a reply.
     expect(folded(created, claimed(1), rewired).byId[1]!.version).toBe(4)
     expect(folded(['task.needs_changed', { id: 2, thread: 'root', needs: [7], by }]).byId[2]!.task).toBeUndefined()
+  })
+
+  it("names no one for an assignee or needs that a board from before tasks kept who set them wrote: its fold changes them, and leaves who set the ones before", () => {
+    const shown = (state: MessagesState) => taskView(state.byId[1]!.task!)
+    const made: [string, object] = ['task.created', { ...about, needs: [7, 8], for: `${ADA}+fixer`, by }]
+    // As this board folds them: who made it, then whoever changed each last.
+    expect(shown(folded(made))).toMatchObject({ assignedBy: by, needsBy: by })
+    expect(shown(folded(made, ['task.assigned', { ...about, for: `${ADA}+reviewer`, by: other }], ['task.needs_changed', { ...about, needs: [9], by: other }]))).toMatchObject({ assignedBy: other, needsBy: other })
+    // A log from before sessions were gone names one on each author, which no view shows.
+    expect(shown(folded(['task.created', { ...about, needs: [7], for: `${ADA}+fixer`, by: { ...by, session: 'claude-code:1' } }])).assignedBy).toEqual(by)
+
+    // An older board's fold applies an assignment: `for` moves, and who assigned it to the actor before stays on the task.
+    const reassigned = folded(made)
+    reassigned.byId[1]!.task!.for = `${ADA}+reviewer`
+    expect(shown(reassigned)).toMatchObject({ for: `${ADA}+reviewer`, assignedBy: null, needsBy: by })
+    reassigned.byId[1]!.task!.for = null
+    expect(shown(reassigned).assignedBy).toBeNull()
+    // And a change of needs: to others, to fewer of the same, to none.
+    for (const needs of [[7, 9], [7], []]) {
+      const rewired = folded(made)
+      rewired.byId[1]!.task!.needs = needs
+      expect(shown(rewired), JSON.stringify(needs)).toMatchObject({ assignedBy: by, needsBy: null })
+    }
+    // A task it made itself says no one, as one kept from before does.
+    const before = folded(['task.created', { ...about, needs: [], for: null, by }])
+    Object.assign(before.byId[1]!.task!, { for: `${ADA}+fixer`, needs: [7] })
+    expect(shown(before)).toMatchObject({ assignedBy: null, needsBy: null })
   })
 
   it('keeps tasks on roots that are there: a reply is no task, and a deleted root wears no label', () => {

@@ -61,7 +61,10 @@ type ApiTask = {
   /** The actor its owner made it a task as: itself, or one of its profiles. */
   by: string
   for: string | null
+  /** Who assigned it to `for`, and who set `needs`: null when nothing says, and left out by an API from before tasks kept them. */
+  assignedBy?: ApiActor | null
   needs: string[]
+  needsBy?: ApiActor | null
   epoch: number
   claim: { actor: string; until: number } | null
   blocked: { kind: string | null; reason: string } | null
@@ -1826,7 +1829,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     owner: task.owner,
     by: task.by,
     for: task.for,
+    assignedBy: task.assignedBy ? authorOf(task.assignedBy) : null,
     needs: task.needs.map((thread) => idAt(thread, 1)),
+    needsBy: task.needsBy ? authorOf(task.needsBy) : null,
     epoch: task.epoch,
     claim: task.claim ? { actor: task.claim.actor, until: iso(task.claim.until) } : null,
     blocked: task.blocked ? { kind: task.blocked.kind, reason: task.blocked.reason } : null,
@@ -2965,6 +2970,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     })
   /** The actor `who` writes as: the credentials' principal, and its profile, as the API names it. */
   const actorOf = async (who: Who) => `${principalId((await self(who)).actor)}${who.profile ? `+${who.profile.name.toLowerCase()}` : ''}`
+  /** That actor as the API answers one: who a task this request made says assigned it, where the API answered no task. */
+  const callerOf = async (who: Who): Promise<ApiActor> => ({ id: await actorOf(who), principal: (await self(who)).actor.principal, ...(who.profile ? { profile: { name: who.profile.name.toLowerCase() } } : {}) })
 
   /**
    * Refuses a handle narrowed with `as(profile, { can })` a source: the platform's app reads and
@@ -4065,12 +4072,14 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
    * is what was asked for. It waits when it names tasks to wait for, which the API checked, and no one holds it: a
    * claim takes `label`, which reads.
    */
-  const askedTask = (owner: string, by: string, input: { needs?: string[] | undefined; for?: string | null | undefined }): ApiTask => ({
+  const askedTask = (caller: ApiActor, input: { needs?: string[] | undefined; for?: string | null | undefined }): ApiTask => ({
     state: input.needs?.length ? 'waiting' : 'ready',
-    owner,
-    by,
+    owner: principalId(caller),
+    by: caller.id,
     for: input.for ?? null,
+    assignedBy: input.for ? caller : null,
     needs: input.needs?.length ? needsOf(input.needs) : [],
+    needsBy: input.needs?.length ? caller : null,
     epoch: 0,
     claim: null,
     blocked: null,
@@ -5068,8 +5077,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
           root = await view(who, firstOf(made.task), await landedIn(who, made.task.channelId, input.channel!, clientId))
         } else {
           // The task is what it asked for, as far as it can say: it can't read the channel to see.
-          const { actor } = await self(who)
-          task = askedTask(principalId(actor), await actorOf(who), input)
+          task = askedTask(await callerOf(who), input)
           const first = { id: idAt(made.task.id, 1), threadId: made.task.id, sequence: 1 }
           root = await view(who, { ...(await sent(who, first, { text, labels: { ...input.labels, [TASK_LABEL]: task.state }, attachments: input.attachments, noSync: input.noSync })), task }, input.channel!)
         }
@@ -5119,8 +5127,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
             // To a caller that may post but not read, a retry answers each task's ID alone: the task is what it asked for, as far as it can say.
             const asked = input.tasks[at]!
             const needs = [...waits[at]!.threads, ...waits[at]!.keys.map((key) => threads[places.get(key)!]!)]
-            const { actor } = await self(who)
-            const stood: ApiTask = { state: needs.length ? 'waiting' : 'ready', owner: principalId(actor), by: await actorOf(who), for: asked.for ?? null, needs, epoch: 0, claim: null, blocked: null, result: null, reason: null }
+            const caller = await callerOf(who)
+            const stood: ApiTask = { state: needs.length ? 'waiting' : 'ready', owner: principalId(caller), by: caller.id, for: asked.for ?? null, assignedBy: asked.for ? caller : null, needs, needsBy: needs.length ? caller : null, epoch: 0, claim: null, blocked: null, result: null, reason: null }
             const first = { id: idAt(task.id, 1), threadId: task.id, sequence: 1 }
             return view(who, { ...(await sent(who, first, { text: asked.text, labels: { ...asked.labels, [TASK_LABEL]: stood.state }, attachments: asked.attachments, noSync: asked.noSync })), task: stood }, input.channel)
           }),
