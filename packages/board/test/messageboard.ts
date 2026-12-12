@@ -163,8 +163,8 @@ class Refused extends Error {
   /** For `task_claimed`: when the claim in the way ends, in milliseconds. */
   readonly until: number | undefined
   /** What else its error says: a batch's `items` and `limit`. */
-  readonly more: Record<string, number> | undefined
-  constructor(status: number, code: string, message = code, reason?: string, until?: number, more?: Record<string, number>) {
+  readonly more: Record<string, number | string> | undefined
+  constructor(status: number, code: string, message = code, reason?: string, until?: number, more?: Record<string, number | string>) {
     super(message)
     this.status = status
     this.code = code
@@ -3473,6 +3473,8 @@ export function fakeMessageboard(
     namesNarrowed?: boolean
     accounts?: Accounts
     boards?: { name: string; id?: string; granted?: string[]; members?: string[] }[]
+    /** Names boards were recently renamed from, to the board's ID: ensuring one is 409 `board_renamed` for a caller that may use the board. */
+    renamed?: Record<string, string>
     /** By user ID: u_jb is an owner and u_val a viewer unless it says, and anyone else a member. */
     roles?: Record<string, Role>
     /** The team's people, by user ID, with their emails: whom a grant's `email` finds. */
@@ -3706,6 +3708,9 @@ export function fakeMessageboard(
       const replayed = ensured.get(`${principalId(actor.principal)}|${body.operationId}`)
       if (replayed) return { board: show(replayed), created: false }
       const found = boards().filter((board) => board.name.toLowerCase() === body.name.toLowerCase())
+      const renamedId = found[0] ? undefined : Object.entries(options.renamed ?? {}).find(([from]) => from.toLowerCase() === body.name.toLowerCase())?.[1]
+      const renamed = boards().find((board) => board.id === renamedId && mayUse(actor, board))
+      if (renamed) throw new Refused(409, 'board_renamed', `The board named ${JSON.stringify(body.name)} was renamed.`, undefined, undefined, { boardId: renamed.id, name: renamed.name })
       if (found[0]) {
         // A name is taken whoever can see its board: a private one stays unseen, and isn't made again.
         if (found[0].members !== null && !mayUse(actor, found[0])) throw new Refused(409, 'board_name_taken', 'A board has that name.')

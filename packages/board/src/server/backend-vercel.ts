@@ -909,6 +909,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
 
   /** What the API said of an error beside its code: a lost claim's `reason`. */
   const reasons = new WeakMap<HttpError, string>()
+  /** A renamed board's name now, as a 409 `board_renamed` names it. */
+  const renamedTo = new WeakMap<HttpError, string>()
   /** The last answer to a read of channels or actors with its `ETag`, by its URL and who asked: sent back, a 304 says it holds. The newest few. */
   const tagged = new Map<string, { etag: string; text: string }>()
 
@@ -1004,7 +1006,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         init.signal?.throwIfAborted()
         continue
       }
-      const error = (body as { error?: { code?: string; message?: string; reason?: unknown; saml?: unknown; invalidToken?: unknown } } | undefined)?.error
+      const error = (body as { error?: { code?: string; message?: string; reason?: unknown; name?: unknown; saml?: unknown; invalidToken?: unknown } } | undefined)?.error
       // A token that expired while this ran, as a long wait outlives a login's access token: the API did nothing
       // with it, and the credential is asked for again on each try, which refreshes a login. Once, so a token
       // that's revoked or the one passed fails here as it is.
@@ -1018,6 +1020,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const refused = new HttpError(response.status, refusalCode(response.status, error) ?? 'remote_error', error?.message ?? `Vercel's API answered ${response.status}`)
       // What a code says more of: why a claim was lost.
       if (typeof error?.reason === 'string' && /^[a-z_]{1,64}$/.test(error.reason)) reasons.set(refused, error.reason)
+      if (refused.code === 'board_renamed' && typeof error?.name === 'string' && /^[^/]{1,64}$/.test(error.name)) renamedTo.set(refused, error.name)
       throw refused
     }
   }
@@ -1100,6 +1103,14 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       // Names are unique across the team's boards, private ones included: this one is someone else's to show.
       if (error instanceof HttpError && error.code === 'board_name_taken')
         throw new HttpError(409, 'board_name_taken', `the board name ${name} is taken.`, { hint: 'Pick another name, or ask whoever can see it for access.', origin: 'handle' })
+      // Ensuring the old name would only make an empty board in its place: the caller moves to the board's new name.
+      if (error instanceof HttpError && error.code === 'board_renamed') {
+        const to = renamedTo.get(error)
+        throw new HttpError(409, 'board_renamed', to === undefined ? `the board ${name} was renamed.` : `the board ${name} was renamed to ${to}.`, {
+          hint: `Use its new name${to === undefined ? '' : `, ${to},`} wherever this one is set: --name, BOARD_NAME, or board({ name }).`,
+          origin: 'handle',
+        })
+      }
       throw error
     }
   }

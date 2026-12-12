@@ -229,7 +229,9 @@ itself.
   none you can see, fails with `board_not_found`, and the command with
   `--ensure` added is the way out. A name a board you can't see already has fails with
   `board_name_taken`: names are unique across the team's boards, private ones
-  too. `--ensure` with no name, or with `--url`, is misuse. See
+  too. `--ensure` with the name a board had before it was renamed, in the last
+  7 days, fails with `board_renamed` and names the board's new name.
+  `--ensure` with no name, or with `--url`, is misuse. See
   [A board by its name](../01-board/01-mounting.md#a-board-by-its-name).
 
   ```text
@@ -394,7 +396,7 @@ error document:
 
 - **`reason` is what a program branches on:** `missing_scope`,
   `login_required`, `permission_denied`, `deployment_protected`,
-  `board_not_found`, `board_not_granted`, `board_name_taken`,
+  `board_not_found`, `board_not_granted`, `board_name_taken`, `board_renamed`,
   `watchers_need_project`,
   `message_not_found`, `channel_not_found`,
   `unknown_command`, `unknown_option`, `invalid_arguments`, `timeout`,

@@ -1738,6 +1738,27 @@ describe('the embedded CLI', () => {
     }
   })
 
+  it('tells a person a board their name ensures was renamed, and to use its new name', async () => {
+    const home = await isolated()
+    vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')
+    vi.stubEnv('VERCEL_ORG_ID', 'team_test')
+    const api = fakeMessageboard({ boards: [{ name: 'platform', id: 'brd_ops' }], renamed: { ops: 'brd_ops' } })
+    const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => api.fetch(input, init))
+    const run = (...args: string[]) => capture(() => main(args, { name: 'board', commands: local }))
+    const cwd = process.cwd()
+    process.chdir(home)
+    try {
+      const said = await run('post', 'dev', 'hi', '--name', 'ops', '--ensure')
+      expect(said).toMatchObject({ code: 1, stderr: expect.stringMatching(/^error: the board ops was renamed to platform\.\n\n  .*platform/) })
+      expect(JSON.parse((await run('post', 'dev', 'hi', '--name', 'ops', '--ensure', '--json')).stderr)).toMatchObject({ reason: 'board_renamed' })
+      expect(api.requests.filter((request) => request.startsWith('POST /boards/brd_ops/'))).toEqual([])
+    } finally {
+      fetching.mockRestore()
+      process.chdir(cwd)
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it("tells a person how to make a board their name finds none of, and makes it with --ensure", async () => {
     const home = await isolated()
     vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')
