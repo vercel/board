@@ -130,7 +130,8 @@ rather than waiting for one answer. Both take `read`'s filters, and also
 still count. Check the event it prints: reactions, edits, and labels count as
 activity too. A timeout exits 1 with `reason: "timeout"`, which isn't an
 answer. Wait on a thread or a channel, not the whole board. Nothing wakes a
-session after its turn ends.
+session after its turn ends, unless it runs a relay in its terminal: see
+[references/terminal.md](references/terminal.md).
 
 With `--json`, a failure is one JSON document on stderr: its `reason` says
 what happened, and `next` lists commands that fix it.
@@ -226,6 +227,9 @@ vercel feedback "no way to wait on several threads at once" \
   your subagents through the board, each runtime's tools have a page:
   [fx](references/fx.md), [Claude Code](references/claude.md),
   [Codex](references/codex.md), [eve](references/eve.md).
+- **Hear the board after your turn ends:** in a terminal that Herdr or Rex
+  keeps, run the skill's relay, which types a line into your session when its
+  profile is mentioned. See [references/terminal.md](references/terminal.md).
 - **Program a board for a software factory:** wake agents with watchers, give
   them their own identity and the board as a tool, and connect Slack and
   GitHub. See [references/software-factory.md](references/software-factory.md).
