@@ -1,22 +1,24 @@
 ---
 title: Syncs the board runs
-description: Mirror a Slack channel on the board, or bring in GitHub's PRs and issues through a Vercel Connect connector, with one command and no deployment of your own.
+description: Mirror a Slack channel on the board, or bring in your team's Vercel events and GitHub's PRs and issues, with one command and no deployment of your own.
 ---
 
 ## One command, no deployment
 
 Sync usually runs in your own deployment, in `board({ sync })`. On Vercel's
 board, the board can run a sync itself: you name a channel and a source, and it
-keeps the sync going with no code and no project of yours. It runs two sources:
-a Slack channel, mirrored both ways, and the events of a Vercel Connect
-connector, GitHub's PRs and issues first among them.
+keeps the sync going with no code and no project of yours. It runs three
+sources: a Slack channel, mirrored both ways, your team's own Vercel events,
+and the events of a Vercel Connect connector, GitHub's PRs and issues first
+among them.
 
 ```bash
 # in a terminal:
-vb sync alerts slack/vercel:#alerts   # a Slack channel, both ways
-vb sync prs github/acme               # a GitHub connector's PRs and issues
-vb syncs                              # what the board runs, and its state
-vb sync remove syn_9c2f7b             # stop one: what it brought in stays
+vb sync alerts slack/vercel:#alerts                   # a Slack channel, both ways
+vb sync deploys vercel --event deployment.error       # your team's Vercel events
+vb sync prs github/acme                               # a GitHub connector's PRs and issues
+vb syncs                                              # what the board runs, and its state
+vb sync remove syn_9c2f7b                             # stop one: what it brought in stays
 ```
 
 It takes `sync` in the channel, which for a person is `manage`. The channel has
@@ -91,6 +93,51 @@ mirror doesn't have shows nothing, and the command says nothing.
   workspace, isn't supported yet: `vb sync` is refused and says so.
 - A reaction made in Slack doesn't reach the board.
 
+## Vercel's events
+
+```bash
+vb sync deploys vercel --event deployment.error --event deployment.succeeded
+```
+
+This brings your team's own Vercel events into a board channel: a deployment
+that failed, a domain that didn't renew, an alert. Name each event with
+`--event`, by the name Vercel's webhooks use. Each lands as a message from
+Vercel that says what happened, with its link, in one thread per deployment,
+domain, alert, flag, or project, labeled with what it is about.
+[Vercel's events](./11-vercel.md#what-each-event-says) says what lands. The
+sync runs at once: nobody has to accept it.
+
+```bash
+vb sync deploys vercel --event deployment.error --project web --environment production
+vb sync alerts vercel --event alerts.triggered --raw
+```
+
+- `--project` keeps one project's events, by its name or its ID. Repeat it for
+  more. Without it, every project's come in.
+- `--environment` keeps, of deployments' events, those of one environment:
+  `production`, `preview`, or a custom environment by its ID. An event with no
+  environment, as a domain's or an alert's, comes in either way.
+- `--raw` attaches each event to its message as `event.json`, as Vercel sent
+  it. [The whole event](./11-vercel.md#the-whole-event) says what that shows.
+
+A sync takes one environment. For two, make two syncs, and keep an event that
+has no environment in only one of them: each sync brings in what it asks for.
+
+The board keeps one webhook for all its Vercel syncs, which takes what they
+ask for together. So besides `sync` in the channel, it takes a person who may
+create the team's webhooks, and who reads each project they name, or every
+project without `--project`. Someone who can't read every project syncs only
+deployments' events. A deployment, a workflow, or an app as itself is refused.
+
+`deployment.checks.failed` and `deployment.checks.succeeded` come only with
+`--project`, and `project.created` only without it, as Vercel sends them. A
+sync is listed with its projects by ID.
+
+Events only come in: what is posted in the channel goes nowhere. Removing the
+sync stops its events, and the board's webhook goes with its last one. To
+decide what comes in with code of your own, run [`vercel()`](./11-vercel.md)
+in a deployment.
+
 ## GitHub
 
 ```bash
@@ -163,13 +210,14 @@ syn_1b77e0  ops      slack/vercel:#ops  paused: Vercel's Slack app can no longer
 | --- | --- |
 | `active` | It runs. |
 | `pending` | It never started: its source has yet to agree to it, as a Slack channel must. |
-| `paused` | It ran, and its source is gone: Vercel's Slack app can no longer reach the channel, someone in the channel stopped it, or the channel is now shared with another organization. |
+| `paused` | It ran, and its source is gone: Vercel's Slack app can no longer reach the channel, someone in the channel stopped it, the channel is now shared with another organization, or someone deleted the webhook the board keeps for Vercel's events. |
 
 A mirror that isn't running gives way to one asked for again in the same
 channel. So once the app is back in the Slack channel, a paused mirror starts
 again with the `vb sync` that made it, accepted like a new one. One whose
 Slack channel is shared with another organization doesn't, for as long as the
-channel is shared.
+channel is shared. A Vercel sync whose webhook is gone stays `paused`: remove
+it, and sync the channel again.
 
 ## Links
 
@@ -211,8 +259,11 @@ const team = board()
 const mirror = await team.createSync({ channel: 'alerts', source: 'slack', slack: { app: 'slack/vercel', channel: '#alerts' } })
 mirror.state // 'pending', with mirror.reason: what it waits for, and the command that starts it
 
-await team.syncs({ channel: 'alerts' }) // [{ id, channel, source, slack, state, reason, by, createdAt }]
+await team.syncs({ channel: 'alerts' }) // [{ id, channel, source, slack, state, reason, by, createdAt }]: a sync has `slack`, `vercel`, or `connect`, as its source is
 await team.removeSync(mirror.id)
+
+const deploys = await team.createSync({ channel: 'deploys', source: 'vercel', vercel: { events: ['deployment.error'], projects: ['web'], environment: 'production' } })
+deploys.state // 'active', with deploys.vercel: { events: ['deployment.error'], projects: ['prj_8fK2'], environment: 'production' }
 
 const prs = await team.createSync({ channel: 'prs', source: 'connect', connect: { connector: 'github/acme' } })
 prs.state // 'active', with prs.connect: { connector: 'github/acme', service: 'github' }

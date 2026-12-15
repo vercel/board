@@ -66,6 +66,7 @@ type ManagedSync = {
   channelId: string
   source: string
   slack?: { app: string; workspaceId: string; channelId: string; name?: string }
+  vercel?: { events: string[]; projectIds?: string[]; environment?: string; raw?: true }
   connect?: { id: string; connector: string; service: string; raw?: true }
   state: 'pending' | 'active' | 'paused'
   reason?: string
@@ -328,6 +329,8 @@ const REPOSITORIES: Record<string, string> = { 'acme/web': '700001', 'acme/api':
 const CONNECTORS: Record<string, Connector> = { scl_jira1: { uid: 'jira/acme', service: 'jira' } }
 /** The services Vercel's API has a default for: what their events land as without `raw`. */
 const CONNECT_DEFAULTS = new Set(['github', 'jira', 'linear'])
+/** Some of the events Vercel's API takes for a `vercel` sync: the ones a team's webhook can ask for. */
+const VERCEL_EVENTS = new Set(['deployment.created', 'deployment.error', 'deployment.succeeded', 'deployment.promoted', 'domain.renewal.failed', 'alerts.triggered', 'project.removed'])
 /** Apps installed on the team, by client ID, with their slugs. */
 const APPS: Record<string, string> = { oac_1: 'ship', oac_2: 'deploy' }
 
@@ -2274,8 +2277,8 @@ function fakeBoard(shared: Shared, boardId: string) {
   }
 
   /**
-   * The syncs Vercel's API runs itself, made by whoever may `sync` in the board's channel: a Slack channel's mirror, and
-   * the events of one of the team's Vercel Connect connectors.
+   * The syncs Vercel's API runs itself, made by whoever may `sync` in the board's channel: a Slack channel's mirror, the
+   * team's own Vercel events, and the events of one of the team's Vercel Connect connectors.
    */
   function syncsRoute(method: string, rest: string, actor: Actor, body: Record<string, any>, url: URL): unknown {
     let found: RegExpExecArray | null
@@ -2299,6 +2302,34 @@ function fakeBoard(shared: Shared, boardId: string) {
           channelId: body.channelId,
           source: 'connect',
           connect: { id: connectorId, connector: connector.uid, service: connector.service, ...(raw ? { raw: true as const } : {}) },
+          state: 'active',
+          createdBy: actor.id,
+          createdAt: now(),
+        }
+        managedSyncs.set(sync.id, sync)
+        managedSyncOperations.set(`${actor.id}|${body.operationId}`, sync.id)
+        return { sync }
+      }
+      if (body.source === 'vercel' && body.vercel) {
+        // The events by the names Vercel's webhooks use, and the projects each by its name or its ID: the sync says them by ID.
+        const events = [...new Set(body.vercel.events as string[])]
+        const unknown = events.filter((name) => !VERCEL_EVENTS.has(name))
+        if (unknown.length)
+          throw new Refused(400, 'invalid_events', `A sync can't bring in ${unknown.join(', ')}: Vercel has no such event for a team's webhook. \`GET /v1/webhooks/events\` lists them.`)
+        const named = body.vercel.projects as string[] | undefined
+        const found = named?.map((nameOrId) => Object.entries(shared.directory.projects).find(([id, name]) => id === nameOrId || name === nameOrId)?.[0])
+        const missing = named?.filter((_, at) => found![at] === undefined) ?? []
+        if (missing.length) throw new Refused(400, 'invalid_projects', `This team has no project ${missing.join(', ')}.`)
+        const sync: ManagedSync = {
+          id: `syn_${randomUUID().replaceAll('-', '').slice(0, 24)}`,
+          channelId: body.channelId,
+          source: 'vercel',
+          vercel: {
+            events,
+            ...(found ? { projectIds: [...new Set(found as string[])] } : {}),
+            ...(body.vercel.environment !== undefined ? { environment: String(body.vercel.environment) } : {}),
+            ...(body.vercel.raw === true ? { raw: true as const } : {}),
+          },
           state: 'active',
           createdBy: actor.id,
           createdAt: now(),

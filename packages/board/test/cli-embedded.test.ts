@@ -544,6 +544,71 @@ describe('the embedded CLI', () => {
     }
   })
 
+  it("syncs a channel with the team's Vercel events: the ones --event names, of the projects and the environment it names, or of every one", async () => {
+    const home = await isolated()
+    vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')
+    const api = fakeMessageboard({ slug: 'acme' })
+    const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => api.fetch(input, init))
+    const cwd = process.cwd()
+    process.chdir(home)
+    try {
+      const app = createApp({ appName: 'vercel board' })
+      const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
+      const syncsMade = () => api.requests.filter((request) => request.startsWith('POST ') && request.includes('/syncs')).length
+      expect((await run('channels', 'create', 'deploys')).code).toBe(0)
+      // It runs at once, and its row says it as the command did: a project by its ID, whichever way it was named.
+      const made = await run('sync', 'deploys', 'vercel', '--event', 'deployment.error', '--event', 'deployment.succeeded', '-p', 'web', '-e', 'production')
+      const [, id] = /^syncing (syn_\w+)  deploys  vercel --event deployment\.error --event deployment\.succeeded --project prj_web --environment production\n$/.exec(made.stdout) ?? []
+      expect([made.code, made.stderr, typeof id]).toEqual([0, '', 'string'])
+      expect(api.managedSyncs.get(id!)).toMatchObject({
+        source: 'vercel',
+        vercel: { events: ['deployment.error', 'deployment.succeeded'], projectIds: ['prj_web'], environment: 'production' },
+        state: 'active',
+      })
+      // With only its events it is every project's and every environment's, and --raw attaches each event.
+      const every = JSON.parse((await run('sync', 'deploys', 'vercel', '--event', 'alerts.triggered', '--raw', '--json')).stdout)
+      expect(every).toMatchObject({ outcome: 'synced', sync: { channel: 'deploys', source: 'vercel', vercel: { events: ['alerts.triggered'], raw: true }, state: 'active' } })
+      expect(every.sync.vercel).toStrictEqual({ events: ['alerts.triggered'], raw: true })
+      expect((await run('syncs', 'deploys')).stdout).toBe(
+        `${id}  deploys  vercel --event deployment.error --event deployment.succeeded --project prj_web --environment production\n${every.sync.id}  deploys  vercel --event alerts.triggered --raw\n`,
+      )
+      // What the board refuses is its refusal, in its words: an event Vercel has none of, a project the team has none of.
+      const before = syncsMade()
+      const noEvent = await run('sync', 'deploys', 'vercel', '--event', 'deployment.exploded')
+      expect([noEvent.code, noEvent.stdout]).toEqual([2, ''])
+      expect(noEvent.stderr).toContain("Can't sync deploys with vercel.")
+      expect(noEvent.stderr).toContain("A sync can't bring in deployment.exploded")
+      const noProject = await run('sync', 'deploys', 'vercel', '--event', 'deployment.error', '--project', 'nope')
+      expect([noProject.code, noProject.stdout]).toEqual([2, ''])
+      expect(noProject.stderr).toContain('This team has no project nope.')
+      expect(JSON.parse((await run('sync', 'deploys', 'vercel', '--event', 'deployment.error', '--project', 'nope', '--json')).stderr)).toMatchObject({ reason: 'invalid_projects' })
+      expect(syncsMade()).toBe(before + 3)
+      expect(api.managedSyncs.size).toBe(2)
+      // With no event there is nothing to bring in, which is said before anything is asked of the board.
+      const none = await run('sync', 'deploys', 'vercel', '--project', 'web')
+      expect([none.code, none.stdout]).toEqual([2, ''])
+      expect(none.stderr).toContain('Missing the events to bring in')
+      expect(none.stderr).toContain('  vercel board sync deploys vercel --event deployment.error')
+      // Each option is one source's, and none is dropped in silence.
+      const workspace = await run('sync', 'deploys', 'vercel', '--event', 'deployment.error', '--workspace', 'acme-corp')
+      expect([workspace.code, workspace.stdout]).toEqual([2, ''])
+      expect(workspace.stderr).toContain('--workspace is for a Slack channel')
+      for (const [source, option, value] of [['slack/vercel:#deploys', '--event', 'deployment.error'], ['jira/acme', '--project', 'web'], ['slack/vercel:#deploys', '--environment', 'production']] as const) {
+        const stray = await run('sync', 'deploys', source, option, value)
+        expect([stray.code, stray.stdout]).toEqual([2, ''])
+        expect(stray.stderr).toContain(`${option} is for Vercel's events`)
+      }
+      expect(syncsMade()).toBe(before + 3)
+      // Removing it says what it was.
+      const removed = await run('sync', 'remove', every.sync.id)
+      expect([removed.code, removed.stdout]).toEqual([0, `removed ${every.sync.id}  deploys  vercel --event alerts.triggered --raw\n`])
+    } finally {
+      fetching.mockRestore()
+      process.chdir(cwd)
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('makes no sync from a source no board runs, and says which it does', async () => {
     const home = await isolated()
     vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')
@@ -554,11 +619,10 @@ describe('the embedded CLI', () => {
     try {
       const app = createApp({ appName: 'vercel board' })
       const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
-      // Vercel's own events among them: a deployment's own vercel() brings those in.
-      for (const source of ['vercel', 'datadog']) {
+      for (const source of ['datadog', 'vercel:deployments']) {
         const refused = await run('sync', 'deploys', source)
         expect([refused.code, refused.stdout]).toEqual([2, ''])
-        expect(refused.stderr).toContain(`${source} isn't something a board syncs a channel with: slack/vercel:#channel`)
+        expect(refused.stderr).toContain(`${source} isn't something a board syncs a channel with: slack/vercel:#channel, vercel with its --event, or a connector`)
       }
       expect((await run('syncs')).stdout).toBe('no syncs\n')
       expect(api.requests.filter((request) => request.startsWith('POST ') && request.includes('/syncs'))).toEqual([])

@@ -197,6 +197,14 @@ const task = (description = "a task's ID, as tasks shows it (#812)"): CliArgumen
 
 /** `--claim` on a task: a flag there, where a grant's `--claim` takes a value. Its command's own definition is what the parser reads. */
 const claimNow: CliOption = { name: 'claim', type: 'boolean', description: 'claim it in the same write' }
+/** `sync`'s own: one environment, where a grant's `--environment` takes several. */
+const syncEnvironment: CliOption = {
+  name: 'environment',
+  type: 'string',
+  short: 'e',
+  value: 'environment',
+  description: "of Vercel's deployments, only this environment's: production, preview, or a custom one's ID (default: every environment's)",
+}
 
 /** What `--after` means on a reply: a precondition, where on a read it's a position. */
 const AFTER = "a reply only while this is the thread's newest message"
@@ -626,13 +634,20 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         name: 'source',
         required: false,
         description:
-          "what the board syncs the channel with (on Vercel's board): slack/vercel:#channel, a Slack channel through Vercel's Slack app; or jira/acme, the events of a Vercel Connect connector",
+          "what the board syncs the channel with (on Vercel's board): slack/vercel:#channel, a Slack channel through Vercel's Slack app; vercel, the team's own Vercel events; or jira/acme, the events of a Vercel Connect connector",
       },
     ],
-    options: [option('workspace'), option('raw')],
+    options: [
+      option('workspace'),
+      option('event', "one of Vercel's events to bring in, as its webhooks name it, e.g. deployment.error"),
+      option('project', "of Vercel's events, only this project's (default: every project's)"),
+      syncEnvironment,
+      option('raw', "attach each of a connector's events or Vercel's to its message, as event.json"),
+    ],
     examples: [
       { name: 'list where a thread is synced', value: 'sync 812' },
       { name: 'mirror a Slack channel both ways, once someone there agrees', value: 'sync alerts slack/vercel:#alerts' },
+      { name: "bring in a project's deployments that fail in production", value: 'sync deploys vercel --event deployment.error --project web --environment production' },
       { name: "bring a connector's events in, each attached to its message", value: 'sync issues jira/acme --raw' },
     ],
     runsWithoutSubcommand: true,

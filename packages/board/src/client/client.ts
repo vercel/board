@@ -914,7 +914,10 @@ export function createBoardClient(options: ClientOptions) {
      * Has the board itself sync a channel with a source, with no deployment of yours. A Slack
      * channel, both ways, through Vercel's Slack app: `{ channel: 'alerts', source: 'slack', slack:
      * { app: 'slack/vercel', channel: '#alerts' } }`, whose `state` is `pending` until someone in
-     * that channel agrees.
+     * that channel agrees. The team's own Vercel events: `{ channel: 'deploys', source: 'vercel',
+     * vercel: { events: ['deployment.error'], projects: ['web'], environment: 'production' } }`.
+     * A Vercel Connect connector's events: `{ channel: 'issues', source: 'connect', connect: {
+     * connector: 'jira/acme' } }`.
      * Only Vercel's board runs one.
      */
     createSync: async (input: ManagedSyncInput) => (await call<{ sync: ManagedSyncView }>('POST', '/syncs', { body: input })).sync,

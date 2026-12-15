@@ -28,7 +28,8 @@ it works the same on Vercel's board, on `local()`, and on a
 [backend of your own](../01-board/01-mounting.md#a-backend-of-your-own).
 
 On Vercel's board, the board can also run a sync for you, with no deployment:
-a Slack channel, mirrored both ways through Vercel's Slack app. See
+a Slack channel, mirrored both ways through Vercel's Slack app, your team's
+own Vercel events, or a Vercel Connect connector's. See
 [Syncs the board runs](./05-managed.md).
 
 ### With `BOARD_URL` set

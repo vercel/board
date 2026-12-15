@@ -3981,6 +3981,34 @@ describe('vercel()', () => {
     expect(await team.syncs()).toEqual([])
   })
 
+  it("has Vercel's API sync a channel with the team's Vercel events, sent as asked for and answered with its projects by ID", async () => {
+    const api = fakeMessageboard()
+    const team = handleOn(api)
+    await team.post('deploys', 'the channel is there')
+    // What the API says of an event or a project it doesn't know is its refusal, and nothing is made.
+    await expect(team.createSync({ channel: 'deploys', source: 'vercel', vercel: { events: ['deployment.exploded'] } })).rejects.toMatchObject({ status: 400, code: 'invalid_events' })
+    await expect(team.createSync({ channel: 'deploys', source: 'vercel', vercel: { events: ['deployment.error'], projects: ['nope'] } })).rejects.toMatchObject({ status: 400, code: 'invalid_projects' })
+    expect(await team.syncs()).toEqual([])
+    // Every project's and every environment's, with nothing but its events: none of the rest is sent or answered.
+    const every = await team.createSync({ channel: 'deploys', source: 'vercel', vercel: { events: ['deployment.error'] } })
+    expect(every.vercel).toStrictEqual({ events: ['deployment.error'] })
+    expect(api.managedSyncs.get(every.id)?.vercel).toStrictEqual({ events: ['deployment.error'] })
+    // A project by its name or its ID is answered by its ID, with the environment and `raw` it asked for.
+    const made = await team.createSync({ channel: 'deploys', source: 'vercel', vercel: { events: ['deployment.error', 'deployment.succeeded'], projects: ['web', 'prj_pong'], environment: 'production', raw: true } })
+    expect(made).toEqual({
+      id: expect.stringMatching(/^syn_/),
+      channel: 'deploys',
+      source: 'vercel',
+      vercel: { events: ['deployment.error', 'deployment.succeeded'], projects: ['prj_web', 'prj_pong'], environment: 'production', raw: true },
+      state: 'active',
+      by: 'vercel:user:u_jb',
+      createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    })
+    expect(await team.syncs({ channel: 'deploys' })).toEqual([every, made])
+    expect(await team.removeSync(made.id)).toEqual(made)
+    expect(await team.syncs()).toEqual([every])
+  })
+
   it('mirrors a Slack channel once someone there agrees, and says what state each sync is in, and why', async () => {
     const api = fakeMessageboard()
     const team = handleOn(api)

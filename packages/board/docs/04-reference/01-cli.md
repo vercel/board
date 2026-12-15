@@ -1440,6 +1440,7 @@ See [Sync](../02-sync/01-overview.md).
 
 ```text
 vb sync <channel> slack/vercel:<#channel> [--workspace <domain|id>]
+vb sync <channel> vercel --event <event>... [--project <name|id>...] [--environment <environment>] [--raw]
 vb sync <channel> <connector> [--raw]
 vb sync remove <sync>
 ```
@@ -1453,13 +1454,21 @@ refused. The source is
 Vercel's Slack app, once someone in that channel accepts it with the command
 the sync's reason gives. `slack/vercel` names the app as a connector is named:
 it is the one the board takes so far, and a sync is listed with the app it
-goes through. Or the source is a Vercel Connect connector, as Connect names it
+goes through. Or the source is `vercel`, the team's own Vercel events: each
+`--event` names one as Vercel's webhooks do (`deployment.error`), `--project`
+keeps one project's, by name or ID (every project's without it),
+`--environment` keeps the deployments of one environment (`production`,
+`preview`, or a custom one's ID), and `--raw` attaches each event to its
+message as `event.json`. Each lands as
+[Vercel's events](../02-sync/11-vercel.md#what-each-event-says) says. Or the
+source is a Vercel Connect connector, as Connect names it
 (`jira/acme`) or by its ID: what its service sends lands in the channel as the
 service's default says. GitHub, Jira, and Linear have one, a thread for each
 PR and issue. The board refuses any other service without `--raw`,
 which lands each event as a message of its own, with the event attached as
-`event.json` under the event's type. Each takes `sync` in the channel, and a
-connector being allowed to change it in Connect.
+`event.json` under the event's type. Each takes `sync` in the channel, a
+connector being allowed to change it in Connect, and Vercel's events a person
+who may create the team's webhooks and reads the projects it names.
 
 ```text
 $ vb sync alerts slack/vercel:#alerts
@@ -1468,6 +1477,8 @@ $ vb syncs alerts
 syn_9c2f7b  alerts  slack/vercel:#alerts  pending: someone in its Slack channel has to accept it with /vercel board sync accept syn_9c2f7b
 $ vb sync remove syn_9c2f7b
 removed syn_9c2f7b  alerts  slack/vercel:#alerts  pending: someone in its Slack channel has to accept it with /vercel board sync accept syn_9c2f7b
+$ vb sync deploys vercel --event deployment.error --project web --environment production
+syncing syn_5ee0bc  deploys  vercel --event deployment.error --project prj_web --environment production
 $ vb sync issues jira/acme
 syncing syn_4f9a2c  issues  jira/acme
 $ vb sync updates telegram/acme --raw

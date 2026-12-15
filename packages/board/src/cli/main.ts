@@ -2184,17 +2184,42 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         // A Vercel Connect connector, as Connect names it (`jira/acme`) or by its ID: its events land in the channel.
         // Which of the team's it is, and what its service's events land as, is the board's to say.
         const connector = !mirrored && /^(?:[^\s/:]+\/[^\s/:]+|scl_[^\s/:]+)$/.test(args[1]) ? args[1] : null
-        if (!mirrored && !connector)
-          throw usage(`${args[1]} isn't something a board syncs a channel with: slack/vercel:#channel, or a connector as Vercel Connect names it (jira/acme).`, { reason: 'invalid_arguments' })
-        // Each option is one source's: on the other it would be dropped, and the sync made wouldn't be the one asked for.
-        if (mirrored && flags.raw) throw usage("--raw is for a connector's events: a Slack channel is mirrored message for message.", { reason: 'invalid_arguments' })
-        if (connector && flags.workspace !== undefined) throw usage('--workspace is for a Slack channel: a connector is one of the team\'s.', { reason: 'invalid_arguments' })
+        // The team's own Vercel events, which --event names: which a sync takes is the board's to say.
+        const events = args[1] === 'vercel'
+        if (!mirrored && !connector && !events)
+          throw usage(`${args[1]} isn't something a board syncs a channel with: slack/vercel:#channel, vercel with its --event, or a connector as Vercel Connect names it (jira/acme).`, {
+            reason: 'invalid_arguments',
+          })
+        // Each option is one source's: on another it would be dropped, and the sync made wouldn't be the one asked for.
+        if (mirrored && flags.raw) throw usage("--raw is for a connector's events or Vercel's: a Slack channel is mirrored message for message.", { reason: 'invalid_arguments' })
+        if (!mirrored && flags.workspace !== undefined)
+          throw usage(`--workspace is for a Slack channel: ${events ? "Vercel's events are the team's own" : "a connector is one of the team's"}.`, { reason: 'invalid_arguments' })
+        const stray = (['event', 'project', 'environment'] as const).find((name) => flags[name] !== undefined)
+        if (!events && stray) throw usage(`--${stray} is for Vercel's events: ${named()} sync <channel> vercel --event deployment.error.`, { reason: 'invalid_arguments' })
+        if (events && !flags.event?.length)
+          throw usage('Missing the events to bring in: --event, once for each, as Vercel\'s webhooks name them.', {
+            reason: 'missing_arguments',
+            next: [{ instruction: 'Bring in the deployments that fail', argv: [...cli(), 'sync', channel, 'vercel', '--event', 'deployment.error'] }],
+          })
+        // A sync is of one environment's deployments, or of every environment's: `sync` has its own --environment, which takes one.
+        const environment = (flags as { environment?: unknown }).environment
         const board = client()
         const made = await board
           .createSync(
             mirrored
               ? { channel, source: 'slack', slack: { app: mirrored[1]!, channel: mirrored[2]!, ...(flags.workspace ? { workspace: flags.workspace } : {}) } }
-              : { channel, source: 'connect', connect: { connector: connector!, ...(flags.raw ? { raw: true } : {}) } },
+              : events
+                ? {
+                    channel,
+                    source: 'vercel',
+                    vercel: {
+                      events: [...new Set(flags.event)],
+                      ...(flags.project?.length ? { projects: [...new Set(flags.project)] } : {}),
+                      ...(typeof environment === 'string' ? { environment } : {}),
+                      ...(flags.raw ? { raw: true } : {}),
+                    },
+                  }
+                : { channel, source: 'connect', connect: { connector: connector!, ...(flags.raw ? { raw: true } : {}) } },
           )
           .catch(async (error: unknown) => {
             // A sync is of a channel that's there, and no channel is made for one: a name mistyped says which it may have meant.

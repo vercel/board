@@ -251,10 +251,10 @@ export const SchedulesQuery = z.object({
 
 /**
  * The sources a board that runs syncs itself brings in: `slack`, a Slack channel mirrored both
- * ways through Vercel's Slack app, and `connect`, the events of one of the team's Vercel Connect
- * connectors.
+ * ways through Vercel's Slack app, `vercel`, the team's own Vercel events, and `connect`, the
+ * events of one of the team's Vercel Connect connectors.
  */
-export const MANAGED_SYNC_SOURCES = ['slack', 'connect'] as const
+export const MANAGED_SYNC_SOURCES = ['slack', 'vercel', 'connect'] as const
 
 /**
  * A sync the board runs itself: one source into one channel, with no deployment of yours.
@@ -263,6 +263,13 @@ export const MANAGED_SYNC_SOURCES = ['slack', 'connect'] as const
  * with the `app` as a connector is named (`slack/vercel` is Vercel's Slack app, the one the board
  * takes so far), the `channel`'s name or ID, and the `workspace`'s domain or ID for a team with
  * more than one. It is `pending` until someone in that channel agrees.
+ *
+ * A `vercel` sync names the Vercel events it brings in, by the names Vercel's webhooks use
+ * (`deployment.error`): `vercel`, with its `events`, the `projects` they are about, each by its
+ * name or its ID (every project's without it), the `environment` its deployments go to
+ * (`production`, `preview`, or a custom environment's ID; every environment's without it), and
+ * `raw` to attach each event to its message as `event.json`. Which events a sync takes, and how
+ * many, is the board's to say.
  *
  * A `connect` sync names the `connector` whose events land in the channel, as Vercel Connect names
  * it (`jira/acme`) or by its ID. A service the board has a default for lands each event as that
@@ -279,6 +286,15 @@ export const ManagedSyncBody = z
         app: z.string().max(100).regex(/^slack\/[^\s/:]+$/, 'name the Slack app as a connector is named: slack/vercel'),
         channel: z.string().min(1).max(100),
         workspace: z.string().min(1).max(100).optional(),
+      })
+      .strict()
+      .optional(),
+    vercel: z
+      .object({
+        events: z.array(z.string().min(1).max(100)).min(1),
+        projects: z.array(z.string().min(1).max(100)).min(1).optional(),
+        environment: z.string().min(1).max(100).optional(),
+        raw: z.boolean().optional(),
       })
       .strict()
       .optional(),
@@ -967,6 +983,12 @@ export type ManagedSyncView = {
    * sync was made: a rename in Slack leaves it behind.
    */
   slack?: { app: string; workspace: string; channel: string; name?: string }
+  /**
+   * The Vercel events a `vercel` sync brings in, the projects they are about, by ID (every
+   * project's without it), the environment its deployments go to (every environment's without
+   * it), and `raw` when each event is attached to its message.
+   */
+  vercel?: { events: string[]; projects?: string[]; environment?: string; raw?: true }
   /**
    * The connector a `connect` sync brings events in from, as Vercel Connect names it
    * (`jira/acme`), the service it connects, and `raw` when each event is attached to its message.

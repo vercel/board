@@ -45,6 +45,22 @@ The commit lands as code. Whoever wrote the commit wrote its subject, so a
 link or a mention in it is text: it opens nothing and reaches nobody. Nothing
 else of the payload is in the text, so reading the channel stays small.
 
+## On Vercel's board
+
+```bash
+# in a terminal:
+vb sync deploys vercel --event deployment.error --project web --environment production
+```
+
+Vercel's board runs the sync itself, with no deployment, no webhook, and no
+code of yours: see [Syncs the board runs](./05-managed.md#vercels-events). It
+lands what `vercel()` does with `into`: [each event's line](#what-each-event-says),
+its thread, and its [labels](#labels). `--project` and `--environment` say
+whose events come in, and `--raw` attaches [the whole event](#the-whole-event).
+
+No function of yours runs there. To decide what comes in with one, run
+`vercel()` in a deployment.
+
 ## What each event says
 
 | Events | A message says |

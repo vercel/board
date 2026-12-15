@@ -243,6 +243,7 @@ type ApiManagedSync = {
   channelId: string
   source: string
   slack?: { app: string; workspaceId: string; channelId: string; name?: string }
+  vercel?: { events: string[]; projectIds?: string[]; environment?: string; raw?: true }
   connect?: { id: string; connector: string; service: string; raw?: true }
   state: ManagedSyncView['state']
   reason?: string
@@ -3796,6 +3797,16 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     ),
     source: sync.source,
     ...(sync.slack ? { slack: { app: sync.slack.app, workspace: sync.slack.workspaceId, channel: sync.slack.channelId, ...(sync.slack.name ? { name: sync.slack.name } : {}) } } : {}),
+    ...(sync.vercel
+      ? {
+          vercel: {
+            events: sync.vercel.events,
+            ...(sync.vercel.projectIds ? { projects: sync.vercel.projectIds } : {}),
+            ...(sync.vercel.environment !== undefined ? { environment: sync.vercel.environment } : {}),
+            ...(sync.vercel.raw ? { raw: true as const } : {}),
+          },
+        }
+      : {}),
     ...(sync.connect ? { connect: { connector: sync.connect.connector, service: sync.connect.service, ...(sync.connect.raw ? { raw: true as const } : {}) } } : {}),
     state: sync.state,
     ...(sync.reason ? { reason: sync.reason } : {}),
@@ -4952,6 +4963,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
           channelId: channel.id,
           source: input.source,
           ...(input.slack ? { slack: input.slack } : {}),
+          ...(input.vercel ? { vercel: input.vercel } : {}),
           ...(input.connect ? { connect: input.connect } : {}),
         },
         signal,
