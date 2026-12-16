@@ -1,6 +1,6 @@
 import { routes, type Discovery, type EventsPage } from '../api/routes.ts'
 import type { Method, Protocol } from '../api/protocol.ts'
-import { BoardError, createBoardClient, refusalCode, type BoardClient, type ProfileOption } from '../client/client.ts'
+import { apiPathHint, BoardError, createBoardClient, refusalCode, type BoardClient, type ProfileOption } from '../client/client.ts'
 import { DERIVED_ID, keyId } from '../client/ids.ts'
 import { ATTACHMENT_BYTES_MAX, type Attachment } from '../contract/schemas.ts'
 import { type Backend, type BoardBinding, type Caller, type ProtocolMethods, type SelfCaller } from './backend.ts'
@@ -100,6 +100,9 @@ export function createHttp(url: string | undefined, options: HttpOptions, enviro
   if (url !== undefined && !/^https?:\/\/[^/]/.test(url)) throw new Error(`http: ${url} isn't a URL: pass the board's, like https://board.example.com/api/board`)
   if (url === undefined && !environment) throw new Error("http: pass the board's URL: outside Node there's no environment to find it in")
   const remote = (url ?? environment!.url()).replace(/\/+$/, '')
+  /** The remote answered `status` where a board's discovery or route would be: no board is there. */
+  const noBoard = (status: number) =>
+    new HttpError(status >= 400 ? status : 502, 'no_board', `There's no board at ${remote}: it answered ${status}.`, { origin: 'handle', ...apiPathHint(remote, status) })
   const doFetch: typeof fetch = options.fetch ?? environment?.fetch(remote) ?? ((input, init) => globalThis.fetch(input, init))
   let binding: BoardBinding | null = null
   /** This board's watchers, compiled: they run here, as tails of the board it uses. */
@@ -160,8 +163,7 @@ export function createHttp(url: string | undefined, options: HttpOptions, enviro
   const discovery = () =>
     (discovered ??= doFetch(remote).then(async (response) => {
       // This handle's own finding about the URL it was given, not the remote's words.
-      if (!response.ok)
-        throw new HttpError(response.status >= 400 ? response.status : 502, 'no_board', `There's no board at ${remote}: it answered ${response.status}.`, { origin: 'handle' })
+      if (!response.ok) throw noBoard(response.status)
       return (await response.json()) as Discovery
     }, rethrow)).catch((error: unknown) => {
       discovered = null
@@ -224,6 +226,8 @@ export function createHttp(url: string | undefined, options: HttpOptions, enviro
     } catch (error) {
       if (error instanceof HttpError) throw error
     }
+    // A board says its 404s in its own words: one without is a page, so no board is at the URL.
+    if (response.status === 404) throw noBoard(404)
     throw new HttpError(502, 'remote_error', `${remote} answered ${response.status}`)
   }
 
