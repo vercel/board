@@ -110,6 +110,15 @@ describe('what a grant lets in', () => {
     expect((await front('GET', '/me')).body.can).toEqual({ 'feedback/': ['post'] })
   })
 
+  it("lets in another project's production and previews from g2 on a new board, but not its development tokens", async () => {
+    const { fetch } = testBoard()
+    for (const environment of ['production', 'preview']) {
+      expect((await caller(fetch, await deploymentToken('marketing', 'prj_marketing', environment))('POST', '/messages', { channel: 'dev', text: environment })).status).toBe(201)
+    }
+    const development = caller(fetch, await deploymentToken('marketing', 'prj_marketing', 'development'))
+    expect((await development('POST', '/messages', { channel: 'dev', text: 'from vercel env run' })).status).toBe(403)
+  })
+
   it('says which grant would let in a token none matches', async () => {
     const { fetch } = await granting(
       { principals: [{ kind: 'github', repository: 'other/repo' }], can: { '*': 'all' } },

@@ -36,8 +36,9 @@ export type AccessState = {
 
 /**
  * The grants a board starts with, as a team's board in Vercel's API does: g1, every person may do
- * everything (no team roles cap it here), g2, every project on the board's team, in every
- * environment, reads, posts, reacts, labels, and syncs everywhere, and g3, every app on the team,
+ * everything (no team roles cap it here), g2, every project on the board's team, in production
+ * and preview but not development, whose tokens every build and sandbox gets, reads, posts,
+ * reacts, labels, and syncs everywhere, and g3, every app on the team,
  * reads, posts, reacts, and labels. A local board has no apps, so g3 names no one here, but the
  * defaults are the same everywhere. Revoke or change them like any other.
  */
@@ -46,7 +47,7 @@ const STARTING_GRANTS: Record<string, GrantRow> = {
   2: {
     id: 2,
     event: null,
-    principals: [{ kind: 'all-projects', environments: ['production', 'preview', 'development'] }],
+    principals: [{ kind: 'all-projects', environments: ['production', 'preview'] }],
     can: { '*': ['read', 'post', 'react', 'label', 'sync'] },
     by: null,
     at: null,

@@ -5,7 +5,7 @@ import { checkGrantChange, explainGrants, grantAccess, subPrefix, type DecidingG
 
 const ALL = ['read', 'post', 'react', 'label', 'sync', 'manage']
 const g1: DecidingGrant = { principals: [{ kind: 'all-users' }], can: { '*': 'all' } }
-const g2: DecidingGrant = { principals: [{ kind: 'all-projects', environments: ['production', 'preview', 'development'] }], can: { '*': ['read', 'post', 'react', 'label', 'sync'] } }
+const g2: DecidingGrant = { principals: [{ kind: 'all-projects', environments: ['production', 'preview'] }], can: { '*': ['read', 'post', 'react', 'label', 'sync'] } }
 const g3: DecidingGrant = { principals: [{ kind: 'all-apps' }], can: { '*': ['read', 'post', 'react', 'label'] } }
 const lock: DecidingGrant = { principals: [{ kind: 'everyone' }], can: { 'security/': [] } }
 const bob = { caller: { kind: 'user', userId: 'u_bob' }, member: true } as const
