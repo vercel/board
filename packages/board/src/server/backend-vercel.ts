@@ -2308,14 +2308,14 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
    * (not when the read filters what's listed). One it lists by a label comes oldest first, so it
    * reads every page.
    */
-  async function latestThreads(who: Who, channel: ApiChannel, label: string | undefined, page: { after?: number; limit?: number }, signal: AbortSignal): Promise<ApiThread[]> {
+  async function latestThreads(who: Who, channel: ChannelRef, label: string | undefined, page: { after?: number; limit?: number }, signal: AbortSignal): Promise<ApiThread[]> {
     const path = await onBoard(who, '/threads')
     const out: ApiThread[] = []
     let cursor: string | undefined
     do {
       // As many as it still needs: with `limit` alone, the rest of them, and otherwise all it can get.
       const wanted = label === undefined && page.after === undefined && page.limit !== undefined ? page.limit - out.length : THREAD_PAGE_MAX
-      const found = await threadPage(who, path, { channelId: channel.id, label, cursor, limit: Math.min(wanted, THREAD_PAGE_MAX) }, signal)
+      const found = await threadPage(who, path, { ...inChannel(channel), label, cursor, limit: Math.min(wanted, THREAD_PAGE_MAX) }, signal)
       out.push(...found.threads)
       cursor = found.cursor ?? undefined
       const last = out.at(-1)
@@ -3754,6 +3754,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     // by ID. The API matches a watcher's labels itself, so a pull passes none, but a label filter would need the
     // root's labels, which only a read of the thread has, as in read().
     const current = match.event.currentMessage
+    // Who it names are asked for with the channel, not after it: the names are kept, so the event reads them without a request of its own.
+    for (const actor of [match.event.actor, current?.createdBy]) if (actor) nameOf(who, actor).catch(() => {})
     const found =
       current && !filters.label?.length
         ? { message: current, thread: { id: match.threadId, channelId: match.event.channelId } as ApiThread, channel: await channelById(who, match.event.channelId) }
@@ -4702,12 +4704,26 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       if (query.before !== undefined) throw new HttpError(400, 'invalid_request', "before: this board pages one channel's threads, with no filters")
       // Otherwise the threads say enough: a label is matched on the root, whose labels the API
       // keeps on its thread. A reply's own labels aren't indexed, so they don't find its thread here.
-      const listed = await channelsFor(who, query.channel)
-      const feeds = await heads(who, listed)
       const label = indexed(query)
-      const found = (
-        await Promise.all(listed.map(async (channel) => (await latestThreads(who, channel, label, { ...(after !== undefined ? { after } : {}), ...(query.label?.length ? {} : { limit }) }, signal)).map((thread) => ({ thread, channel, at: thread.lastActivityAt }))))
-      ).flat()
+      const latest = (channel: ChannelRef) => latestThreads(who, channel, label, { ...(after !== undefined ? { after } : {}), ...(query.label?.length ? {} : { limit }) }, signal)
+      let feeds: Record<string, Feed> = {}
+      let found: { thread: ApiThread; channel: ApiChannel; at: number }[] = []
+      // The one channel the guard above leaves, by its name: the API finds it, so its head and its threads are read together, with no lookup before them.
+      const name = query.channel!
+      const read = await inNamed(who, name, async (channel) => {
+        // The head is asked for first: its cursor is then at or behind what the threads saw, and a poll after it misses nothing.
+        const [feed, threads] = await Promise.all([head(who, channel), latest(channel)])
+        return { feed, threads, id: channel.id ?? threads[0]?.channelId }
+      })
+      if (read) {
+        if (read.id !== undefined) learn(who, { id: read.id, name })
+        // A cursor keeps each feed by its channel's ID, which a read with no thread doesn't say: it's asked for.
+        const id = read.id ?? (await channelNamed(who, name))?.id
+        if (id !== undefined) {
+          feeds = { [id]: read.feed }
+          found = read.threads.map((thread) => ({ thread, channel: { id, name }, at: thread.lastActivityAt }))
+        }
+      }
       const rooted = found.filter(({ thread }) => (query.label ?? []).every(([key, values]) => thread.labels !== undefined && Object.hasOwn(thread.labels, key) && (values === null || values.includes(thread.labels[key]!))))
       const newest = found.reduce((max, { at }) => Math.max(max, at), 0)
       if (!query.label?.length) {
