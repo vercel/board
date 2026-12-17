@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { checkGrantChange, explainGrants, grantAccess, PERMISSIONS, subPrefix, type DecidingGrant, type GrantFacts, type GrantShape } from '../src/access/index.ts'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { checkGrantChange, explainGrants, grantAccess as decide, indexGrants, PERMISSIONS, subPrefix, type DecidingGrant, type GrantFacts, type GrantShape } from '../src/access/index.ts'
 
-// The grant decision as Vercel's API makes it with board's code: plain data in, accesses out.
+// The grant decision as Vercel's API makes it with board's code: plain data in, accesses out. Each
+// decision is made on the list of grants itself, and again on a list `indexGrants` read.
+
+let listed: <G extends DecidingGrant>(grants: readonly G[]) => readonly G[] = (grants) => grants
+const grantAccess = <G extends DecidingGrant>(facts: GrantFacts<G>) => decide({ ...facts, grants: listed(facts.grants) })
 
 const ALL = ['read', 'post', 'react', 'label', 'sync', 'manage']
 const g1: DecidingGrant = { principals: [{ kind: 'all-users' }], can: { '*': 'all' } }
@@ -14,7 +18,14 @@ const summaries = (facts: GrantFacts) => {
   return decided && { caller: decided.caller.summary(), own: decided.own.summary() }
 }
 
-describe('grantAccess', () => {
+describe.each([
+  ['the list of grants itself', <G extends DecidingGrant>(grants: readonly G[]) => grants],
+  ['a list indexGrants read', indexGrants],
+] as const)('grantAccess, on %s', (_, as) => {
+  beforeAll(() => {
+    listed = as
+  })
+
   it("lets in a person on the team, by every grant that names them, and gives what's closest where it's most specific", () => {
     const alice: DecidingGrant = { principals: [{ kind: 'user', userId: 'u_alice' }, { kind: 'user', userId: 'u_bob' }], can: { 'security/': 'all' } }
     expect(summaries({ ...bob, grants: [g1, lock] })).toEqual({ caller: { '*': ALL, 'security/': [] }, own: { '*': ALL } })
@@ -216,6 +227,66 @@ describe('grantAccess', () => {
     // About 60 ms and 5 ms on a laptop. Scanning every pattern for each took 45 s and 9 s there.
     expect(deciding, 'ms to decide').toBeLessThan(2000)
     expect(asking, 'ms to ask in every folder').toBeLessThan(1000)
+  })
+})
+
+describe('indexGrants', () => {
+  it('answers the grants it was given as a frozen list: the same list when it was frozen, or read, already', () => {
+    const grants = [g1, lock]
+    const indexed = indexGrants(grants)
+    expect(indexed).toEqual([g1, lock])
+    expect(indexed).not.toBe(grants)
+    expect(Object.isFrozen(indexed)).toBe(true)
+    expect(indexGrants(indexed)).toBe(indexed)
+    const frozen = Object.freeze([g1, lock])
+    expect(indexGrants(frozen)).toBe(frozen)
+
+    // What's added to the list it was made from isn't in it, so it decides as it did.
+    grants.push({ principals: [{ kind: 'user', userId: 'u_bob' }], can: { 'security/': 'all' } })
+    expect(decide({ ...bob, grants: indexed })?.caller.summary()).toEqual({ '*': ALL, 'security/': [] })
+    expect(decide({ ...bob, grants })?.caller.summary()).toEqual({ '*': ALL })
+  })
+
+  it("decides for each of a thousand callers on 20,000 private folders at the cost of its own grants, not of the board's", { timeout: 120_000 }, () => {
+    const folders = 20_000
+    const grants: DecidingGrant[] = [g1, g2, g3]
+    for (let n = 0; n < folders; n++) {
+      grants.push({ principals: [{ kind: 'everyone' }], can: { [`person-${n}/private/`]: [] } })
+      grants.push({ principals: [{ kind: 'user', userId: `u_${n}` }], can: { [`person-${n}/private/`]: 'all' } })
+    }
+    const facts = (n: number) => ({ caller: { kind: 'user', userId: `u_${n}` }, member: true, cap: ['read', 'post', 'react', 'label'], can: { '*': ['read', 'post'] } }) as const
+    let started = performance.now()
+    decide({ ...facts(7), grants })
+    const once = performance.now() - started
+
+    const indexed = indexGrants(grants)
+    decide({ ...facts(7), grants: indexed })
+    started = performance.now()
+    let wrong = 0
+    for (let n = 0; n < 1000; n++) {
+      const { caller } = decide({ ...facts(n), grants: indexed })!
+      // Its own folder, and not the next person's.
+      if (!caller.can('post', `person-${n}/private/notes`) || caller.can('read', `person-${n + 1}/private/notes`) || !caller.can('read', 'general')) wrong++
+    }
+    const thousand = performance.now() - started
+    expect(wrong).toBe(0)
+    // About 60 ms for the one and 30 ms for the thousand on a laptop: a thousand on the list itself take a thousand times the one.
+    expect(thousand, `ms for a thousand, where one on the list itself took ${once}`).toBeLessThan(once * 50)
+  })
+
+  it("keeps what each environment's projects get apart, for more environments than it keeps at once", () => {
+    const environments = Array.from({ length: 40 }, (_, n) => `env_${n}`)
+    const grants = indexGrants([
+      lock,
+      ...environments.map((environment, n): DecidingGrant => ({ principals: [{ kind: 'all-projects', environments: [environment] }], can: { [`deploys-${n}/`]: ['read'] } })),
+    ])
+    // Twice around: the second time, what it kept of the first ones is gone.
+    for (let round = 0; round < 2; round++)
+      for (const [n, environment] of environments.entries()) {
+        const decided = decide({ caller: { kind: 'project', projectId: 'prj_www', environment }, teamProject: true, grants })
+        expect(decided?.caller.summary(), environment).toEqual({ [`deploys-${n}/`]: ['read'] })
+        expect(decided?.own.summary(), environment).toEqual({ [`deploys-${n}/`]: ['read'] })
+      }
   })
 })
 

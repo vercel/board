@@ -1,6 +1,6 @@
 // What a caller may do by a board's grants: plain data in, accesses out, with no I/O, so a board
 // and Vercel's API decide the same way. `@vercel/board/access` exports it.
-import { combine, compileAccess, decide, union, type Access, type Can, type Level, type Matched, type Permission, type WrittenCan } from './access.ts'
+import { compileAccess, decide, NO_LAYERS, over, stacked, union, type Access, type Can, type Layers, type Level, type Matched, type Permission, type WrittenCan } from './access.ts'
 import type { GrantPrincipal } from './auth.ts'
 
 /**
@@ -141,17 +141,23 @@ export function subPrefix(value: string): string | null {
 
 const RANK: Record<Level, number> = { principal: 0, group: 1, everyone: 2 }
 
+/** How close `grant` is to the caller, by its closest principal, or null when none names it; without `everyone`, when `own`. `made` asks it of an issuer's tokens made out to one thing. */
+function closeness(grant: DecidingGrant, facts: Pick<GrantFacts, 'caller' | 'member' | 'teamProject' | 'teamApp'>, own = false, made?: MadeOutTo): Level | null {
+  let best: Level | null = null
+  for (const principal of grant.principals) {
+    if (own && principal.kind === 'everyone') continue
+    const level = levelOf(principal, facts, made)
+    if (level !== null && (best === null || RANK[level] < RANK[best])) best = level
+  }
+  return best
+}
+
 /** The grants that name the caller, each as close as its closest principal; without `everyone`'s, when `own`. `made` asks it of an issuer's tokens made out to one thing. */
 export function matchedFor<G extends DecidingGrant>(facts: GrantFacts<G>, own = false, made?: MadeOutTo): Matched<GrantSource<G>>[] {
   const matched: Matched<GrantSource<G>>[] = []
   for (const grant of facts.grants) {
-    let best: Level | null = null
-    for (const principal of grant.principals) {
-      if (own && principal.kind === 'everyone') continue
-      const level = levelOf(principal, facts, made)
-      if (level !== null && (best === null || RANK[level] < RANK[best])) best = level
-    }
-    if (best !== null) matched.push({ level: best, can: grant.can, source: { grant } })
+    const level = closeness(grant, facts, own, made)
+    if (level !== null) matched.push({ level, can: grant.can, source: { grant } })
   }
   return matched
 }
@@ -169,6 +175,145 @@ function limited(access: Access, facts: GrantFacts<DecidingGrant>): Access {
   return out
 }
 
+/** The callers a grant names together: every person on the team, every app on it, or every project on it in one environment. */
+type Group = {
+  /** How many grants name it. */
+  grants: number
+  /** What those give its members. */
+  alone: Layers
+  /** The same, over what the grants that name everyone give. */
+  all: Layers
+}
+
+/**
+ * A board's grants as a decision reads them. What the ones that name everyone give, and what the
+ * ones that name a group give its members, is the same for every caller: it's worked out once for
+ * the list, and a caller's decision puts the grants that name the caller itself over it.
+ */
+type Read<G extends DecidingGrant> = {
+  /** The grants that may name `caller` itself: every grant, unless the list is indexed. */
+  naming(caller: Caller): Iterable<G>
+  /** What the grants that name everyone give. */
+  everyone(): Layers
+  /** The group `facts` say the caller is in, with the grants that name it, or null when it's in none. */
+  group(facts: GrantFacts<G>): Group | null
+}
+
+/** How many groups a list of grants keeps the layers of: there's one for each environment a project asks from. */
+const GROUPS_MAX = 32
+
+/** What a principal that names one caller is listed by: what the caller must have the same for the principal to name it. */
+function listedBy(principal: Exclude<GrantPrincipal, { kind: 'everyone' | 'all-users' | 'all-projects' | 'all-apps' }>): string {
+  switch (principal.kind) {
+    case 'user':
+      return `user ${principal.userId}`
+    case 'project':
+      return `project ${principal.projectId}`
+    case 'app':
+      return `app ${principal.clientId}`
+    case 'github':
+      return principal.repositoryId !== undefined ? `repository ${principal.repositoryId}` : `repository named ${principal.repository}`
+    case 'oidc':
+      return `issuer ${principal.issuer}`
+  }
+}
+
+/** What the principals that could name `caller` are listed by. */
+function lookedUpBy(caller: Caller): string[] {
+  switch (caller.kind) {
+    case 'user':
+      return [`user ${caller.userId}`]
+    case 'project':
+      return [`project ${caller.projectId}`]
+    case 'app':
+      return [`app ${caller.clientId}`]
+    case 'github':
+      return [`repository named ${caller.repository}`, ...(caller.repositoryId !== undefined ? [`repository ${caller.repositoryId}`] : [])]
+    case 'oidc':
+      return [`issuer ${caller.issuer}`]
+  }
+}
+
+/** `grants` read for decisions: with `indexed`, also listed by whom each names, so a caller's own are looked up. */
+function read<G extends DecidingGrant>(grants: readonly G[], indexed: boolean): Read<G> {
+  const everyone: G[] = []
+  const users: G[] = []
+  const apps: G[] = []
+  const projects: G[] = []
+  const listed = new Map<string, G[]>()
+  // A grant that names two of a kind is listed once: while its principals are gone through, it's the last of each list it's in.
+  const add = (list: G[], grant: G) => {
+    if (list.at(-1) !== grant) list.push(grant)
+  }
+  for (const grant of grants)
+    for (const principal of grant.principals) {
+      if (principal.kind === 'everyone') add(everyone, grant)
+      else if (principal.kind === 'all-users') add(users, grant)
+      else if (principal.kind === 'all-apps') add(apps, grant)
+      else if (principal.kind === 'all-projects') add(projects, grant)
+      else if (indexed) {
+        const name = listedBy(principal)
+        let list = listed.get(name)
+        if (!list) listed.set(name, (list = []))
+        add(list, grant)
+      }
+    }
+  const matched = (named: readonly G[], level: Level): Matched<GrantSource<G>>[] => named.map((grant) => ({ level, can: grant.can, source: { grant } }))
+  let open: Layers | undefined
+  const forEveryone = () => (open ??= over(matched(everyone, 'everyone')))
+  const groups = new Map<string, Group>()
+  const group = (name: string, named: () => readonly G[]): Group => {
+    let found = groups.get(name)
+    if (!found) {
+      const naming = matched(named(), 'group')
+      if (groups.size >= GROUPS_MAX) groups.clear()
+      groups.set(name, (found = { grants: naming.length, alone: over(naming), all: over(naming, forEveryone()) }))
+    }
+    return found
+  }
+  return {
+    naming: indexed ? (caller) => new Set(lookedUpBy(caller).flatMap((name) => listed.get(name) ?? [])) : () => grants,
+    everyone: forEveryone,
+    group({ caller, member, teamProject, teamApp }) {
+      if (caller.kind === 'user' && member === true) return group('users', () => users)
+      if (caller.kind === 'app' && teamApp === true) return group('apps', () => apps)
+      if (caller.kind === 'project' && teamProject === true) {
+        const { environment } = caller
+        return group(`projects in ${environment}`, () => projects.filter((grant) => grant.principals.some((principal) => principal.kind === 'all-projects' && principal.environments.includes(environment))))
+      }
+      return null
+    },
+  }
+}
+
+/** The lists `indexGrants` read, each with what it read of it. */
+const INDEXED = new WeakMap<readonly DecidingGrant[], Read<DecidingGrant>>()
+
+/**
+ * `grants` as a list whose decisions share what they can: what its grants give everyone and each
+ * group is worked out once and kept with the list, and the grants that name a caller are looked
+ * up, so a `grantAccess` on it costs what the caller's own grants cost, however many the board
+ * has. It decides the same as the list it was made from.
+ *
+ * The list is frozen, the same one when it was already, and its grants aren't to change: once the
+ * board's grants do, index the new list.
+ */
+export function indexGrants<G extends DecidingGrant>(grants: readonly G[]): readonly G[] {
+  if (INDEXED.has(grants)) return grants
+  const list = Object.isFrozen(grants) ? grants : Object.freeze([...grants])
+  INDEXED.set(list, read(list, true))
+  return list
+}
+
+const readOf = <G extends DecidingGrant>(grants: readonly G[]) => (INDEXED.get(grants) as Read<G> | undefined) ?? read(grants, false)
+
+/** The grants that name the caller itself, as one of their principals: the closest a grant can be. */
+function own<G extends DecidingGrant>(board: Read<G>, facts: GrantFacts<G>, made?: MadeOutTo): Matched<GrantSource<G>>[] {
+  const matched: Matched<GrantSource<G>>[] = []
+  for (const grant of board.naming(facts.caller)) if (closeness(grant, facts, false, made) === 'principal') matched.push({ level: 'principal', can: grant.can, source: { grant } })
+  return matched
+}
+
 /**
  * What the caller may do by the board's grants: `caller`, all of it, as `GET /me` says, and `own`,
  * the same without `everyone`'s grants, what `checkGrantChange` judges reach by. At each channel the
@@ -177,16 +322,19 @@ function limited(access: Access, facts: GrantFacts<DecidingGrant>): Access {
  * nothing but `everyone` names it, since `everyone` lets no one in itself.
  */
 export function grantAccess<G extends DecidingGrant>(facts: GrantFacts<G>): { caller: Access; own: Access } | null {
+  const board = readOf(facts.grants)
   if ((facts.caller.kind === 'github' || facts.caller.kind === 'oidc') && facts.caller.every) {
-    // Every token of an actor at once: what each kind of its tokens may do, added up.
-    const admitted = kinds(facts).filter((matched) => admits(facts, matched))
+    // Every token of an actor at once: what each kind of its tokens may do, added up. A kind
+    // nothing but `everyone` names is let in by nothing.
+    const admitted = kinds(board, facts).filter((matched) => matched.length > 0)
     if (admitted.length === 0) return null
-    const own = (matched: readonly Matched<GrantSource<G>>[]) => matched.filter((found) => found.level !== 'everyone')
-    return { caller: limited(union(admitted.map((matched) => combine(matched))), facts), own: limited(union(admitted.map((matched) => combine(own(matched)))), facts) }
+    return { caller: limited(union(admitted.map((matched) => stacked(over(matched, board.everyone())))), facts), own: limited(union(admitted.map((matched) => stacked(over(matched)))), facts) }
   }
-  const matched = matchedFor(facts)
-  if (!admits(facts, matched)) return null
-  return { caller: limited(combine(matched), facts), own: limited(combine(matchedFor(facts, true)), facts) }
+  const matched = own(board, facts)
+  const group = board.group(facts)
+  // What `admits` says, of the grants that name the caller itself and the ones that name its group.
+  if (!(facts.caller.kind === 'user' && facts.member === true) && matched.length === 0 && (group?.grants ?? 0) === 0) return null
+  return { caller: limited(stacked(over(matched, group?.all ?? board.everyone())), facts), own: limited(stacked(over(matched, group?.alone ?? NO_LAYERS)), facts) }
 }
 
 /** A caller as every token of its actor is: with nothing a grant can ask of one token, no ref, workflow, or event, and no claim but `sub`. Only a grant that asks no more than the actor matches it. */
@@ -197,27 +345,29 @@ function bare(caller: Caller): Caller {
 }
 
 /**
- * The grants each kind of token of an `every` caller's actor matches: the grants that ask no more
- * of a token than its actor, which every token matches, and, for each grant that asks more, those
- * with it. A token matches the first and any of the rest, and what it may do is within what these
- * give, added up: the pattern that decides a channel for it, and the grants that win there, decide
- * it in one of them. So a grant that takes a channel from one branch's runs takes it from no
- * other's. Where a token of one such grant always matches another that takes away what the first
- * gives, these give more than any token gets.
+ * The grants that name an `every` caller's actor itself, for each kind of its tokens: the grants
+ * that ask no more of a token than its actor, which every token matches, and, for each grant that
+ * asks more, those with it. A token matches the first and any of the rest, and what it may do is
+ * within what these give with `everyone`'s grants, added up: the pattern that decides a channel
+ * for it, and the grants that win there, decide it in one of them. So a grant that takes a channel
+ * from one branch's runs takes it from no other's. Where a token of one such grant always matches
+ * another that takes away what the first gives, these give more than any token gets.
  *
  * An issuer's tokens are made out to the board, or to an audience a grant names for them, and one
  * made out to an audience matches the grants that name it alone. So each of those is worked out
  * apart: a grant for the board's tokens takes nothing from the ones made out to an audience.
  */
-function kinds<G extends DecidingGrant>(facts: GrantFacts<G>): Matched<GrantSource<G>>[][] {
+function kinds<G extends DecidingGrant>(board: Read<G>, facts: GrantFacts<G>): Matched<GrantSource<G>>[][] {
   const { caller } = facts
-  const named = facts.grants.flatMap((grant) => grant.principals.flatMap((principal) => (principal.kind === 'oidc' && principal.audience !== undefined && levelOf(principal, facts, [principal.audience]) !== null ? [principal.audience] : [])))
+  const named: string[] = []
+  for (const grant of board.naming(caller))
+    for (const principal of grant.principals) if (principal.kind === 'oidc' && principal.audience !== undefined && levelOf(principal, facts, [principal.audience]) !== null) named.push(principal.audience)
   return [null, ...new Set(named)].flatMap((audience) => {
     const made = audience === null ? null : [audience]
-    const always = matchedFor({ ...facts, caller: bare(caller) }, false, made)
-    const level = new Map(always.map((found) => [found.source.grant, found.level]))
-    const more = matchedFor(facts, false, made).filter((found) => level.get(found.source.grant) !== found.level)
-    return [always, ...more.map((found) => [...always.filter((other) => other.source.grant !== found.source.grant), found])]
+    const always = own(board, { ...facts, caller: bare(caller) }, made)
+    const asked = new Set(always.map((found) => found.source.grant))
+    const more = own(board, facts, made).filter((found) => !asked.has(found.source.grant))
+    return [always, ...more.map((found) => [...always, found])]
   })
 }
 

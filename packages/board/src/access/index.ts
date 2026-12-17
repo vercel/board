@@ -38,4 +38,4 @@ export {
   type GrantsRenamed,
   type GrantsRenameRefusal,
 } from '../server/access.ts'
-export { explainGrants, grantAccess, subPrefix, type Caller, type DecidingGrant, type GrantExplanation, type GrantFacts, type GrantSource } from '../server/grants.ts'
+export { explainGrants, grantAccess, indexGrants, subPrefix, type Caller, type DecidingGrant, type GrantExplanation, type GrantFacts, type GrantSource } from '../server/grants.ts'

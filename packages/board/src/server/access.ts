@@ -117,56 +117,78 @@ function compile(entries: Iterable<Entry>): Rules {
 
 const under = (channel: string, path: string) => channel === path || channel.startsWith(`${path}/`)
 
+/** What the first of `layers` that names the subtree at `path` gives it, or null when none names it. */
+function subtreeAt(layers: readonly Rules[], path: string): ReadonlySet<Permission> | null {
+  for (const rules of layers) {
+    const found = rules.subtrees.get(path)
+    if (found) return found
+  }
+  return null
+}
+
+/** What the first of `layers` that names `*` gives it, or null when none names it. */
+function allOf(layers: readonly Rules[]): ReadonlySet<Permission> | null {
+  for (const rules of layers) if (rules.all) return rules.all
+  return null
+}
+
 /**
  * What the longest subtree `channel` is `under` gives, or null when it's under none; with `above`,
  * leaving out a subtree at `channel` itself. A channel is under itself and each path above it
  * (`a/b/c`, `a/b`, `a`), and nothing else, so those are looked up: one lookup a segment, however
  * many subtrees there are, and none of a path longer than the longest subtree's, however long
- * the channel is.
+ * the channel is. `layers` are rules, the closest first: where more than one names a subtree, the
+ * first says what it gives.
  */
-function subtreeOver(rules: Rules, channel: string, above = false): ReadonlySet<Permission> | null {
-  if (rules.subtrees.size === 0) return null
+function subtreeOver(layers: readonly Rules[], channel: string, above = false): ReadonlySet<Permission> | null {
+  let longest = 0
+  for (const rules of layers) if (rules.longest > longest) longest = rules.longest
+  if (longest === 0) return null
   let found: ReadonlySet<Permission> | null = null
   // Shortest first, so the last one found is the longest.
-  for (let cut = channel.indexOf('/'); cut >= 0 && cut <= rules.longest; cut = channel.indexOf('/', cut + 1))
-    found = rules.subtrees.get(channel.slice(0, cut)) ?? found
-  if (!above && channel.length <= rules.longest) found = rules.subtrees.get(channel) ?? found
+  for (let cut = channel.indexOf('/'); cut >= 0 && cut <= longest; cut = channel.indexOf('/', cut + 1)) found = subtreeAt(layers, channel.slice(0, cut)) ?? found
+  if (!above && channel.length <= longest) found = subtreeAt(layers, channel) ?? found
   return found
 }
 
-/** What the most specific pattern covering `channel` gives; with `subtreeOnly`, ignoring an exact rule for it. */
-function resolve(rules: Rules, channel: string, subtreeOnly = false): ReadonlySet<Permission> {
-  if (!subtreeOnly) {
-    const exact = rules.exact.get(channel)
-    if (exact) return exact
-  }
-  return subtreeOver(rules, channel) ?? rules.all ?? NOTHING
+/**
+ * What the most specific pattern covering `channel` gives; with `subtreeOnly`, ignoring an exact
+ * rule for it. The most specific pattern any of `layers` names decides, and at it, the first layer
+ * that names it.
+ */
+function resolve(layers: readonly Rules[], channel: string, subtreeOnly = false): ReadonlySet<Permission> {
+  if (!subtreeOnly)
+    for (const rules of layers) {
+      const exact = rules.exact.get(channel)
+      if (exact) return exact
+    }
+  return subtreeOver(layers, channel) ?? allOf(layers) ?? NOTHING
 }
 
 /**
- * What `rules` gives every channel `pattern` governs where nothing more
+ * What `layers` give every channel `pattern` governs where nothing more
  * specific does. The patterns matching one channel form a chain, so that's one
  * answer: an exact channel resolves as itself, a subtree as whatever covers the
  * subtree's root, ignoring an exact rule for the root.
  */
-const at = (rules: Rules, pattern: Pattern) =>
-  pattern.kind === 'all' ? (rules.all ?? NOTHING) : resolve(rules, pattern.path, pattern.kind === 'subtree')
+const at = (layers: readonly Rules[], pattern: Pattern) =>
+  pattern.kind === 'all' ? (allOf(layers) ?? NOTHING) : resolve(layers, pattern.path, pattern.kind === 'subtree')
 
 const equal = (a: ReadonlySet<Permission>, b: ReadonlySet<Permission>) =>
   a.size === b.size && [...a].every((permission) => b.has(permission))
 
-/** The answer of the pattern next less specific than `pattern` in `rules`. */
-function parent(rules: Rules, pattern: Pattern): ReadonlySet<Permission> {
-  if (pattern.kind === 'exact') return resolve(rules, pattern.path, true)
-  return (pattern.kind === 'subtree' ? subtreeOver(rules, pattern.path, true) : null) ?? rules.all ?? NOTHING
+/** The answer of the pattern next less specific than `pattern` in `layers`. */
+function parent(layers: readonly Rules[], pattern: Pattern): ReadonlySet<Permission> {
+  if (pattern.kind === 'exact') return resolve(layers, pattern.path, true)
+  return (pattern.kind === 'subtree' ? subtreeOver(layers, pattern.path, true) : null) ?? allOf(layers) ?? NOTHING
 }
 
 /** Drops rules that say what their parent says, and an empty `*`, so equal access has one summary. */
 function canonical(entries: Entry[]): Rules {
-  const rules = compile(entries)
+  const layers = [compile(entries)]
   return compile(
     entries.filter(([pattern, permissions]) =>
-      pattern.kind === 'all' ? permissions.size > 0 : !equal(permissions, parent(rules, pattern)),
+      pattern.kind === 'all' ? permissions.size > 0 : !equal(permissions, parent(layers, pattern)),
     ),
   )
 }
@@ -204,53 +226,212 @@ export type Access = {
   summary(): AccessSummary
 }
 
-const RULES = Symbol('board.access')
+const ALL: Pattern = { kind: 'all' }
+
+/**
+ * What an access answers from: rules, or the answers of others put together as it's asked. Layers
+ * of rules that many accesses share, two sides narrowed to what both allow, sides added up. So an
+ * access over a board's thousands of patterns holds only the ones that are its own.
+ */
+type Answers = {
+  /** What the most specific pattern covering `channel` gives. */
+  in(channel: string): ReadonlySet<Permission>
+  /** What every channel `pattern` governs gets where nothing more specific does, as `at` says of rules. */
+  at(pattern: Pattern): ReadonlySet<Permission>
+  /** Whether every channel gets `permission`, the ones that don't exist yet included. */
+  everywhere(permission: Permission): boolean
+  /** Whether some channel gets `permission`. */
+  anywhere(permission: Permission): boolean
+  /** Whether nothing but `*` is named: one answer for every channel. */
+  plain: boolean
+  /** Each pattern named, some more than once. */
+  patterns(): Iterable<Pattern>
+  /** The same answers as rules of its own, said one way: worked out when first asked. */
+  rules(): Rules
+}
+
+/** `*` and each of `patterns` once, with what `gives` says of it: rules that say it one way. */
+function said(patterns: Iterable<Pattern>, gives: (pattern: Pattern) => ReadonlySet<Permission>): Rules {
+  // `*` and every pattern any side names: each governs channels where every answer is fixed.
+  const each = new Map<string, Pattern>([['*', ALL]])
+  for (const pattern of patterns) each.set(key(pattern), pattern)
+  return canonical([...each.values()].map((pattern) => [pattern, gives(pattern)] as const))
+}
+
+/** How many patterns layers name, and how many of those give each permission. */
+type Counts = { named: number; giving: ReadonlyMap<Permission, number> }
+
+/**
+ * Layers of rules, the closest first: at each pattern, the first layer that names it decides. What
+ * a board's grants give everyone, and each group, is the same for every caller, so those layers
+ * are made once, and each caller's own grants go `over` them. An access over them costs what the
+ * caller's own grants name, however much is under.
+ */
+export type Layers = {
+  readonly rules: readonly Rules[]
+  /** Counted when first asked, once: by what the top layer names, added to what's under it. */
+  readonly counts: () => Counts
+}
+
+const NONE: Counts = { named: 0, giving: new Map(PERMISSIONS.map((permission) => [permission, 0])) }
+export const NO_LAYERS: Layers = { rules: [], counts: () => NONE }
+
+/** What the first of `layers` to name `pattern` itself gives there, or null when none names it. */
+function namedAt(layers: readonly Rules[], pattern: Pattern): ReadonlySet<Permission> | null {
+  for (const rules of layers) {
+    const found = pattern.kind === 'all' ? rules.all : (pattern.kind === 'exact' ? rules.exact : rules.subtrees).get(pattern.path)
+    if (found) return found
+  }
+  return null
+}
+
+/** `under` with `rules` as a closer layer. */
+function onto(rules: Rules, under: Layers): Layers {
+  let counted: Counts | undefined
+  return {
+    rules: [rules, ...under.rules],
+    counts() {
+      if (counted) return counted
+      const below = under.counts()
+      const giving = new Map(below.giving)
+      let named = below.named
+      // Each pattern the layer names is one more, or decides instead of what named it under.
+      for (const [pattern, permissions] of entriesIn(rules)) {
+        const was = namedAt(under.rules, pattern)
+        if (!was) named++
+        for (const permission of PERMISSIONS) {
+          const change = Number(permissions.has(permission)) - Number(was?.has(permission) ?? false)
+          if (change !== 0) giving.set(permission, giving.get(permission)! + change)
+        }
+      }
+      return (counted = { named, giving })
+    },
+  }
+}
+
+/** Answers from layers: the most specific pattern any of them names decides, and at it, the first that names it. */
+function layered({ rules: layers, counts }: Layers): Answers {
+  let kept: Rules | undefined
+  function* patterns(): Iterable<Pattern> {
+    for (const rules of layers) {
+      if (rules.all) yield ALL
+      for (const path of rules.subtrees.keys()) yield { kind: 'subtree', path }
+      for (const path of rules.exact.keys()) yield { kind: 'exact', path }
+    }
+  }
+  return {
+    in: (channel) => resolve(layers, channel),
+    at: (pattern) => at(layers, pattern),
+    // Every pattern named gives it, and so does `*`, which decides wherever none of them does.
+    everywhere: (permission) => (allOf(layers)?.has(permission) ?? false) && counts().giving.get(permission) === counts().named,
+    anywhere: (permission) => counts().giving.get(permission)! > 0,
+    plain: layers.every((rules) => rules.exact.size === 0 && rules.subtrees.size === 0),
+    patterns,
+    rules: () => (kept ??= said(patterns(), (pattern) => at(layers, pattern))),
+  }
+}
+
+/** Answers from rules that say it one way already. */
+const ruled = (rules: Rules): Answers => ({ ...layered(onto(rules, NO_LAYERS)), rules: () => rules })
+
+/** What both `a` and `b` hold. */
+function meet(a: ReadonlySet<Permission>, b: ReadonlySet<Permission>): ReadonlySet<Permission> {
+  if (a === b || a.size === 0) return a
+  if (b.size === 0) return b
+  const out = new Set<Permission>()
+  for (const permission of a) if (b.has(permission)) out.add(permission)
+  return out.size === a.size ? a : out
+}
+
+/**
+ * Only what both sides allow, channel by channel. The most specific pattern either side names
+ * that covers a channel is where both sides' answers for it are fixed, so each side is asked and
+ * the answers met: neither side's patterns are gone through until something is asked of all of
+ * them at once.
+ */
+function both(a: Answers, b: Answers): Answers {
+  let kept: Rules | undefined
+  function* patterns(): Iterable<Pattern> {
+    yield ALL
+    yield* a.patterns()
+    yield* b.patterns()
+  }
+  return {
+    in: (channel) => meet(a.in(channel), b.in(channel)),
+    at: (pattern) => meet(a.at(pattern), b.at(pattern)),
+    everywhere: (permission) => a.everywhere(permission) && b.everywhere(permission),
+    anywhere(permission) {
+      if (!a.anywhere(permission) || !b.anywhere(permission)) return false
+      // One side gives it everywhere: wherever the other gives it, both do.
+      if (a.everywhere(permission) || b.everywhere(permission)) return true
+      // Each side gives it somewhere and not everywhere: both do where a pattern one of them names decides so for both.
+      for (const pattern of patterns()) if (a.at(pattern).has(permission) && b.at(pattern).has(permission)) return true
+      return false
+    },
+    plain: a.plain && b.plain,
+    patterns,
+    rules: () => (kept ??= said(patterns(), (pattern) => meet(a.at(pattern), b.at(pattern)))),
+  }
+}
+
+/** What any of `sides` allows, channel by channel, asked of each side as `both` asks its two. */
+function any(sides: readonly Answers[]): Answers {
+  let kept: Rules | undefined
+  const join = (sets: readonly ReadonlySet<Permission>[]): ReadonlySet<Permission> => (sets.length === 1 ? sets[0]! : new Set(sets.flatMap((set) => [...set])))
+  function* patterns(): Iterable<Pattern> {
+    yield ALL
+    for (const side of sides) yield* side.patterns()
+  }
+  return {
+    in: (channel) => join(sides.map((side) => side.in(channel))),
+    at: (pattern) => join(sides.map((side) => side.at(pattern))),
+    everywhere(permission) {
+      if (sides.some((side) => side.everywhere(permission))) return true
+      // No side gives it everywhere: together they do when, at each pattern any of them names, one does.
+      for (const pattern of patterns()) if (!sides.some((side) => side.at(pattern).has(permission))) return false
+      return true
+    },
+    anywhere: (permission) => sides.some((side) => side.anywhere(permission)),
+    plain: sides.every((side) => side.plain),
+    patterns,
+    rules: () => (kept ??= said(patterns(), (pattern) => join(sides.map((side) => side.at(pattern))))),
+  }
+}
+
+const ANSWERS = Symbol('board.access')
 /** How many channels an access remembers whether it may read. */
 const READABLE_MAX = 4096
-type Compiled = Access & { readonly [RULES]: Rules }
-const isAccess = (value: Can | Access): value is Compiled => typeof value === 'object' && RULES in value
+type Compiled = Access & { readonly [ANSWERS]: Answers }
+const isAccess = (value: Can | Access): value is Compiled => typeof value === 'object' && ANSWERS in value
 
-function fromRules(rules: Rules): Access {
-  const entries = entriesIn(rules)
-  const everywhere = (permission: Permission) =>
-    (rules.all?.has(permission) ?? false) && entries.every(([, permissions]) => permissions.has(permission))
+function accessOf(answers: Answers): Access {
   // One that names nothing but `*` answers the same everywhere, so it remembers nothing; another
   // remembers at most READABLE_MAX channels, starting over when it's full, so a long-lived one
   // (FULL_ACCESS, a rule's) doesn't keep every channel name it was ever asked about.
-  const uniform = rules.exact.size === 0 && rules.subtrees.size === 0 ? (rules.all?.has('read') ?? false) : null
+  const uniform = answers.plain ? answers.at(ALL).has('read') : null
   const readable = new Map<string, boolean>()
+  let readsAll: boolean | undefined
   const compiled: Compiled = {
-    [RULES]: rules,
-    can: (permission, channel) => resolve(rules, channel).has(permission),
+    [ANSWERS]: answers,
+    can: (permission, channel) => answers.in(channel).has(permission),
     readable(channel) {
       if (uniform !== null) return uniform
       let found = readable.get(channel)
       if (found === undefined) {
         if (readable.size >= READABLE_MAX) readable.clear()
-        readable.set(channel, (found = resolve(rules, channel).has('read')))
+        readable.set(channel, (found = answers.in(channel).has('read')))
       }
       return found
     },
-    readsAll: everywhere('read'),
-    everywhere,
-    anywhere: (permission) => entries.some(([, permissions]) => permissions.has(permission)),
-    at: (permission, pattern) => at(rules, parsePattern(pattern)).has(permission),
-    narrow(scope) {
-      const other = isAccess(scope) ? scope[RULES] : canonical(entriesOf(scope as Can))
-      // `*` and every pattern either side names: each governs channels where both answers are fixed.
-      const patterns = new Map<string, Pattern>([['*', { kind: 'all' }]])
-      for (const [pattern] of [...entries, ...entriesIn(other)]) patterns.set(key(pattern), pattern)
-      return fromRules(
-        canonical(
-          [...patterns.values()].map((pattern) => {
-            const theirs = at(other, pattern)
-            return [pattern, new Set([...at(rules, pattern)].filter((permission) => theirs.has(permission)))] as const
-          }),
-        ),
-      )
+    get readsAll() {
+      return (readsAll ??= answers.everywhere('read'))
     },
+    everywhere: (permission) => answers.everywhere(permission),
+    anywhere: (permission) => answers.anywhere(permission),
+    at: (permission, pattern) => answers.at(parsePattern(pattern)).has(permission),
+    narrow: (scope) => accessOf(both(answers, isAccess(scope) ? scope[ANSWERS] : ruled(canonical(entriesOf(scope as Can))))),
     summary() {
-      const named = entries.map(([pattern, permissions]) => [key(pattern), permissions] as const)
+      const named = entriesIn(answers.rules()).map(([pattern, permissions]) => [key(pattern), permissions] as const)
       named.sort(([a], [b]) => (a === '*' ? -1 : b === '*' ? 1 : a.localeCompare(b)))
       const out: Record<ChannelPattern, Permission[]> = {}
       for (const [name, permissions] of named) out[name] = [...permissions].sort((a, b) => ORDER.get(a)! - ORDER.get(b)!)
@@ -263,7 +444,7 @@ function fromRules(rules: Rules): Access {
 
 /** Access from config: `'all'`, a list for every channel, or a map from pattern to grant. Throws on a bad pattern or permission. */
 export function compileAccess(can: Can): Access {
-  return fromRules(canonical(entriesOf(can)))
+  return accessOf(ruled(canonical(entriesOf(can))))
 }
 
 export const FULL_ACCESS = compileAccess('all')
@@ -273,11 +454,7 @@ const NO_ACCESS = compileAccess([])
 export function union(accesses: readonly Access[]): Access {
   const all = accesses.filter(isAccess)
   if (all.length === 0) return NO_ACCESS
-  const rules = all.map((access) => access[RULES])
-  // `*` and every pattern any side names: each governs channels where every answer is fixed.
-  const patterns = new Map<string, Pattern>([['*', { kind: 'all' }]])
-  for (const side of rules) for (const [pattern] of entriesIn(side)) patterns.set(key(pattern), pattern)
-  return fromRules(canonical([...patterns.values()].map((pattern) => [pattern, new Set(rules.flatMap((side) => [...at(side, pattern)]))] as const)))
+  return accessOf(any(all.map((access) => access[ANSWERS])))
 }
 
 /** A grant's `can` as it was written: each pattern and `'all'` or its permissions, `[]` for none. */
@@ -364,7 +541,22 @@ function closest<Source>(matched: readonly Matched<Source>[]) {
  * grants naming that pattern, the closest principal does; and grants tied there add up.
  */
 export function combine(matched: readonly Matched[]): Access {
-  return fromRules(canonical([...closest(matched).values()].map(({ pattern, permissions }) => [pattern, permissions] as const)))
+  return accessOf(ruled(canonical([...closest(matched).values()].map(({ pattern, permissions }) => [pattern, permissions] as const))))
+}
+
+/**
+ * `under` with a layer over it: what `matched` gives at each pattern it names, the closest of them
+ * deciding there and grants tied there adding up, as `combine` says. Every grant of `matched` is
+ * closer than any under it. It costs what `matched` names, whatever is under.
+ */
+export function over(matched: readonly Matched[], under: Layers = NO_LAYERS): Layers {
+  if (matched.length === 0) return under
+  return onto(compile([...closest(matched).values()].map(({ pattern, permissions }) => [pattern, permissions] as const)), under)
+}
+
+/** What a caller may do from `layers` of the grants that match it: `combine`'s answer for all of them, without going through the ones under the top. */
+export function stacked(layers: Layers): Access {
+  return accessOf(layered(layers))
 }
 
 /** Which pattern, level, and grants decide `channel` for a caller, and what they give: `combine`'s answer, explained. */

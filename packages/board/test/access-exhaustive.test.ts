@@ -13,6 +13,8 @@ import {
   type Access,
   type Permission,
 } from '../src/server/access.ts'
+import type { GrantPrincipal } from '../src/server/auth.ts'
+import { grantAccess, indexGrants, type DecidingGrant, type GrantFacts } from '../src/server/grants.ts'
 
 // The real evaluator against an independent reference implementation, over
 // every case of a small universe of channels, patterns, and grants. The
@@ -402,6 +404,186 @@ describe('access, at random over nested patterns', () => {
       // As a grant decision does: capped, then narrowed by a token.
       const limited = (channel: string) => new Set([...held(together, channel, cap)].filter((permission) => held(token, channel).has(permission)))
       answers(combined.narrow(cap).narrow(compileAccess(token)), limited, pathsIn([together, token]), `${label} capped to ${show(cap)} and narrowed to ${show(token)}`)
+    }
+  })
+})
+
+// The same reference for a board's grants: whom a grant names and how closely, and what the grants
+// that name a caller give it together. Each caller is decided on the list of grants itself and on
+// a list `indexGrants` read, one for all the callers of a case, so whatever a decision keeps for
+// the next one is in it.
+
+/** A caller, with what its board knows of it. */
+type Who =
+  | { kind: 'user'; userId: string; member: boolean }
+  | { kind: 'project'; projectId: string; environment: string; teamId: string; teamProject: boolean }
+  | { kind: 'app'; clientId: string; teamApp: boolean }
+  | { kind: 'github'; repository: string; repositoryId: string; ref: string }
+  | { kind: 'oidc'; issuer: string; sub: string }
+
+const USERS = ['u_1', 'u_2', 'u_3'] as const
+const PROJECTS = ['prj_1', 'prj_2'] as const
+const ENVIRONMENTS = ['production', 'preview', 'development'] as const
+const TEAMS = ['team_1', 'team_2'] as const
+const APPS = ['cl_1', 'cl_2'] as const
+const REPOSITORIES = [{ repository: 'acme/web', repositoryId: '1' }, { repository: 'acme/api', repositoryId: '2' }] as const
+const BRANCHES = ['main', 'next'] as const
+const ISSUERS = ['https://one.example', 'https://two.example'] as const
+const SUBS = ['job:build', 'job:deploy'] as const
+
+/** Every caller of the universe: on the team and off it, in each environment, on each branch. */
+const CALLERS: Who[] = [
+  ...USERS.flatMap((userId) => [true, false].map((member): Who => ({ kind: 'user', userId, member }))),
+  ...PROJECTS.flatMap((projectId) => ENVIRONMENTS.flatMap((environment) => TEAMS.map((teamId): Who => ({ kind: 'project', projectId, environment, teamId, teamProject: teamId === 'team_1' })))),
+  ...APPS.flatMap((clientId) => [true, false].map((teamApp): Who => ({ kind: 'app', clientId, teamApp }))),
+  ...REPOSITORIES.flatMap((named) => BRANCHES.map((branch): Who => ({ kind: 'github', ...named, ref: `refs/heads/${branch}` }))),
+  ...ISSUERS.flatMap((issuer) => SUBS.map((sub): Who => ({ kind: 'oidc', issuer, sub }))),
+]
+
+/** The caller as a decision takes it. */
+const factsOf = (who: Who): Omit<GrantFacts, 'grants'> => {
+  switch (who.kind) {
+    case 'user':
+      return { caller: { kind: 'user', userId: who.userId }, member: who.member }
+    case 'project':
+      return { caller: { kind: 'project', projectId: who.projectId, environment: who.environment, teamId: who.teamId }, teamProject: who.teamProject }
+    case 'app':
+      return { caller: { kind: 'app', clientId: who.clientId }, teamApp: who.teamApp }
+    case 'github':
+      return { caller: { kind: 'github', repository: who.repository, repositoryId: who.repositoryId, ref: who.ref } }
+    case 'oidc':
+      return { caller: { kind: 'oidc', issuer: who.issuer, claims: { sub: who.sub } } }
+  }
+}
+
+/**
+ * How close a principal is to a caller, or null when it doesn't name it: the caller itself, a
+ * group it's in, or everyone. A repository is named by its ID where the grant has one, and by its
+ * name otherwise; a project in the environments the grant names, and of the team it names if any.
+ */
+const closenessOf = (principal: GrantPrincipal, who: Who): MatchedMap['level'] | null => {
+  switch (principal.kind) {
+    case 'everyone':
+      return 'everyone'
+    case 'all-users':
+      return who.kind === 'user' && who.member ? 'group' : null
+    case 'all-apps':
+      return who.kind === 'app' && who.teamApp ? 'group' : null
+    case 'all-projects':
+      return who.kind === 'project' && who.teamProject && principal.environments.includes(who.environment) ? 'group' : null
+    case 'user':
+      return who.kind === 'user' && who.userId === principal.userId ? 'principal' : null
+    case 'app':
+      return who.kind === 'app' && who.clientId === principal.clientId ? 'principal' : null
+    case 'project':
+      return who.kind === 'project' && who.projectId === principal.projectId && (principal.teamId === undefined || principal.teamId === who.teamId) && principal.environments.includes(who.environment) ? 'principal' : null
+    case 'github': {
+      if (who.kind !== 'github') return null
+      const same = principal.repositoryId !== undefined ? principal.repositoryId === who.repositoryId : principal.repository === who.repository
+      return same && (principal.branch === undefined || who.ref === `refs/heads/${principal.branch}`) ? 'principal' : null
+    }
+    case 'oidc':
+      return who.kind === 'oidc' && principal.issuer === who.issuer && principal.claims.sub === who.sub ? 'principal' : null
+  }
+}
+
+/** The grants that name a caller, each as close as its closest principal; without what names everyone, when `own`. */
+const matchedOf = (grants: readonly (DecidingGrant & { can: ChannelMap })[], who: Who, own = false): MatchedMap[] =>
+  grants.flatMap((grant) => {
+    const levels = grant.principals.filter((principal) => !(own && principal.kind === 'everyone')).map((principal) => closenessOf(principal, who))
+    const closest = CLOSEST_FIRST.find((level) => levels.includes(level))
+    return closest ? [{ level: closest, can: grant.can }] : []
+  })
+
+/** A board's grants, from a seed: up to ten, each naming up to three principals of any kind. */
+const grantsOf = (seed: number) => {
+  const random = seeded(seed * 7919)
+  const below = (count: number) => Math.floor(random() * count)
+  const pick = <T>(items: readonly T[]) => items[below(items.length)]!
+  const environments = () => {
+    const some = ENVIRONMENTS.filter(() => below(2) === 0)
+    return some.length > 0 ? some : [pick(ENVIRONMENTS)]
+  }
+  const principal = (): GrantPrincipal => {
+    switch (below(11)) {
+      case 0:
+      case 1:
+        return { kind: 'everyone' }
+      case 2:
+        return { kind: 'all-users' }
+      case 3:
+        return { kind: 'all-apps' }
+      case 4:
+        return { kind: 'all-projects', environments: environments() }
+      case 5:
+      case 6:
+        return { kind: 'user', userId: pick(USERS) }
+      case 7:
+        return { kind: 'app', clientId: pick(APPS) }
+      case 8:
+        return { kind: 'project', projectId: pick(PROJECTS), environments: environments(), ...(below(2) === 0 ? { teamId: pick(TEAMS) } : {}) }
+      case 9:
+        // A name and an ID that may be another repository's: the ID decides where there is one.
+        return { kind: 'github', repository: pick(REPOSITORIES).repository, ...(below(2) === 0 ? { repositoryId: pick(REPOSITORIES).repositoryId } : {}), ...(below(3) === 0 ? { branch: pick(BRANCHES) } : {}) }
+      default:
+        return { kind: 'oidc', issuer: pick(ISSUERS), claims: { sub: pick(SUBS) } }
+    }
+  }
+  const draw = drawing(seed)
+  return Array.from({ length: 1 + below(10) }, () => ({ principals: Array.from({ length: 1 + below(3) }, principal), can: draw.map(3) }))
+}
+
+describe('grants, at random over every kind of principal and caller', () => {
+  it('lets in whom a grant or the team does, and gives each what the closest grants at the most specific pattern give, capped and narrowed, on the list itself and on an indexed one', () => {
+    for (const seed of SEEDS.slice(0, 250)) {
+      const grants = grantsOf(seed)
+      const indexed = indexGrants(grants)
+      const draw = drawing(seed + 1000)
+      for (const [index, who] of CALLERS.entries()) {
+        const label = `seed ${seed}: ${JSON.stringify(who)} on ${JSON.stringify(grants)}`
+        const matched = matchedOf(grants, who)
+        const admitted = (who.kind === 'user' && who.member) || matched.some(({ level }) => level !== 'everyone')
+        // One caller in three is capped and narrowed by its token, as a request's is.
+        const limits = (seed + index) % 3 === 0 ? { cap: draw.grant(), can: draw.map(3) } : undefined
+        const reference = (given: readonly MatchedMap[]) => {
+          const together = closestOf(given)
+          const answer = (channel: string): Perms =>
+            limits ? new Set([...held(together, channel, { '*': limits.cap })].filter((permission) => held(limits.can, channel).has(permission))) : held(together, channel)
+          return { answer, paths: pathsIn(limits ? [together, limits.can] : [together]) }
+        }
+        for (const [list, from] of [['the list', grants], ['an indexed list', indexed]] as const) {
+          const decided = grantAccess({ ...factsOf(who), grants: from, ...limits })
+          if (!admitted) {
+            if (decided !== null) expect.fail(`${label}: let in on ${list}`)
+            continue
+          }
+          if (decided === null) expect.fail(`${label}: not let in on ${list}`)
+          const [all, own] = [reference(matched), reference(matchedOf(grants, who, true))]
+          answers(decided.caller, all.answer, all.paths, `${label}: on ${list}`)
+          answers(decided.own, own.answer, own.paths, `${label}: by its own grants, on ${list}`)
+        }
+      }
+    }
+  })
+
+  it("gives every token of an actor at once the same on an indexed list as on the list itself", () => {
+    for (const seed of SEEDS.slice(0, 250)) {
+      const grants = grantsOf(seed)
+      const indexed = indexGrants(grants)
+      const paths = pathsIn(grants.map(({ can }) => can))
+      for (const who of CALLERS) {
+        if (who.kind !== 'github' && who.kind !== 'oidc') continue
+        const facts = factsOf(who)
+        const every = { ...facts, caller: { ...facts.caller, every: true } } as Omit<GrantFacts, 'grants'>
+        const [plain, shared] = [grantAccess({ ...every, grants }), grantAccess({ ...every, grants: indexed })]
+        const label = `seed ${seed}: every token of ${JSON.stringify(who)} on ${JSON.stringify(grants)}`
+        if (plain === null || shared === null) {
+          if (plain !== shared) expect.fail(`${label}: let in on one and not on the other`)
+          continue
+        }
+        for (const side of ['caller', 'own'] as const)
+          answers(shared[side], (channel) => new Set(PERMISSIONS.filter((permission) => plain[side].can(permission, channel))), paths, `${label}: ${side}`)
+      }
     }
   })
 })
