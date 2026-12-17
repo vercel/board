@@ -1314,6 +1314,25 @@ function vercelBoard(url: string): { board: string; team?: string } | null {
 }
 
 /**
+ * A page of Vercel's dashboard, like the one a team's board is shown on, isn't a board's URL: the
+ * dashboard answers its login page, never a board's JSON. It's the team's board, by --scope.
+ */
+function dashboardPage(url: string, typed: boolean) {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return
+  }
+  if (parsed.origin !== 'https://vercel.com') return
+  const slug = parsed.pathname.split('/').filter(Boolean)[0]
+  const team = slug && /^[a-z0-9][a-z0-9-]*$/i.test(slug) && slug !== 'dashboard' ? slug : '<TEAM>'
+  const message = `${url} is a page of Vercel's dashboard, not a board's URL: a team's board is reached by its team.`
+  if (typed) throw usage(message, { reason: 'wrong_url', next: [{ instruction: "Use the team's board", argv: rerunWithout(['--url'], '--scope', team) }] })
+  throw usage(message, { reason: 'wrong_url', next: [{ instruction: `Unset BOARD_URL, and pass --scope ${team}` }] })
+}
+
+/**
  * Whether the board this run reads is a team's, on Vercel's API. A handle board() made says so by its backend, wherever
  * its requests go, a route to the API included; another handle by the URL its discovery answers. A board that doesn't
  * answer is none.
@@ -1369,6 +1388,7 @@ function connection(url: string | undefined = flags.url, options: { token?: stri
     return { url: null, transport: { source: credentialSource }, board: profile !== undefined ? board.as(profile) : board }
   }
   const at = configured.replace(/\/+$/, '')
+  dashboardPage(at, url !== undefined)
   reached = at
   // A team's board in Vercel's API (what `whoami` prints for one) is reached through the API, as `--scope` is.
   const onVercel = vercelBoard(at)

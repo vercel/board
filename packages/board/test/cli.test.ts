@@ -269,6 +269,19 @@ describe('cli', () => {
     }
   }, 30_000)
 
+  it("points a URL of Vercel's dashboard at the team's board, by --scope", async () => {
+    const page = 'https://vercel.com/acme/~/board/general'
+    const typed = await vb(['read', 'general', '--url', page, '--json'])
+    expect(typed).toMatchObject({ code: 2, stdout: '' })
+    expect(failure(typed)).toMatchObject({
+      reason: 'wrong_url',
+      message: `${page} is a page of Vercel's dashboard, not a board's URL: a team's board is reached by its team.`,
+      next: [{ argv: ['vb', 'read', 'general', '--json', '--scope', 'acme'] }],
+    })
+    const set = await vb(['whoami'], { BOARD_URL: 'https://vercel.com/dashboard' })
+    expect(set).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining('Unset BOARD_URL, and pass --scope <TEAM>') })
+  })
+
   it('keeps its own error for a non-board HTML page, and keeps credentials off other origins', async () => {
     const missing = await serve(async () => new Response('<!DOCTYPE html><h1>404</h1>', { status: 404, headers: { 'content-type': 'text/html' } }))
     try {
