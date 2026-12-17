@@ -322,11 +322,17 @@ function parse(argv: string[]) {
   const sub = word === 'tasks' || word === 'inbox' ? subcommandOf(word) : undefined
   const theirs = sub && new Set([...sub.options, ...(sub.filters ? filterOptions : []), ...globalOptions].map((option) => option.name))
   const elsewhere = theirs && ordered.find((option) => !theirs.has(option.name))
-  if (elsewhere)
+  if (elsewhere) {
+    // `tasks complete --file`: its text is an argument, and - reads it from stdin, where a file can go.
+    const piped = elsewhere.name === 'file' && sub.arguments.find((argument) => argument.description?.includes('- reads it from stdin'))
+    const instead = piped
+      ? [{ instruction: `Pass the ${piped.name} as an argument, or - to read it from stdin: ${commandLine([...cli(), word!, sub.name, positionals[2] ?? '<TASK>', '-'])} < ${commandLine([elsewhere.value ?? '<PATH>'])}` }]
+      : []
     throw usage(`Unknown option --${elsewhere.name} for ${named()} ${word} ${sub.name}.`, {
       reason: 'unknown_option',
-      next: [{ instruction: 'See all options', argv: [...cli(), word!, sub.name, '--help'] }],
+      next: [...instead, { instruction: 'See all options', argv: [...cli(), word!, sub.name, '--help'] }],
     })
+  }
   const lists = word === 'inbox' && !sub ? new Set([...specOf(word)!.options, ...globalOptions].map((option) => option.name)) : undefined
   const verbs = lists && ordered.find((option) => !lists.has(option.name))
   if (verbs) throw foreignOption(verbs.name, word!)
