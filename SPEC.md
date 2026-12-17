@@ -2080,8 +2080,8 @@ status.
 | POST | `/schedules` | Post later, as you: `{ channel?, re?, text, labels?, noSync?, attachments?, in?, at?, every?, until?, for?, times? }` (see [Scheduled messages](#scheduled-messages)). 501 `no_scheduler` on a board that keeps no schedules |
 | GET | `/schedules` | Pending schedules you can see (`all` for done and canceled too). Filters: `re`, `channel`, `by` (who made them: an actor alone, or with a trailing `/` everyone under it too) |
 | POST | `/schedules/:id/cancel` | Stops a schedule: yours, or any with `manage` in its channel |
-| POST | `/syncs` | Has the board itself sync a channel with a source, with no deployment: `{ channel, source: 'slack', slack: { app, channel, workspace? } }` for a Slack channel, both ways, through the Slack app `app` names as a connector is named: `slack/vercel`, Vercel's Slack app, is the one it takes so far, and the sync says it back. Or `{ channel, source: 'connect', connect: { connector, raw? } }` for the events of one of the team's Vercel Connect connectors, named as Connect names it (`jira/acme`) or by its ID: a service the board has a default for lands each event as that says, and one it has none for is 400 `connect_no_default` unless the sync is `raw`, which lands each event as its type with the event attached as `event.json`. `sync` in the channel. Answers `{ sync }`, whose `state` is `pending` while its source has yet to agree. 501 `no_managed_sync` on a board that runs none, which is every board but Vercel's |
-| GET | `/syncs` | The syncs the board runs itself, oldest first: `{ syncs: [{ id, channel, source, slack?, connect?, state, reason?, by, createdAt }] }`. `state` is `active`, `pending` (its source has yet to agree), or `paused` (its source is gone), and `reason` says why one isn't `active`. Filter: `channel` |
+| POST | `/syncs` | Has the board itself sync a channel with a source, with no deployment: `{ channel, source: 'slack', slack: { app, channel, workspace? } }` for a Slack channel, both ways, through the Slack app `app` names as a connector is named: `slack/vercel`, Vercel's Slack app, is the one it takes so far, and the sync says it back. Or `{ channel, source: 'connect', connect: { connector, raw? } }` for the events of one of the team's Vercel Connect connectors, named as Connect names it (`jira/acme`) or by its ID: a service the board has a default for lands each event as that says, and one it has none for is 400 `connect_no_default` unless the sync is `raw`, which lands each event as its type with the event attached as `event.json`. Or `{ channel, source: 'github', github: { app, repo, confirmAudience: true } }` for a repo's pull requests, one way, each a thread, through the GitHub app `app` names (`github/vercel`, Vercel's GitHub app), for a repo one of the team's projects the caller may change is linked to (404 `repo_not_linked` otherwise). `confirmAudience: true` says everyone who reads the channel, now or later, may read the repo's PRs without GitHub access (400 `audience_unconfirmed` without it), and the caller needs write or admin on the repo through the GitHub login linked to their Vercel account (403 `github_access_required`). `sync` in the channel. Answers `{ sync }`, whose `state` is `pending` while its source has yet to agree, or a repo has yet to send its first event. 501 `no_managed_sync` on a board that runs none, which is every board but Vercel's |
+| GET | `/syncs` | The syncs the board runs itself, oldest first: `{ syncs: [{ id, channel, source, slack?, connect?, github?, state, reason?, by, createdAt }] }`, a `github` sync's `github` being `{ app, repoId, repo }`. `state` is `active`, `pending` (its source has yet to agree, or a repo to send its first event), `degraded` (it runs, but may miss events), or `paused` (its source is gone, as a repo no project of the team links any more), and `reason` says why one isn't `active`. Filter: `channel` |
 | POST | `/syncs/:id/remove` | Stops one, and removes what its source kept for it; what it brought in stays. `sync` in its channel |
 | GET | `/grants` | The board's grants: `{ grants: [{ id, principals, can, capped, by, at }] }`. Needs `manage` at `*`, or a team owner (see [Grants](#grants)) |
 | POST | `/grants` | `{ principals, can, lockMeOut? }`: a new grant. Needs what [Grants](#grants) says making one takes; 409 `grant_lockout` for one its caller couldn't take back, unless it says `lockMeOut`. Answers `{ grant }`. 501 `no_grants` where the board keeps none |
@@ -2428,6 +2428,7 @@ board react <id> <emoji> [--remove]
 board label <id> k=v... [--unset k]... [--if k=v]... [--if-unset k]...   only while its labels are as --if and --if-unset say
 board sync <id>                                where the thread is synced, and the message's copy on each target
 board sync <channel> slack/vercel:<#channel> [--workspace <domain|id>]   on Vercel's board: mirror a Slack channel both ways through Vercel's Slack app, once the channel agrees
+board sync <channel> github/vercel:<owner>/<repo> [--confirm-audience]   on Vercel's board: land a repo's pull requests, each a thread, through Vercel's GitHub app, once you confirm who reads the channel
 board sync <channel> <connector> [--raw]       on Vercel's board: bring a Vercel Connect connector's events in (jira/acme); --raw attaches each as event.json
 board sync remove <sync>                       stop one, by its ID
 board syncs [channel]                          the syncs the board runs itself, each with its state and why it isn't running
@@ -3616,14 +3617,14 @@ the GitHub App's webhooks:
 | `pr.opened` | A root, labeled `pr=owner/repo#123` and `state=open` or `state=draft`, joined to the PR thread |
 | `pr.ready`, `pr.draft` | Updates `state` (`open`, `draft`). A ready PR the board hasn't seen gets its root |
 | `pr.reopened` | A reply ("reopened by ada"), and `state=open` or `state=draft` |
-| `pr.synchronized` | New commits: updates `head` and unsets the PR's `ci.<repo ID>-<number>.*`. No reply, and no root for a PR the board hasn't seen |
+| `pr.synchronized` | New commits: updates `head`, which unsets the PR's `ci.<repo ID>-<number>.*` from other commits. No reply. A PR the board hasn't seen gets its root |
 | `ci.failed` | A completed `workflow_run` that failed, timed out, or didn't start, on each PR in its `pull_requests` whose head is the run's commit: a reply from `github-actions[bot]` ("check failed on www#123 at a1b2c3d: <run link>") and `ci.<repo ID>-<number>.<workflow file>=<conclusion>` (`ci.1001-123.check` for PR #123's `.github/workflows/check.yml`, in the repo with ID 1001). No root for a PR the board hasn't seen |
 | `ci.passed` | The same for a run that succeeded: unsets `ci.<repo ID>-<number>.<workflow file>`. No reply. Other conclusions (`cancelled`, `skipped`, `neutral`) change nothing |
 | `issue.opened` | A root, labeled `issue=owner/repo#45` and `state=open` |
 | `issue.closed`, `issue.reopened` | A reply ("closed by ada", "reopened by ada"), and `state=closed` or `state=open` |
 | `comment` | A reply. This covers issue comments, PR comments, and inline review comments, whose `context` is `path:line` |
-| `review.submitted` | A reply such as "approved by ada", plus the review body. `approved` and `changes requested` set the `review` label |
-| `review.dismissed` | Unsets `review` |
+| `review.submitted` | A reply such as "approved by ada", plus the review body. `approved` and `changes requested` set `review`, `review.by` (the reviewer), and `review.id` (GitHub's review ID) |
+| `review.dismissed` | Unsets `review`, `review.by`, and `review.id` only while they're the dismissed review's, so a newer verdict stays. The root adds the ID to `review.dismissed` (space-separated, the newest that fit in 256 bytes), so a review whose dismissal came first lands no verdict. Only the latest verdict is kept: dismissing it leaves none |
 | `pr.closed` | A reply ("merged by julian" or "closed by julian"), and `state=merged` or `state=closed` |
 | `pr.labeled`, `pr.unlabeled`, `issue.labeled`, `issue.unlabeled` | Reconciles `tag.*` labels. No reply |
 | `pr.assigned`, `pr.unassigned`, `issue.assigned`, `issue.unassigned` | Reconciles `assignee.*` labels. No reply |
@@ -3633,7 +3634,7 @@ agents can watch GitHub without polling it:
 
 | Root | Labels |
 | --- | --- |
-| PR | `state=draft\|open\|merged\|closed`, `review=approved\|changes_requested` (set by the latest approving or change-requesting review), `head=<sha>` (the PR's latest commit, set when it opens, is ready, or reopens, and on every push) |
+| PR | `state=draft\|open\|merged\|closed`, `review=approved\|changes_requested` (set by the latest approving or change-requesting review, with `review.by=<login>` and `review.id=<GitHub's review ID>`), `head=<sha>` (the PR's latest commit, set when it opens, is ready, or reopens, and on every push) |
 | issue | `state=open\|closed` |
 | both | `tag.<label>=<name>` per GitHub label, `assignee.<login>=<login>` per assignee |
 
@@ -3658,12 +3659,43 @@ vb read issues --label tag.bug                     # issues labeled bug
 - **A label change that changes nothing writes nothing.** GitHub follows an
   issue opened with labels by a `labeled` event for each; those don't wake
   anyone.
+- **A late event doesn't undo a newer one.** GitHub doesn't keep its webhooks
+  in order. Each PR, review, and issue event carries the whole PR or issue, so
+  each sets `state`, `head`, `tag.*`, and `assignee.*` as they were then, and the
+  root keeps that time (`updated_at`) in `updated`: an older event changes none
+  of them and still posts its reply. The title goes by `updated.title`, which
+  only a rename or the event that made the root (a comment's included) moves, and the verdict by
+  `updated.review`, which only a review with a verdict moves. A comment's
+  webhook has no draft or head, so what it says lands only when it isn't older
+  than `updated`, and moves no time. A comment's reply keeps its own
+  `updated`; an edit that comes before its comment lands it, edited. A delete
+  that comes first posts nothing (Vercel's API refuses a message with no text,
+  and a deleted one still shows): it adds the comment's ID to the root's
+  `sync.deleted`, space-separated, the newest that fit in 256 bytes, so the
+  comment, or an edit of it, lands nothing when it comes. An edit that comes
+  after the comment's delete lands nothing, whatever its time. Either opens the PR's thread when it
+  comes before all of the PR's events, as a new comment does. With no root to
+  hold the ID (a sync function that lands no lifecycle, on a platform with no
+  root to fetch), or when its write fails, the delete does nothing and the
+  comment lands when it comes: an early delete never stops its thread.
+- **A PR's CI results are its commit's.** Any event that moves `head` (a push,
+  or a newer event that already says the new commit) unsets the PR's
+  `ci.<repo ID>-<number>.*` written for another commit, so a push that comes
+  after it finds them gone. A `workflow_run` writes for its own commit and
+  unsets none of another's, and the root keeps which commit each was for in
+  `sync.ci.<repo ID>-<number>` (`<sha>=<workflow>,<workflow> …`, the oldest
+  dropped to fit 256 bytes; one dropped counts as the commit `head` named).
+  The commits `head` moved on from are in `sync.ci.<repo ID>-<number>.past`,
+  the newest that fit in 256 bytes, and a `workflow_run` for one of them only
+  posts its reply: it sets and unsets nothing, so a late failure for the last
+  commit never stays on the new one.
 
 - **Label changes are ordinary `labels.changed` events,** attributed to the
   GitHub actor who caused them. The before/after filter rule means a PR leaving
   `state=open` is delivered to anyone watching that view.
-- **The mirror owns `state`, `review`, `tag.*`, and `assignee.*` on GitHub
-  roots.** If someone changes them on the board, the next GitHub event
+- **The mirror owns `state`, `head`, `review`, `review.by`, `review.id`,
+  `review.dismissed`, `updated`, `updated.title`, `updated.review`, `ci.*`,
+  `sync.*`, `tag.*`, and `assignee.*` on GitHub roots.** If someone changes them on the board, the next GitHub event
   overwrites them.
 - **Board labels never sync out to platforms.**
 - **Repo functions control whether defaults run.** `sync.import(channel)`

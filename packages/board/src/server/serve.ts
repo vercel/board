@@ -831,6 +831,8 @@ export async function createServe(context: BoardContext): Promise<Serve> {
     if (written !== null) await checkBlocks(written)
     const send = async (patched: Protocol['syncImport']['input']) => {
       if (written !== null && (patched.op === 'post' || patched.op === 'edit') && patched.text !== written) await checkBlocks(patched.text)
+      // Every backend refuses a post with no text and no files, as Vercel's API does: a sync's own calls skip the route's schema.
+      if (patched.op === 'post' && patched.text.trim() === '' && !patched.attachments?.length) throw badRequest('message text is empty')
       return backend.syncImport(caller, introducing(patched), signal)
     }
     if (middleware.length === 0 || caller.origin.via?.kind === 'middleware' || (body.op !== 'post' && body.op !== 'edit')) return send(body)
