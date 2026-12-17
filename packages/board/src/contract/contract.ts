@@ -309,6 +309,8 @@ const GrantPrincipal = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('all-projects'), environments: Environments }),
   z.object({ kind: z.literal('app'), clientId: z.string().min(1).max(200), name: z.string().max(200).optional() }),
   z.object({ kind: z.literal('all-apps') }),
+  z.object({ kind: z.literal('role'), role: z.string().min(1).max(64) }),
+  z.object({ kind: z.literal('access-group'), accessGroupId: z.string().min(1).max(200), name: z.string().max(200).optional() }),
   z.object({ kind: z.literal('everyone') }),
 ])
 /** A grant's `can`, as written: each pattern and `'all'` or its permissions. */

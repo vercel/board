@@ -33,6 +33,10 @@ export type GrantFacts<G extends DecidingGrant = DecidingGrant> = {
   teamProject?: boolean
   /** Whether the caller, an app, is installed on the board's team: `all-apps` names it. */
   teamApp?: boolean
+  /** The caller's team role, for a person, as the board's team names it (`CONTRIBUTOR`): a `role` grant for it names them. Left out where the board has no roles. */
+  role?: string
+  /** The IDs of the access groups the caller, a person, is in: an `access-group` grant for one names them. */
+  accessGroups?: readonly string[]
   /**
    * The most the caller may do anywhere, whatever the grants say: what a backend makes of a
    * person's team role (a viewer is `['read', 'react']`) or an app's scopes. Nothing caps it,
@@ -67,13 +71,18 @@ function fitsAudience(principal: Extract<GrantPrincipal, { kind: 'oidc' }>, call
 
 /**
  * How close `principal` is to the caller, or null when it doesn't name it: `principal` for its own
- * user, project, repository's runs, issuer's claims, or app; `group` for every person, every
- * project on the team in its environments, or every app on it; `everyone` for everyone. `made`
- * asks it of an issuer's tokens made out to one thing.
+ * user, project, repository's runs, issuer's claims, or app; `role` for a person's team role or an
+ * access group they're in; `group` for every person, every project on the team in its
+ * environments, or every app on it; `everyone` for everyone. `made` asks it of an issuer's tokens
+ * made out to one thing.
  */
-export function levelOf(principal: GrantPrincipal, facts: Pick<GrantFacts, 'caller' | 'member' | 'teamProject' | 'teamApp'>, made?: MadeOutTo): Level | null {
+export function levelOf(principal: GrantPrincipal, facts: Pick<GrantFacts, 'caller' | 'member' | 'teamProject' | 'teamApp' | 'role' | 'accessGroups'>, made?: MadeOutTo): Level | null {
   const { caller } = facts
   switch (principal.kind) {
+    case 'role':
+      return caller.kind === 'user' && facts.role !== undefined && facts.role.toUpperCase() === principal.role ? 'role' : null
+    case 'access-group':
+      return caller.kind === 'user' && facts.accessGroups?.includes(principal.accessGroupId) === true ? 'role' : null
     case 'everyone':
       return 'everyone'
     case 'all-users':
@@ -139,7 +148,7 @@ export function subPrefix(value: string): string | null {
   return /.[:/]$/.test(prefix) && !prefix.includes('*') ? prefix : null
 }
 
-const RANK: Record<Level, number> = { principal: 0, group: 1, everyone: 2 }
+const RANK: Record<Level, number> = { principal: 0, role: 1, group: 2, everyone: 3 }
 
 /** The grants that name the caller, each as close as its closest principal; without `everyone`'s, when `own`. `made` asks it of an issuer's tokens made out to one thing. */
 export function matchedFor<G extends DecidingGrant>(facts: GrantFacts<G>, own = false, made?: MadeOutTo): Matched<GrantSource<G>>[] {

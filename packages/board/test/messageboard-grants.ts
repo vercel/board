@@ -26,9 +26,10 @@ type Stored =
   | { kind: 'all-projects'; environments: string[] }
   | { kind: 'app'; clientId: string }
   | { kind: 'all-apps' }
+  | { kind: 'role'; role: string }
   | { kind: 'everyone' }
 type Grant = { id: string; principals: Stored[]; can: Can; by: string | null; at: number | null }
-type Level = 'principal' | 'group' | 'everyone'
+type Level = 'principal' | 'role' | 'group' | 'everyone'
 
 /**
  * Who asks, or whom explain asks about, as the API knows them from a token. The `x-board-can` it's
@@ -55,8 +56,13 @@ export class GrantRefused extends Error {
   }
 }
 
-const LEVEL: Record<Level, number> = { principal: 0, group: 1, everyone: 2 }
-const levelOf = (principal: Stored): Level => (principal.kind === 'everyone' ? 'everyone' : principal.kind === 'all-users' || principal.kind === 'all-projects' || principal.kind === 'all-apps' ? 'group' : 'principal')
+const LEVEL: Record<Level, number> = { principal: 0, role: 1, group: 2, everyone: 3 }
+function levelOf(principal: Stored): Level {
+  if (principal.kind === 'everyone') return 'everyone'
+  if (principal.kind === 'role') return 'role'
+  if (principal.kind === 'all-users' || principal.kind === 'all-projects' || principal.kind === 'all-apps') return 'group'
+  return 'principal'
+}
 
 /** What a `sub` pattern, `project_path:acme/api:*`, matches the start of, or null for one that matches exactly. */
 const subPrefix = (sub: string) => (/^[^*]+[:/]\*$/.test(sub) ? sub.slice(0, -1) : null)
@@ -143,6 +149,12 @@ export function fakeGrants(options: {
         if (!clientId) throw new GrantRefused(400, 'app_not_found', `no app ${input.app} on the team`)
         return { kind: 'app', clientId }
       }
+      case 'role': {
+        // A team role in any case, kept as the API names it.
+        const role = String(input.role).toUpperCase()
+        if (!['OWNER', 'MEMBER', 'DEVELOPER', 'VIEWER', 'CONTRIBUTOR'].includes(role)) throw invalid(`no team role ${input.role}`)
+        return { kind: 'role', role }
+      }
       case 'all-users':
       case 'all-apps':
       case 'everyone':
@@ -170,6 +182,7 @@ export function fakeGrants(options: {
     if (removal.kind === 'user') return removal.userId === (principal as typeof removal).userId
     if (removal.kind === 'project') return removal.projectId === (principal as typeof removal).projectId
     if (removal.kind === 'app') return removal.clientId === (principal as typeof removal).clientId
+    if (removal.kind === 'role') return removal.role === (principal as typeof removal).role
     if (removal.kind === 'github') {
       const other = principal as typeof removal
       return removal.repositoryId === other.repositoryId && (removal.workflow ?? other.workflow) === other.workflow && (removal.branch ?? other.branch) === other.branch && (removal.event ?? other.event) === other.event
@@ -197,6 +210,8 @@ export function fakeGrants(options: {
         return who.kind === 'app' && who.clientId === principal.clientId
       case 'all-apps':
         return who.kind === 'app' && who.clientId in options.apps
+      case 'role':
+        return who.kind === 'user' && options.roles[who.userId]?.toUpperCase() === principal.role
       case 'github':
         return (
           who.kind === 'github' &&
@@ -333,7 +348,7 @@ export function fakeGrants(options: {
       }),
       can: grant.can,
       // The team's roles cap what it gives a person.
-      capped: grant.principals.some((principal) => principal.kind === 'user' || principal.kind === 'all-users'),
+      capped: grant.principals.some((principal) => principal.kind === 'user' || principal.kind === 'all-users' || principal.kind === 'role'),
       by: grant.by,
       at: grant.at,
     }

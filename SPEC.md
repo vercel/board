@@ -958,7 +958,12 @@ await team.revokeGrant(grant.id)
   ID and kept by client ID). `all-users` (every person on the team),
   `all-projects` (every project on the board's team, in production, preview,
   or development), and `all-apps` (every app installed on the team) are
-  groups. `everyone` is everyone the board lets in some other way. A
+  groups. `role` (every person with a team role, `CONTRIBUTOR`, taken in any
+  case and kept in capitals) and `access-group` (every person in an access
+  group, named by name or ID and kept by `ag_…` ID) sit between: closer than
+  a group, farther than one principal. A board that verifies tokens itself
+  takes an access group's ID alone, and knows no one's role or groups, so
+  they let no one in there. `everyone` is everyone the board lets in some other way. A
   development token that carries a user is that user.
 - **A project is its team's.** A grant keeps the board's team on each
   project it names (`teamId`, from the token's `owner_id`), and matches a
@@ -980,13 +985,15 @@ await team.revokeGrant(grant.id)
 - **How grants combine,** for a caller and a channel, among the grants that
   name it: the most specific pattern wins (an exact channel, then the longest
   subtree, then `*`); among the grants naming that pattern, the closest
-  principal (one principal, then a group, then `everyone`); grants tied there
+  principal (one principal, then a role or access group, then a group, then
+  `everyone`); grants tied there
   add up; and a cap limits the result: the most the caller may do, whatever
   the grants say, which Vercel's API works out from a person's team role (a
   viewer reads and reacts) or an app's scopes (`read:messageboard` alone only
   reads). `grantAccess` in `@vercel/board/access` is this, from plain data,
   which a board and Vercel's API both run: the caller, the grants, whether
-  the caller is on the team (`member`, `teamProject`, `teamApp`), its `cap`,
+  the caller is on the team (`member`, `teamProject`, `teamApp`), a person's
+  `role` and `accessGroups`, its `cap`,
   and the `can` its `x-board-can` narrows it to. A `can` that doesn't parse throws `InvalidCan`,
   `code` `invalid_can`. `everyone` never lets anyone in: it only shapes what
   callers something else lets in get, a person on the team, or a project or
@@ -2417,7 +2424,7 @@ board schemas [list]                           the built-in schemas, then the bo
 board schemas inspect <schema>                 e.g. sandbox@1; its JSON Schema
 board schemas create <schema> (--file <path> | --data <json>) [--description <text>]   registers a version, for good, from its JSON Schema in a file, - for stdin, or written inline; needs manage at *
 board grants [list]                            the board's grants; needs manage at *
-board grants create <principal>... --can <pattern=permissions>... [--lock-me-out]   --user, --project, --github, --oidc, --app, --all-users, --all-projects, --all-apps, --everyone; modifiers after each
+board grants create <principal>... --can <pattern=permissions>... [--lock-me-out]   --user, --project, --github, --oidc, --app, --role, --access-group, --all-users, --all-projects, --all-apps, --everyone; modifiers after each
 board grants create --file <path> [--lock-me-out]   several grants in one write, from a JSON array of them; - reads stdin
 board grants update <grant> [--add-<kind> …]... [--remove-<kind> …]... [--can …]... [--lock-me-out]   --can replaces
 board grants explain [<principal>] <channel>   which grant decides, for you or someone else

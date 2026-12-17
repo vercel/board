@@ -24,7 +24,7 @@ type PrincipalInput = Protocol['createGrant']['input']['principals'][number]
 type GrantCan = Record<string, 'all' | Permission[]>
 
 /** What starts a principal, after `--`, `--add-`, or `--remove-`. */
-export const KINDS = ['user', 'project', 'github', 'oidc', 'app', 'all-users', 'all-projects', 'all-apps', 'everyone'] as const
+export const KINDS = ['user', 'project', 'github', 'oidc', 'app', 'role', 'access-group', 'all-users', 'all-projects', 'all-apps', 'everyone'] as const
 type Kind = (typeof KINDS)[number]
 export type Prefix = '' | 'add-' | 'remove-'
 
@@ -130,6 +130,10 @@ function inputOf(started: Started): PrincipalInput {
       return { kind: 'oidc', issuer: value, claims: started.claims ?? {}, ...(started.audience !== undefined ? { audience: started.audience } : {}) }
     case 'app':
       return { kind: 'app', app: value }
+    case 'role':
+      return { kind: 'role', role: value }
+    case 'access-group':
+      return { kind: 'access-group', accessGroup: value }
     case 'all-projects':
       return { kind: 'all-projects', ...(environments ? { environments } : {}) }
     default:
@@ -212,8 +216,12 @@ const canWords = (can: readonly Permission[]) => (can.length === PERMISSIONS.len
 function levelFlag(level: NonNullable<Explanation['level']>, kind: Kind | null, grants: Explanation['grants']): string | null {
   if (level === 'everyone') return '--everyone'
   const kinds = [...new Set(grants.flatMap((grant) => grant.principals.map((principal) => principal.kind)))]
+  if (level === 'role') {
+    const of = kinds.filter((one) => one === 'role' || one === 'access-group')
+    return of.length === 1 ? `--${of[0]}` : null
+  }
   const group = level === 'group'
-  const of = kinds.filter((one) => (one === 'all-users' || one === 'all-projects' || one === 'all-apps') === group && one !== 'everyone')
+  const of = kinds.filter((one) => (one === 'all-users' || one === 'all-projects' || one === 'all-apps') === group && one !== 'everyone' && one !== 'role' && one !== 'access-group')
   if (group) {
     if (kind === 'user') return '--all-users'
     if (kind === 'project') return '--all-projects'

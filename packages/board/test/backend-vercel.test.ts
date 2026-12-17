@@ -197,6 +197,7 @@ describe('vercel()', () => {
       'grants: lets the most specific pattern decide, then the closest principal there, and adds up ties': 'passed',
       'grants: lets everyone narrow what something else lets in, and lets no one in itself': 'passed',
       'grants: caps a person by their team role, so a viewer reads but neither posts nor manages': 'passed',
+      'grants: names a team role in capitals, as a level between one principal and every person': 'passed',
       'grants: names an app by its slug or client ID, keeps it by client ID, and every app as a group': 'passed',
       'grants: takes manage at each pattern a grant names to change it, and at * to list them': 'passed',
       "paging: pages back through a channel's threads by their `older`, each thread once": 'passed',

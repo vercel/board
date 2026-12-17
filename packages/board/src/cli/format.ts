@@ -382,6 +382,10 @@ export function principalFlags(principal: PrincipalView): string {
       return `--all-projects --environment ${principal.environments.join(',')}`
     case 'app':
       return `--app ${principal.name ?? principal.clientId}`
+    case 'role':
+      return `--role ${principal.role.toLowerCase()}`
+    case 'access-group':
+      return `--access-group ${principal.name ?? principal.accessGroupId}`
     default:
       return `--${principal.kind}`
   }

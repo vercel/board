@@ -295,10 +295,11 @@ export const patternsOf = (can: WrittenCan): ChannelPattern[] => Object.keys(can
 
 /**
  * How close a grant's principal is to a caller: one named principal (a user, a project, a
- * repository's workflows, an issuer's claims), a group of them (`all-users`, `all-projects`), or
- * `everyone`. The closest decides where grants name the same pattern.
+ * repository's workflows, an issuer's claims), a person's team role or access group (`role`,
+ * `access-group`), a group of them (`all-users`, `all-projects`), or `everyone`. The closest
+ * decides where grants name the same pattern.
  */
-export const LEVELS = ['principal', 'group', 'everyone'] as const
+export const LEVELS = ['principal', 'role', 'group', 'everyone'] as const
 export type Level = (typeof LEVELS)[number]
 
 /** A grant that matched a caller: how close its principal is, and what its `can` gives at each pattern. */

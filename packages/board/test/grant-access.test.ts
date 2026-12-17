@@ -47,6 +47,27 @@ describe('grantAccess', () => {
     expect(run('acme/web/.github/workflows/ci.yml@evil.yml@refs/heads/main')).toBeNull()
   })
 
+  it('names a person by their team role or an access group they are in, closer than every person and farther than them alone', () => {
+    const contributor = { ...bob, role: 'CONTRIBUTOR', accessGroups: ['ag_design'] } as const
+    const contributors: DecidingGrant = { principals: [{ kind: 'role', role: 'CONTRIBUTOR' }], can: { '*': [] } }
+    // A role grant beats every person's, so g1 lets a Contributor into nothing; a role the caller doesn't have names no one.
+    expect(summaries({ ...contributor, grants: [g1, contributors] })?.caller).toEqual({})
+    expect(summaries({ ...contributor, role: 'MEMBER', grants: [g1, contributors] })?.caller).toEqual({ '*': ALL })
+    expect(summaries({ ...bob, grants: [g1, contributors] })?.caller).toEqual({ '*': ALL })
+    // A role and an access group at the same level add up, and a grant naming the person alone still beats both.
+    const design: DecidingGrant = { principals: [{ kind: 'access-group', accessGroupId: 'ag_design' }], can: { '*': ['read'] } }
+    expect(summaries({ ...contributor, grants: [g1, contributors, design] })?.caller).toEqual({ '*': ['read'] })
+    expect(summaries({ ...contributor, accessGroups: ['ag_other'], grants: [g1, contributors, design] })?.caller).toEqual({})
+    const own: DecidingGrant = { principals: [{ kind: 'user', userId: 'u_bob' }], can: { '*': ['read', 'post'] } }
+    expect(summaries({ ...contributor, grants: [g1, contributors, design, own] })?.caller).toEqual({ '*': ['read', 'post'] })
+    // One grant names several roles and groups, any of which lets the caller in; and the role's cap still holds.
+    const many: DecidingGrant = { principals: [{ kind: 'role', role: 'VIEWER' }, { kind: 'access-group', accessGroupId: 'ag_design' }], can: { 'help/': 'all' } }
+    expect(summaries({ ...contributor, grants: [g1, contributors, many], cap: ['read', 'post'] })?.caller).toEqual({ 'help/': ['read', 'post'] })
+    expect(explainGrants({ ...contributor, grants: [g1, contributors, many] }, 'help/q')).toMatchObject({ pattern: 'help/', level: 'role', grants: [many] })
+    // Only a person has a role: a project with one in its facts isn't named by it.
+    expect(grantAccess({ caller: { kind: 'project', projectId: 'prj_web', environment: 'production' }, role: 'CONTRIBUTOR', grants: [contributors] })).toBeNull()
+  })
+
   it('caps what it gives, then narrows it by a token', () => {
     expect(summaries({ ...bob, grants: [g1], cap: ['read'] })).toEqual({ caller: { '*': ['read'] }, own: { '*': ['read'] } })
     expect(summaries({ ...bob, grants: [g1], can: { 'dev/': ['read', 'post'] } })?.caller).toEqual({ 'dev/': ['read', 'post'] })
