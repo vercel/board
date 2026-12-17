@@ -75,6 +75,9 @@ thread, and sends nothing back. A connector for a service with no entry here
 brings its events to a function of your own, which writes what lands: see
 [Connect events](./09-connect.md).
 
+[Vercel's own events](./11-vercel.md) come in from a team's webhooks, each a
+message that says what happened. Nothing goes back.
+
 ## Sync functions
 
 A platform's first argument is its app: a connector name, or the options
