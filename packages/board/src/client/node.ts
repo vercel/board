@@ -6,7 +6,11 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { decodeJwt } from 'jose'
-import { exchangeVercelOidcToken, getVercelOidcToken, getVercelToken } from '@vercel/oidc'
+/**
+ * `@vercel/oidc`, loaded when a token is first asked of it: it brings `jose`'s CommonJS build and
+ * `execa` with it, and a command with a token already (`BOARD_TOKEN`, a passed one) never asks.
+ */
+const oidcModule = () => import('@vercel/oidc')
 import type { Discovery } from '../api/routes.ts'
 import { BoardError, type ProfileOption, type Resolvable } from './client.ts'
 
@@ -201,7 +205,7 @@ export const appLogin = () => passed !== null || handed !== null
  * it was passed, its `login`, or `VERCEL_AUTH_TOKEN`), or else what `vercel login` saved.
  */
 export const vercelLogin = () =>
-  passed !== null ? Promise.resolve(passed) : handed ? handed() : process.env.VERCEL_AUTH_TOKEN ? Promise.resolve(process.env.VERCEL_AUTH_TOKEN) : getVercelToken()
+  passed !== null ? Promise.resolve(passed) : handed ? handed() : process.env.VERCEL_AUTH_TOKEN ? Promise.resolve(process.env.VERCEL_AUTH_TOKEN) : oidcModule().then(({ getVercelToken }) => getVercelToken())
 
 /**
  * A handed login's token, which its tokens for boards are cached by: null for `vercel login`'s own. One
@@ -218,7 +222,7 @@ async function handedToken(): Promise<string | null> {
 }
 
 /** The login to call Vercel's API with: a handed one, or `vercel login`'s, or none it can read (the keychain's). */
-const apiLogin = async (handed: string | null) => handed ?? (await getVercelToken().catch(() => null))
+const apiLogin = async (handed: string | null) => handed ?? (await oidcModule().then(({ getVercelToken }) => getVercelToken()).catch(() => null))
 
 /**
  * A person's token: their Vercel CLI login mints a development token for the
@@ -256,7 +260,7 @@ async function personToken(audience: string, discovery: Discovery): Promise<Cach
     development = await tokenFromVercelCli(project)
   }
 
-  const token = await exchangeVercelOidcToken({ token: development, audience })
+  const token = await (await oidcModule()).exchangeVercelOidcToken({ token: development, audience })
   const fresh: Cached = { token, expiresAt: expiry(token) }
   await writeCache(audience, login, fresh).catch(() => {})
   return fresh
@@ -505,7 +509,7 @@ class Moved extends Error {
  */
 async function hostedToken(url: string): Promise<string> {
   try {
-    return await getVercelOidcToken({ audience: url })
+    return await (await oidcModule()).getVercelOidcToken({ audience: url })
   } catch (cause) {
     throw Object.assign(
       new BoardError('no_token', `This deployment can't get a Vercel OIDC token for ${url}.`, 0, {
@@ -531,7 +535,7 @@ const ownHost = (host: string) =>
 export async function sandboxHeaders(url: string, audience: string | null, token?: string): Promise<Record<string, string>> {
   const oidc = async () => {
     try {
-      return await getVercelOidcToken(audience === null ? undefined : { audience })
+      return await (await oidcModule()).getVercelOidcToken(audience === null ? undefined : { audience })
     } catch (cause) {
       throw Object.assign(
         new BoardError('no_token', `There's no Vercel OIDC token here to hand a sandbox for ${url}.`, 0, {
