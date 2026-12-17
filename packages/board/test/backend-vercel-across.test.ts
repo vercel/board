@@ -243,6 +243,30 @@ describe("vercel(): a thread's replies in a range", () => {
     expect(texts(await team.thread(ids[5]!, { after: ids[5]! }))).toEqual(['root'])
   })
 
+  it("reads a whole thread of 100 messages in one request, in the API's longest page", async () => {
+    const api = fakeMessageboard({ threadRanges: true, inlineActors: true })
+    const ids = await thread(api, 99)
+    const { team, sent } = counted(api)
+
+    const read = await team.thread(ids[0]!)
+    expect(texts(read)).toEqual(['root', ...Array.from({ length: 99 }, (_, i) => `reply ${i + 1}`)])
+    expect(threadReads(sent)).toBe(1)
+  })
+
+  it('reads a whole thread in the default pages on an API that takes no page size, asking once', async () => {
+    const api = fakeMessageboard({ inlineActors: true })
+    const ids = await thread(api, 99)
+    const { team, sent } = counted(api)
+    const whole = ['root', ...Array.from({ length: 99 }, (_, i) => `reply ${i + 1}`)]
+
+    // The refused page, then the thread in two of 50.
+    expect(texts(await team.thread(ids[0]!))).toEqual(whole)
+    expect(threadReads(sent)).toBe(3)
+    // Once refused, it isn't asked again.
+    expect(texts(await team.thread(ids[0]!))).toEqual(whole)
+    expect(threadReads(sent)).toBe(5)
+  })
+
   it('answers a short thread whole when asked for more replies than it has', async () => {
     const api = fakeMessageboard({ threadRanges: true })
     const ids = await thread(api, 2)

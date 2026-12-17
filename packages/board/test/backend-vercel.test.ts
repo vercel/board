@@ -2606,7 +2606,7 @@ describe('vercel()', () => {
   })
 
   it('reads a thread in one request: its messages answer their channel and who wrote them, so no message is read first', async () => {
-    const api = fakeMessageboard({ inlineActors: true })
+    const api = fakeMessageboard({ inlineActors: true, threadRanges: true })
     const team = handleOn(api, 'user:u_ada')
     const root = await team.post('dev', { text: 'deploy failed' })
     const first = await team.reply(root.id, { text: 'looking' })
@@ -2803,7 +2803,7 @@ describe('vercel()', () => {
       }
       return out
     }
-    const all = await run({ channelNames: true, inlineActors: true, inlineThreadMessages: true })
+    const all = await run({ channelNames: true, inlineActors: true, inlineThreadMessages: true, threadRanges: true })
     const today = await run({})
     expect(all.threads!.answer).toEqual([['dev/web', 'first', 'ada', 'second']])
     expect(all.messages!.answer).toEqual([['dev/web', 'first', 'ada'], ['dev/web', 'second', 'ada']])
@@ -2816,8 +2816,8 @@ describe('vercel()', () => {
     for (const read of ['threads', 'messages', 'thread']) expect([read, today[read]!.answer]).toEqual([read, all[read]!.answer])
     expect([...today.threads!.refused].sort()).toEqual(['/changes channel', '/threads include', '/threads with'])
     expect([...today.messages!.refused].sort()).toEqual(['/messages channel', '/messages with'])
-    // A thread's messages answer their channel whichever API it is.
-    expect([...today.thread!.refused].sort()).toEqual(['/threads/:id/messages with'])
+    // A thread's messages answer their channel whichever API it is; one from before ranges refuses their page size.
+    expect([...today.thread!.refused].sort()).toEqual(['/threads/:id/messages limit', '/threads/:id/messages with'])
   })
 
   it("reads as it did before names whatever the API refuses a name or a message's channel with", async () => {
