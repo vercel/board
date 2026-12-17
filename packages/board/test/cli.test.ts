@@ -269,6 +269,18 @@ describe('cli', () => {
     }
   }, 30_000)
 
+  it('takes an HTML page that says content-disposition: inline for the page it is, not a file', async () => {
+    // vercel.com's login page, where a signed-out request to a dashboard URL ends, says it.
+    const login = await serve(async () => new Response('<!DOCTYPE html><h1>Log in</h1>', { headers: { 'content-type': 'text/html; charset=utf-8', 'content-disposition': 'inline' } }))
+    try {
+      const result = await vb(['read', 'general', '--url', `${login.origin}/acme/~/board`, '--json'], { PATH: '', XDG_DATA_HOME: await tmp('board-data-') })
+      expect(result).toMatchObject({ code: 1, stdout: '' })
+      expect(failure(result).message).toContain('is behind Vercel Deployment Protection')
+    } finally {
+      await login.close()
+    }
+  })
+
   it('keeps its own error for a non-board HTML page, and keeps credentials off other origins', async () => {
     const missing = await serve(async () => new Response('<!DOCTYPE html><h1>404</h1>', { status: 404, headers: { 'content-type': 'text/html' } }))
     try {
