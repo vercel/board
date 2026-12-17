@@ -525,6 +525,9 @@ const partialApiId = (value: string): { root: string | null } | null => {
   return { root: thread ? `msg_${thread[1]}_1` : null }
 }
 
+/** What a failure says of a message ID cut short, under its headline. */
+const CUT_SHORT = `It looks like a message ID cut short: a whole one is msg_<thread>_<n>, ending in the message's number. Check the full ID.`
+
 /** Whether an argument names a message rather than a channel: `#<id>`, or an ID that goes bare. */
 const isMessageRef = (value: string) => /^#[^\s/]+$/.test(value) || bareId(value)
 
@@ -1176,6 +1179,10 @@ function failureOf(error: unknown): Failure {
     return { ...theirs('not_found', code, `Couldn't find channel ${current.args[1]}.`, [{ instruction: 'See the channels', argv: [...cli(), 'channels', ...onThisBoard()] }]), details: [] }
   if (status === 404) {
     const thing = missing()
+    // A message's ID cut short (`#msg_<thread>`, as a listing's `#msg_<thread>_1` without its number) says so, as a read of it without the `#` does.
+    const partial = thing?.startsWith('message #') ? partialApiId(thing.slice('message #'.length)) : null
+    if (thing && partial)
+      return { ...theirs('not_found', specific('not_found'), `Couldn't find ${thing}.${partial.root ? ` Did you mean ${partial.root}?` : ''}`), details: [CUT_SHORT] }
     // What it names says it, and the board's "message not found: 812" says no more.
     return thing ? { ...theirs('not_found', specific('not_found'), `Couldn't find ${thing}.`), details: [] } : theirs('not_found', specific('not_found'), `Can't ${doing()}.`)
   }
@@ -1803,7 +1810,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
             reason: 'channel_not_found',
             message: `Couldn't find channel ${target}.${guess ? ` Did you mean ${guess}?` : ''}`,
             details: [
-              ...(partial ? [`It looks like a message ID cut short: a whole one is msg_<thread>_<n>, ending in the message's number. Check the full ID.`] : []),
+              ...(partial ? [CUT_SHORT] : []),
               'A channel appears with its first post: one nobody has posted in yet is not there to read.',
               ...(teamDefault ? [`This is ${teamDefault.team ?? 'the team'}'s default board: --name reads another of its boards.`] : []),
             ],
