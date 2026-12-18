@@ -322,11 +322,15 @@ function parse(argv: string[]) {
   const sub = word === 'tasks' || word === 'inbox' ? subcommandOf(word) : undefined
   const theirs = sub && new Set([...sub.options, ...(sub.filters ? filterOptions : []), ...globalOptions].map((option) => option.name))
   const elsewhere = theirs && ordered.find((option) => !theirs.has(option.name))
-  if (elsewhere)
+  if (elsewhere) {
+    // `tasks complete --result "..."`: the option is named for what this verb takes as an argument.
+    const argument = elsewhere.value !== undefined && sub.arguments.find((one) => one.name === elsewhere.name)
+    const instead = argument ? [{ instruction: `Pass the ${argument.name} as an argument`, argv: rerunWithout([`--${elsewhere.name}`], elsewhere.value!) }] : []
     throw usage(`Unknown option --${elsewhere.name} for ${named()} ${word} ${sub.name}.`, {
       reason: 'unknown_option',
-      next: [{ instruction: 'See all options', argv: [...cli(), word!, sub.name, '--help'] }],
+      next: [...instead, { instruction: 'See all options', argv: [...cli(), word!, sub.name, '--help'] }],
     })
+  }
   const lists = word === 'inbox' && !sub ? new Set([...specOf(word)!.options, ...globalOptions].map((option) => option.name)) : undefined
   const verbs = lists && ordered.find((option) => !lists.has(option.name))
   if (verbs) throw foreignOption(verbs.name, word!)
