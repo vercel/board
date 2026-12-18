@@ -10,6 +10,11 @@ export type SlackText = { markdown?: (markdown: string) => string; mrkdwn?: (mar
 export const MARKDOWN_MAX = 12_000
 /** The most notification text Slack takes: an edit over 4,000 characters is refused. */
 export const TEXT_MAX = 3900
+/** What a notification shows of a message: its text, cut to what Slack takes. */
+export function notificationText(text: string): string {
+  const said = Array.from(text)
+  return said.length > TEXT_MAX ? `${said.slice(0, TEXT_MAX - 1).join('')}…` : text
+}
 /** The most rows Slack shows on a table's page, which is all of ours. */
 const ROWS_MAX = 100
 
@@ -63,11 +68,9 @@ export function deploymentsLayout(markdown: string, deployments: VercelDeploymen
   const after = [skipped.length ? `${skipped.length} skipped: ${skipped.map((deployment) => markdownLink(deployment.project, deployment.projectUrl)).join(', ')}` : '', markdown.slice(at + list.length).trim()].filter(Boolean).join('\n\n')
   if (before.length + after.length > MARKDOWN_MAX) return null
   const prose = (text: string) => (text ? [{ type: 'markdown', text: as.markdown?.(text) ?? text }] : [])
-  const said = Array.from(
-    [before && (as.mrkdwn?.(before) ?? before), built.map((deployment) => `${deployment.project}: ${deployment.status}`).join(', '), after && (as.mrkdwn?.(after) ?? after)].filter(Boolean).join('\n'),
-  )
+  const said = [before && (as.mrkdwn?.(before) ?? before), built.map((deployment) => `${deployment.project}: ${deployment.status}`).join(', '), after && (as.mrkdwn?.(after) ?? after)].filter(Boolean).join('\n')
   return {
-    text: said.length > TEXT_MAX ? `${said.slice(0, TEXT_MAX - 1).join('')}…` : said.join(''),
+    text: notificationText(said),
     // Every row on one page: Slack shows five and pages the rest otherwise.
     blocks: [...prose(before), { type: 'data_table', caption: 'Vercel deployments', page_size: built.length, rows }, ...prose(after)],
   }

@@ -1499,7 +1499,8 @@ person's) trusts the sync that said it, the board's own or the project
   Updated) in place of the lines, the ones Vercel skipped in a line under it:
   one message that follows the comment's edits. It stays lines where Slack
   refuses the layout, a renderer wrote the deployments its own way, or the
-  message goes out with files. `vb inspect` keeps rendering Vercel's own table,
+  message goes out with files, and a renderer's own layout takes its place.
+  `vb inspect` keeps rendering Vercel's own table,
   which it shows well. The board stores what the bot wrote, and `--json` and
   the API return it unchanged.
 
@@ -2978,6 +2979,19 @@ including pending work and retries; they do not rewrite already delivered copies
 A renderer can read the message's labels. When a label change changes what a
 delivered copy renders to, board edits that copy, so a PR root can show its
 state. The default renderer reads no labels, so labels alone never edit a copy.
+
+Where a platform lays messages out itself, a renderer returns
+`{ markdown, layout }`. The layout's type is its provider's
+(`SyncProvider<E, L>`): Slack's is Block Kit (`slackLayout(…)`, Chat SDK cards
+included, with `slackBody` where the message's markdown goes), `chatSdk()`'s a
+Chat SDK card, and GitHub's and Linear's `never`, so a layout there doesn't
+compile. board treats the layout as opaque: it hands it to the provider beside
+the markdown, never with files, and a label change that changes either edits
+the copy. The markdown stays the message and says everything the layout shows:
+it's the notification text, and the provider posts it instead wherever it
+drops the layout (files, a refusal, more than the platform takes), on the same
+copy for an edit. The provider makes the layout safe as it does the markdown:
+Slack keeps another platform's broadcasts inert in every string of it.
 
 ### The rules
 

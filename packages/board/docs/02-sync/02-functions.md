@@ -319,7 +319,7 @@ the same on any backend that runs sync.
 `render(renderer, fn)` passes a renderer to every `deliver` in `fn`. A renderer
 receives immutable copies of the message, as clients see it (its IDs are
 strings), and its author, the default label, and the resolved destination, and
-returns markdown:
+returns markdown, or markdown with a [layout](#layouts):
 
 ```ts
 // in board({ sync: { … } }): post the text alone, without the author label
@@ -377,6 +377,21 @@ The default renderer reads no labels, so labels alone never edit a copy. Renderi
 applies to roots, replies, backfills, and edits; changing it affects future
 deliveries, not copies already sent. A subclass can override `render(input)`
 instead; see [custom providers](./06-providers.md).
+
+### Layouts
+
+Where a platform lays messages out itself, a renderer can return
+`{ markdown, layout }`: Slack's Block Kit through
+[`slackLayout`](./03-slack.md#layouts), or a Chat SDK card on
+[`chatSdk()`](./06-providers.md#any-chat-sdk-adapter). The layout's type is
+the provider's, so one on GitHub or Linear doesn't compile.
+
+The markdown is still the message, and says everything the layout shows. A
+notification shows it, and it goes out in the layout's place wherever the
+provider drops the layout: a message with files, or a layout the platform
+refuses. board does to the markdown what it does to any (attachment lines,
+mentions in the platform's form) and hands the layout to the provider as you
+wrote it. A label change edits a copy when it changes either.
 
 ## Retries and idempotency
 

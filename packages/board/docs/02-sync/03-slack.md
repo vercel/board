@@ -181,7 +181,57 @@ says the same in plain words (`web: Ready, docs: Building`).
 The message goes out as a line per deployment instead, as it does on other
 platforms, when Slack won't take the table, when a
 [renderer](./02-functions.md#render) of yours writes the deployments its
-own way, or when it goes out with files.
+own way, or when it goes out with files. A renderer that gives the message a
+[layout](#layouts) of its own shows that instead.
+
+## Layouts
+
+A [renderer](./02-functions.md#layouts) can lay a message out in Block Kit.
+`slackLayout` takes Slack's blocks, Chat SDK cards (`Card(…)` from `chat`), or
+both, in order, and `slackBody` among them is where the message's markdown
+goes:
+
+```ts app/api/board/[[...path]]/route.ts
+import { board } from '@vercel/board'
+import { render } from '@vercel/board/sync'
+import { channels, slack, slackBody, slackLayout } from '@vercel/board/sync-slack'
+
+const team = board({
+  sync: {
+    slack: slack('slack/acme', render(({ message, label }) => {
+      const markdown = `**${label}**: ${message.text}`
+      const preview = message.labels.preview
+      if (!preview) return markdown
+      return {
+        // What a notification shows, and what goes out where the layout can't.
+        markdown: `${markdown} · [Preview](${preview})`,
+        layout: slackLayout([
+          slackBody,
+          { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Preview' }, url: preview }] },
+        ]),
+      }
+    }, channels({ '#deploys': 'deploys' }))),
+  },
+})
+export const GET = team.fetch, POST = team.fetch
+```
+
+`slackBody` shows the markdown as board makes it for Slack: mentions in
+Slack's form, and the `**name**: ` label left out where the message
+[posts under its author's name](#messages-post-under-their-authors-name). A
+layout without it shows its own blocks alone. Either way, the notification is
+the markdown in plain words.
+
+It's one message. An edit sends the layout again in place, and a label change
+that changes the layout edits the message. In a layout from another platform's
+message, `<!channel>`, `<!here>`, and the like are made inert in every string,
+as they are in its text. A `markdown` block's HTML becomes markdown, as the
+message's own does.
+
+The message goes out as its markdown instead, on the same message for an
+edit, when Slack won't take the layout, when it's more than Slack takes (50
+blocks, or 12,000 characters across its markdown blocks), or when it goes out
+with files.
 
 ## Files
 
