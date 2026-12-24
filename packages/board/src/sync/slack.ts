@@ -1,18 +1,18 @@
 import { ChatSyncProvider, type ChatInput } from './chat-provider.ts'
-import type { Adapter, Message as ChatMessage } from 'chat'
+import type { Adapter, CardElement, Message as ChatMessage } from 'chat'
 import { markdownOf } from './chat.ts'
 import { z } from 'zod'
 import { envelope, eventSchema } from './events.ts'
 import { opensBlock, UnreadableError, type ResolvedTarget, type ProviderPost, type ProviderDelivery, type ProviderFile, type ProviderSender, type SyncContext, type ReceivedEvent, type FetchedLink, type PersonOf } from './provider.ts'
 import type { SourceJoin, SourceMessage, SourceRead } from '../api/routes.ts'
-import { stringifyMarkdown } from 'chat'
+import { isCardElement, stringifyMarkdown } from 'chat'
 import { LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, type ExternalAuthor, type ExternalLink, type ExternalSnapshot } from '../contract/external.ts'
 import { extractMentions } from '../contract/mentions.ts'
 import { MESSAGE_TEXT_MAX } from '../contract/schemas.ts'
-import { createSlackAdapter } from '@chat-adapter/slack'
+import { cardToBlockKit, createSlackAdapter } from '@chat-adapter/slack'
 import { connectSlackAdapter } from '@vercel/connect/chat'
 import type { SyncFn } from './fn.ts'
-import { deploymentsLayout, MARKDOWN_MAX, TEXT_MAX, type SlackBlock, type SlackText } from './slack-deployments.ts'
+import { deploymentsLayout, MARKDOWN_MAX, notificationText, type SlackBlock, type SlackText } from './slack-deployments.ts'
 import type { VercelDeployment } from '../contract/bots.ts'
 
 type SlackChannel = { id?: string; name?: string; is_member?: boolean; is_private?: boolean; is_im?: boolean; is_mpim?: boolean; is_ext_shared?: boolean }
@@ -269,11 +269,85 @@ export function imagesLayout(markdown: string, images: { id: string; name: strin
   const prose = markdown.trim()
   const shown = prose ? (as.markdown?.(prose) ?? prose) : ''
   if (shown.length > MARKDOWN_MAX) return null
-  const said = Array.from(prose ? (as.mrkdwn?.(prose) ?? prose) : images.map((image) => image.name).join(', '))
   return {
-    text: said.length > TEXT_MAX ? `${said.slice(0, TEXT_MAX - 1).join('')}…` : said.join(''),
+    text: notificationText(prose ? (as.mrkdwn?.(prose) ?? prose) : images.map((image) => image.name).join(', ')),
     blocks: [...(shown ? [{ type: 'markdown', text: shown }] : []), ...images.map((image) => imageBlock(image.id, image.name))],
   }
+}
+
+/** Where a layout shows the message's markdown: `slackBody`'s type, which Slack has no block of. */
+const BODY = 'board:body'
+/** The most blocks Slack takes in a message. */
+const BLOCKS_MAX = 50
+
+/**
+ * Where a Slack layout shows the message's markdown, as board made it for Slack: its mentions in
+ * Slack's form, and its `**name**: ` label left out where Slack shows the author as the sender.
+ * Without it, a layout shows its own blocks alone.
+ */
+export const slackBody: SlackBlock = Object.freeze({ type: BODY })
+
+/**
+ * How a renderer lays a message out in Slack: its blocks, which `slackLayout` makes. The markdown
+ * the renderer returns with it says everything it shows: it's what a notification shows, and what
+ * goes out instead where board drops the layout (a message with files, one Slack refuses).
+ */
+export type SlackLayout = { readonly blocks: readonly SlackBlock[] }
+export type { SlackBlock }
+
+/**
+ * A layout for a renderer to return with its markdown (`{ markdown, layout }`): Block Kit blocks,
+ * and Chat SDK cards (`Card(…)` from `chat`) as the blocks Slack's adapter makes of them, in order.
+ * `slackBody` among them is where the message's markdown goes.
+ */
+export function slackLayout(content: CardElement | readonly (SlackBlock | CardElement)[]): SlackLayout {
+  const parts = isCardElement(content) ? [content] : content
+  return { blocks: parts.flatMap((part) => (isCardElement(part) ? cardToBlockKit(part) : [part])) }
+}
+
+/**
+ * A renderer's layout with the message's markdown in it: a markdown block where `slackBody` is,
+ * and `text`, which is what a notification shows, the markdown in plain words. Null when it's more
+ * than Slack takes: more blocks, or more text across its markdown blocks.
+ */
+function bodyLayout(markdown: string, blocks: readonly SlackBlock[], as: SlackText = {}): { text: string; blocks: SlackBlock[] } | null {
+  const prose = markdown.trim()
+  const shown = prose ? (as.markdown?.(prose) ?? prose) : ''
+  const placed = blocks.flatMap((block) => (block.type !== BODY ? [block] : shown ? [{ type: 'markdown', text: shown }] : []))
+  const written = placed.reduce((length, block) => length + (block.type === 'markdown' && typeof block.text === 'string' ? block.text.length : 0), 0)
+  if (placed.length === 0 || placed.length > BLOCKS_MAX || written > MARKDOWN_MAX) return null
+  return { text: notificationText(as.mrkdwn?.(prose) ?? prose), blocks: placed }
+}
+
+/** Every string in a block, made inert as `withoutBroadcasts` makes text: for a layout that shows what another platform's users wrote. */
+const inert = (value: unknown): unknown =>
+  typeof value === 'string'
+    ? withoutBroadcasts(value)
+    : Array.isArray(value)
+      ? value.map(inert)
+      : typeof value === 'object' && value !== null
+        ? Object.fromEntries(Object.entries(value).map(([key, child]) => [key, inert(child)]))
+        : value
+
+/** A layout's text and blocks, from the markdown they go with, as a message's own text is given Slack. Null where it can't be laid out. */
+type Layout = (markdown: string, as: SlackText) => { text: string; blocks: SlackBlock[] } | null
+
+/**
+ * How Slack lays out a message: the layout its renderer gave it, or Vercel's deployments as their
+ * table. A layout's markdown blocks get the HTML hygiene the message's markdown does, and one from
+ * another platform has its broadcasts made inert in every string. Null for markdown alone.
+ */
+function layoutFor(layout: SlackLayout | undefined, deployments: VercelDeployment[] | undefined, external: boolean | undefined): Layout | null {
+  // A layout a renderer of plain JavaScript made by hand may not be one: its markdown goes out alone.
+  if (Array.isArray(layout?.blocks)) {
+    const blocks = layout.blocks.map((block) => {
+      const tidied = block.type === 'markdown' && typeof block.text === 'string' ? { ...block, text: withoutHtml(block.text) } : block
+      return external ? (inert(tidied) as SlackBlock) : tidied
+    })
+    return (markdown, as) => bodyLayout(markdown, blocks, as)
+  }
+  if (deployments) return (markdown, as) => deploymentsLayout(markdown, deployments, as)
+  return null
 }
 
 /** The images a message Slack has shows in its layout, as `imagesLayout` takes them. Slack answers a file's ID with more after a dot. */
@@ -610,9 +684,9 @@ export type SlackOptions = {
  * Syncs a Slack workspace with the board: `app` is a Vercel Connect connector
  * (`'slack/acme'`) or the options, and `sync` is what each event does, both ways,
  * like `channels({ '#prs': 'prs' })`. Invite the app to each channel it syncs:
- * it never joins one on its own.
+ * it never joins one on its own. A renderer's layout is `slackLayout(…)`'s.
  */
-export function slack(app: string | SlackOptions, sync: SyncFn<SlackEvent>): SlackProvider {
+export function slack(app: string | SlackOptions, sync: SyncFn<SlackEvent, SlackLayout>): SlackProvider {
   return new SlackProvider(typeof app === 'string' ? { adapter: app } : app, sync)
 }
 
@@ -646,11 +720,11 @@ function fromConnector(connector: string) {
   return { ...built(SLACK_CLIENT), typing: built(SLACK_TYPING_CLIENT).client }
 }
 
-export class SlackProvider extends ChatSyncProvider<SlackEvent> {
+export class SlackProvider extends ChatSyncProvider<SlackEvent, SlackLayout> {
   private readonly web: () => Promise<SlackClient | undefined>
   private scopes: Promise<string[]> | undefined
 
-  constructor(given: SlackOptions, sync: SyncFn<SlackEvent>) {
+  constructor(given: SlackOptions, sync: SyncFn<SlackEvent, SlackLayout>) {
     const connected = typeof given.adapter === 'string' ? fromConnector(given.adapter) : null
     const options = connected ? { ...given, adapter: connected.adapter, client: given.client ?? connected.client } : { ...given, adapter: given.adapter as Adapter }
     let directClient: SlackClient | undefined
@@ -1189,14 +1263,18 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
    * `Malte via support (slack)`), and their picture when it has one Slack can show, instead of the
    * app's, with the text's `**name**: ` label dropped. Without `chat:write.customize` it posts as
    * the app, label and all.
+   *
+   * A message a renderer laid out, and Vercel's deployment comment, go out in their layout, as one
+   * message; with files, as markdown.
    */
-  override async post(target: string, kind: ResolvedTarget['kind'], body: ProviderPost): Promise<ProviderDelivery> {
-    const { as, deployments, external, ...given } = body
+  override async post(target: string, kind: ResolvedTarget['kind'], body: ProviderPost<SlackLayout>): Promise<ProviderDelivery> {
+    const { as, deployments, layout, external, ...given } = body
     const html = withoutHtml(given.markdown)
     const post = { ...given, markdown: external ? withoutBroadcasts(html) : html }
-    if (deployments && !post.files?.length) {
-      const laidOut = await this.postDeployments(target, as, post.markdown, deployments)
-      if (laidOut) return laidOut
+    const laidOut = post.files?.length ? null : layoutFor(layout, deployments, external)
+    if (laidOut) {
+      const sent = await this.postLayout(target, as, post.markdown, laidOut)
+      if (sent) return sent
     }
     if (post.files?.length) {
       if (post.files.every((file) => LAYOUT_IMAGES.has(file.mimeType ?? ''))) {
@@ -1273,10 +1351,11 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
   /**
    * An edit keeps the label out only where the message went out under its author's name, and
    * sends a message's images again with its new text: Slack drops a layout an edit doesn't
-   * repeat. So an edit to a message Slack couldn't be asked about throws, with nothing changed.
+   * repeat. So an edit to a message Slack couldn't be asked about throws, with nothing changed. A
+   * message's layout is sent again with it, in place.
    */
-  override async edit(thread: string, message: string, body: ProviderPost) {
-    const { as, deployments, external, ...given } = body
+  override async edit(thread: string, message: string, body: ProviderPost<SlackLayout>) {
+    const { as, deployments, layout, external, ...given } = body
     const html = withoutHtml(given.markdown)
     const post = { ...given, markdown: external ? withoutBroadcasts(html) : html }
     // Only an app that may name a message's sender ever sent one under a name, and only one that
@@ -1288,7 +1367,8 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     const username = as ? slackUsername(as) : null
     const named = mayName && username !== null && found?.username === username
     const edited = named && as ? { ...post, markdown: withoutLabel(post.markdown, as.name) } : post
-    if (deployments && !edited.files && (await this.editDeployments(thread, message, edited.markdown, deployments))) return
+    const laidOut = edited.files ? null : layoutFor(layout, deployments, external)
+    if (laidOut && (await this.editLayout(thread, message, edited.markdown, laidOut))) return
     const images = imagesIn(found)
     if (images.length && !edited.files) {
       const text = named && as && edited.markdown.trim() === `**${as.name}**:` ? '' : edited.markdown
@@ -1313,13 +1393,13 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
   }
 
   /**
-   * Vercel's deployment comment goes out with its deployments as the table Vercel posts on a
-   * pull request, the text around them as markdown, under its author's name where the app may
-   * set one. Null, with nothing sent, when board has no client to post with, the markdown isn't
-   * one board can lay out, or Slack won't take the layout: it goes out as markdown, a line each.
+   * A message in its layout (a renderer's, or Vercel's deployments as the table Vercel posts on a
+   * pull request), under its author's name where the app may set one. Null, with nothing sent,
+   * when board has no client to post with, the markdown can't be laid out, or Slack won't take
+   * the layout: it goes out as markdown.
    */
-  private async postDeployments(target: string, as: ProviderSender | undefined, markdown: string, deployments: VercelDeployment[]): Promise<ProviderDelivery | null> {
-    if (!deploymentsLayout(markdown, deployments)) return null
+  private async postLayout(target: string, as: ProviderSender | undefined, markdown: string, layoutOf: Layout): Promise<ProviderDelivery | null> {
+    if (!layoutOf(markdown, {})) return null
     const adapter = (await this.ready()) as SlackInternals
     const web = await this.web().catch(() => undefined)
     if (!web?.chat) return null
@@ -1327,8 +1407,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     const named = as && username !== null && (await this.canCustomize(web)) ? { username, icon: slackIcon(as.avatar), name: as.name } : null
     const threadId = this.toChat(target)
     const { channel, threadTs } = adapter.decodeThreadId(threadId)
-    const message = { markdown: named ? withoutLabel(markdown, named.name) : markdown }
-    const layout = deploymentsLayout(message.markdown, deployments, textOf(adapter))
+    const layout = layoutOf(named ? withoutLabel(markdown, named.name) : markdown, textOf(adapter))
     if (!layout) return null
     const sent = await web.chat
       .postMessage({
@@ -1348,14 +1427,14 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     return { thread: this.toNative(`${adapter.name}:${channel}:${threadTs || sent.ts}`), message: sent.ts }
   }
 
-  /** An edit to that comment: its text and table, replaced. False, with nothing changed, where a post would be null, or board's client can't edit. */
-  private async editDeployments(thread: string, message: string, markdown: string, deployments: VercelDeployment[]): Promise<boolean> {
-    if (!deploymentsLayout(markdown, deployments)) return false
+  /** An edit to a message in its layout: its text and layout, replaced in place. False, with nothing changed, where a post would be null, or board's client can't edit. */
+  private async editLayout(thread: string, message: string, markdown: string, layoutOf: Layout): Promise<boolean> {
+    if (!layoutOf(markdown, {})) return false
     const adapter = (await this.ready()) as SlackInternals
     const web = await this.web().catch(() => undefined)
     if (!web?.chat?.update) return false
     const threadId = this.toChat(thread)
-    const layout = deploymentsLayout(markdown, deployments, textOf(adapter))
+    const layout = layoutOf(markdown, textOf(adapter))
     if (!layout) return false
     try {
       await web.chat.update({ channel: adapter.decodeThreadId(threadId).channel, ts: message, ...layout })

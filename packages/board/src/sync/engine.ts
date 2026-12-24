@@ -15,10 +15,11 @@ import type { SyncTarget } from '../server/targets.ts'
 import { channelOf } from '../contract/external.ts'
 import { DroppedError, type WriteSource } from '../server/middleware.ts'
 import { waitUntil } from '../server/wait-until.ts'
-import type { SyncProvider } from './provider.ts'
+import type { AnySyncProvider } from './provider.ts'
 import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
 import { SyncOverrides, immutable, type SyncRoot, type ProviderEvent, type SyncResult } from './events.ts'
 import { channelMissing, opensBlock, routesFor, ReceivedEvent, ResolvedTarget, UnreadableError, type ProviderSender, type Renderer } from './provider.ts'
+import { canonical } from '../contract/data-schemas.ts'
 import type { SyncIn, SyncOut } from './fn.ts'
 import { ChannelPath } from '../contract/schemas.ts'
 import { byVercelBot, displayText, vercelDeployments, type VercelDeployment } from '../contract/bots.ts'
@@ -188,7 +189,7 @@ function keyedEvent(key: string, platform: string, event: ExternalEvent): Extern
  * adapters and land in the backend's inbox, and what the board's subscription delivers goes out
  * to them. It reads and writes only through the backend's protocol methods, as `caller`.
  */
-export function createSyncEngine(entries: Record<string, SyncProvider>) {
+export function createSyncEngine(entries: Record<string, AnySyncProvider>) {
   let bound: SyncHost | null = null
   const host = () => {
     if (!bound) throw new Error('sync used before board() bound it')
@@ -203,7 +204,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     return (backend[method] as (caller: Caller, input: Protocol[M]['input'], signal: AbortSignal) => Promise<Protocol[M]['output']>).call(backend, caller, input, signal)
   }
 
-  const platformOf = (key: string): SyncProvider => {
+  const platformOf = (key: string): AnySyncProvider => {
     const platform = entries[key]
     if (!platform) throw badRequest(`no sync entry named ${key}`)
     return platform
@@ -468,7 +469,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * is never one: sync reads every channel, and the link's readers may not read that one. A link
    * nobody can read says why.
    */
-  async function resolveLinks(platform: SyncProvider, links: ExternalLink[], linker: { thread: string; message: string }, channel: string, carried: number, previous: ImportLink[] = []): Promise<ImportLink[]> {
+  async function resolveLinks(platform: AnySyncProvider, links: ExternalLink[], linker: { thread: string; message: string }, channel: string, carried: number, previous: ImportLink[] = []): Promise<ImportLink[]> {
     if (links.length === 0) return []
     const resolved: ResolvingLink[] = []
     for (const link of links) {
@@ -514,7 +515,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * it's too big, the board keeps no files), after one try: a preview's file never holds its message
    * back. A copy made for an earlier version of the message is kept, not made again.
    */
-  async function copyLinkFiles(platform: SyncProvider, links: ResolvingLink[], carried: number, previous: ImportLink[]): Promise<ImportLink[]> {
+  async function copyLinkFiles(platform: AnySyncProvider, links: ResolvingLink[], carried: number, previous: ImportLink[]): Promise<ImportLink[]> {
     const copiedBefore = (url: string, file: { name: string; url: string | null }) =>
       previous.find((earlier) => earlier.url === url && earlier.message === null)?.snapshot?.files.find((had) => had.attachment && had.name === file.name && had.url === file.url)?.attachment
     // What the message already carries comes first, so a new copy never pushes one out.
@@ -556,7 +557,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * becomes a line in the text, and on a board that keeps no files, a line that
    * links it where it lives; a failed fetch retries the message a few times first.
    */
-  async function importFiles(platform: SyncProvider, files: ExternalFile[], attempt: number, raw: unknown) {
+  async function importFiles(platform: AnySyncProvider, files: ExternalFile[], attempt: number, raw: unknown) {
     const attachments: Attachment[] = []
     const notes: string[] = []
     /** Why the board takes none of them, in its words, once it said so. */
@@ -962,8 +963,11 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     return platform.mention({ ...account!, id: `${platform.platform}:${user}` })
   }
 
-  /** A board message as markdown for a platform, which converts it to its own format: by `renderer`, or the provider's own. */
-  async function render(key: string, target: string, message: MessageView, actors: Actors, renderer?: Renderer): Promise<{ markdown: string; as?: ProviderSender; deployments?: VercelDeployment[] }> {
+  /**
+   * A board message as markdown for a platform, which converts it to its own format, and the layout
+   * a renderer gave it, which sync hands the provider as it came: by `renderer`, or the provider's own.
+   */
+  async function render(key: string, target: string, message: MessageView, actors: Actors, renderer?: Renderer<unknown>): Promise<{ markdown: string; layout?: unknown; as?: ProviderSender; deployments?: VercelDeployment[] }> {
     const actor = actors.byId[message.by.actor]
     // Whose word it is: the principal an actor with a profile writes for, and the platform of the
     // sync key an import came through, which may be another board's. A deployment writing as itself
@@ -976,14 +980,17 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     const attribution = `${environment}${after}`
     const platform = platformOf(key)
     const bot = byVercelBot(message, actor)
-    const body = (renderer ?? ((input) => platform.render(input)))(immutable({
+    const rendered = (renderer ?? ((input) => platform.render(input)))(immutable({
       message: { ...structuredClone(message), text: displayText(message.text, bot) },
       author: actor ? { ...actor } : null,
       mentionOf: (id: string) => nativeMention(key, id, actors),
       label: name,
       target,
     }))
-    if (typeof body !== 'string') throw badRequest('a provider renderer must return markdown')
+    const body = typeof rendered === 'string' ? rendered : typeof rendered === 'object' && rendered !== null ? rendered.markdown : undefined
+    if (typeof body !== 'string') throw badRequest('a provider renderer must return markdown, or { markdown, layout }')
+    // A message with files goes out as markdown: the layout is only ever beside text alone.
+    const laidOut = typeof rendered === 'object' && rendered.layout !== undefined && message.attachments.length === 0 ? { layout: rendered.layout } : {}
     // A text that opens a block is one only at a line's start: under its label, whichever renderer wrote it, not beside it.
     const labeled = `**${name}**: `
     const markdown = await textFor(key, actors, body.startsWith(labeled) && opensBlock(body.slice(labeled.length)) ? `**${name}**:\n\n${body.slice(labeled.length)}` : body)
@@ -991,7 +998,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     // name is what they sent, so it stays a label in the text, under the app.
     // Vercel's deployment comment goes with its deployments, for a platform that lays them out itself.
     const deployments = bot ? vercelDeployments(message.text) : null
-    return { markdown, ...(actor?.verified ? { as: { name, avatar: senderAvatar(message, actor), attribution } } : {}), ...(deployments ? { deployments } : {}) }
+    return { markdown, ...laidOut, ...(actor?.verified ? { as: { name, avatar: senderAvatar(message, actor), attribution } } : {}), ...(deployments ? { deployments } : {}) }
   }
 
   /** An author's own picture, or for one with none or the board's built-in one, its person's Vercel avatar: `claude via julian` shows Julian. */
@@ -1015,14 +1022,14 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * `render`, with a line per file where the files won't follow: on a platform
    * that takes no uploads, or one that refused them (`noted`).
    */
-  const renderFor = async (target: string, message: MessageView, actors: Actors, noted = false, renderer?: Renderer) => {
+  const renderFor = async (target: string, message: MessageView, actors: Actors, noted = false, renderer?: Renderer<unknown>) => {
     const key = keyOf(target)
     const { markdown, ...rest } = await render(key, target, message, actors, renderer)
     const lines = message.attachments.length > 0 && (noted || !platformOf(key).uploadsFiles)
     return { markdown: lines ? `${markdown}\n${attachmentNotes(message)}` : markdown, ...rest, external: message.from !== null && message.from !== 'board' }
   }
 
-  async function postReply(message: MessageView, target: string, externalThread: string, actors: Actors, renderer?: Renderer) {
+  async function postReply(message: MessageView, target: string, externalThread: string, actors: Actors, renderer?: Renderer<unknown>) {
     const replyCopy = message.replyTo === null ? undefined : (await copiesOf([message.replyTo]))[message.replyTo]?.[target]
     // A reply to a message in a platform sub-thread goes into that sub-thread; elsewhere into the main thread, as written.
     const inSubthread = replyCopy !== undefined && replyCopy.thread !== externalThread
@@ -1099,7 +1106,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * receipt comes first, so a retry sends only what's missing. If the platform
    * refuses files, the text gets a line for each; any other failure retries.
    */
-  async function deliverFiles(message: MessageView, target: string, copy: ExternalCopy, actors: Actors, renderer?: Renderer) {
+  async function deliverFiles(message: MessageView, target: string, copy: ExternalCopy, actors: Actors, renderer?: Renderer<unknown>) {
     const platform = platformOf(keyOf(target))
     if (!platform.uploadsFiles || message.attachments.length === 0 || copy.files !== undefined) return
     let ids: string[] | null
@@ -1140,11 +1147,11 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * Hands one board event, for one target, to its entry's sync function: `send` is what its
    * `deliver` does, at most once. A throw, the function's or the delivery's, comes back here.
    */
-  async function offer(key: string, event: SyncEvent, message: MessageView, target: string | null, send: (renderer?: Renderer) => Promise<void>) {
+  async function offer(key: string, event: SyncEvent, message: MessageView, target: string | null, send: (renderer?: Renderer<unknown>) => Promise<void>) {
     let sent: Promise<void> | undefined
     let active = true
     const finished = () => badRequest('the sync function has finished')
-    const sync: SyncOut = {
+    const sync: SyncOut<unknown> = {
       direction: 'out',
       key,
       channel: target === null ? null : channelIn(key, target),
@@ -1222,7 +1229,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * A thread's root into a platform channel, then what's been said in it, each once. A reply
    * waits for its root; every reply is tried, and the first failure is thrown.
    */
-  async function backfill(synced: SyncThreadView, root: MessageView, replies: MessageView[], target: string, failures: Failure[], renderer?: Renderer) {
+  async function backfill(synced: SyncThreadView, root: MessageView, replies: MessageView[], target: string, failures: Failure[], renderer?: Renderer<unknown>) {
     const actors = await actorsNow([root, ...replies])
     const copies = await copiesOf([root.id, ...replies.map((reply) => reply.id)])
     const rootFailed = (error: unknown) => {
@@ -1350,7 +1357,8 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
 
   /**
    * A renderer can read labels (a PR root showing its state), so a label change edits
-   * each copy whose rendering it changes. The default renderer doesn't, so this never edits.
+   * each copy whose rendering it changes: its markdown or its layout. The default renderer
+   * doesn't, so this never edits.
    */
   async function deliverLabels(event: Extract<SyncEvent, { type: 'labels.changed' }>) {
     const { id } = event.payload
@@ -1369,7 +1377,8 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
       try {
         await offer(keyOf(target), event, message, target, async (renderer) => {
           const body = await renderFor(target, message, actors, copy.files === null, renderer)
-          if (body.markdown === (await renderFor(target, previous, actors, copy.files === null, renderer)).markdown) return
+          const before = await renderFor(target, previous, actors, copy.files === null, renderer)
+          if (canonical({ markdown: body.markdown, layout: body.layout }) === canonical({ markdown: before.markdown, layout: before.layout })) return
           await platformOf(keyOf(target)).edit(native(copy.thread), copy.message, body)
         })
       } catch (error) {

@@ -1,7 +1,7 @@
 import type { BoardEventView } from '../api/routes.ts'
 import { BoardError, createBoardClient, eventsState, type BoardClient, type EventsOptions, type NewTaskOptions, type ProfileOption, type TaskOptions } from '../client/client.ts'
 import { derivedId } from '../client/ids.ts'
-import type { SyncProvider } from '../sync/provider.ts'
+import type { AnySyncProvider } from '../sync/provider.ts'
 import { SYNC, type Backend, type BoardBinding, type Caller, type SelfCaller, type Subscription, type SyncEntry } from './backend.ts'
 import type { Middleware } from './middleware.ts'
 import { createPolicy, type Policy, type PolicyOptions, type Serving } from './policy.ts'
@@ -38,7 +38,7 @@ export type BoardOptions = PolicyOptions & (BackendOptions | DefaultOptions) & (
    * board's channels say goes out to the platforms. On `http()`, the board it uses must let this
    * deployment `sync` in those channels.
    */
-  sync?: Record<string, SyncProvider>
+  sync?: Record<string, AnySyncProvider>
   /**
    * The board's public URL, which every token's audience must equal. Inferred from requests
    * otherwise only on Vercel, which routes a request to a deployment only for its own domains, and
