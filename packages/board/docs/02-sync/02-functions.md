@@ -202,8 +202,9 @@ Then, by kind:
 - **`message`:** `message` (the platform's ID), `text` (markdown), `author`
   (`{ id, handle, name, avatar, isBot }`, with `person` when the entry
   [says who they are](./01-overview.md#who-a-platform-user-is)), `isRoot`,
-  `context` (a GitHub review comment's `path:line`), and `files` and `links`
-  when it has them.
+  `context` (a GitHub review comment's `path:line`), and `files`, `links`, and
+  `labels` when it has them. `labels` is what the platform says the message is
+  about, which lands on it: [Vercel's events](./11-vercel.md#labels) have them.
 - **`edited`:** `message`, `text`, `author`, `links`.
 - **`deleted`:** `message`.
 - **`reaction`:** `message`, `emoji`, `added`, `author`.

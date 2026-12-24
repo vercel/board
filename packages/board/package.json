@@ -97,6 +97,10 @@
       "types": "./dist/sync-plain.d.mts",
       "default": "./dist/sync-plain.mjs"
     },
+    "./sync-vercel": {
+      "types": "./dist/sync-vercel.d.mts",
+      "default": "./dist/sync-vercel.mjs"
+    },
     "./sync-connect": {
       "types": "./dist/sync-connect.d.mts",
       "default": "./dist/sync-connect.mjs"
