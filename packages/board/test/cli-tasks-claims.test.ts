@@ -107,6 +107,11 @@ describe("vb tasks, with the claim it keeps", () => {
     const filed = await vb(['tasks', 'complete', id, '--file', 'result.txt'])
     expect(filed).toMatchObject({ code: 2, stdout: '' })
     expect(filed.stderr.split('\n')[0]).toBe('error: Unknown option --file for vb tasks complete.')
+    // It says where a file's text goes instead: stdin, as the result's -.
+    expect(filed.stderr).toContain(`Pass the result as an argument, or - to read it from stdin: vb tasks complete ${id} - < result.txt`)
+    expect((await vb(['tasks', 'fail', id, '--file', 'why.txt'])).stderr).toContain(`Pass the reason as an argument, or - to read it from stdin: vb tasks fail ${id} - < why.txt`)
+    // A path a shell would read as more than a word comes back quoted.
+    expect((await vb(['tasks', 'complete', id, '--file', '$(touch pwned).txt'])).stderr).toContain(`vb tasks complete ${id} - < '$(touch pwned).txt'`)
     expect((await vb(['tasks', 'fail', id, 'flaky', '--label', 'step=fix'])).stderr.split('\n')[0]).toBe('error: Unknown option --label for vb tasks fail.')
     expect(await state(id)).toBe('claimed')
     expect(JSON.parse(await ok(['tasks', 'complete', id, 'green on the third run', '--json']))).toMatchObject({ outcome: 'completed', task: { task: { state: 'completed', result: 'green on the third run' } } })
