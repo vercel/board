@@ -819,12 +819,14 @@ backend hides: it asks again until `wait` runs out.
 `POST /grants` names principals: `{ kind: 'user', email }` (or `userId`),
 `{ kind: 'project', project, environments }`, `{ kind: 'github', repository,
 workflow?, branch?, event? }`, `{ kind: 'oidc', issuer, claims, audience? }`,
-`{ kind: 'all-users' }`, `{ kind: 'all-projects', environments }`, and `{ kind:
-'everyone' }`. Its `can` maps each channel pattern to `"all"` or a list, `[]`
+`{ kind: 'role', role }` (a team role, kept in capitals), `{ kind:
+'access-group', accessGroup }` (its name or ID), `{ kind: 'all-users' }`, `{
+kind: 'all-projects', environments }`, and `{ kind: 'everyone' }`. Its `can` maps each channel pattern to `"all"` or a list, `[]`
 for none, and is kept as written. A board resolves names and keeps IDs: views
 show `{ kind: 'user', userId, email }`, `{ kind: 'project', projectId, name,
-environments }`, and `{ kind: 'github', repositoryId, repository, … }`. One
-that verifies tokens itself takes a user's ID and a project's `prj_…`, and
+environments }`, `{ kind: 'github', repositoryId, repository, … }`, and `{
+kind: 'access-group', accessGroupId, name }`. One that verifies tokens itself
+takes a user's ID, a project's `prj_…`, and an access group's `ag_…`, and
 answers 400 `invalid_grant` for a name, as for a principal that would name
 more than it says. An `oidc` principal's `claims` name a `sub`, since its
 issuer signs tokens for everyone it serves: exact, or ending in `*` right

@@ -31,6 +31,8 @@ const KINDS = {
     ],
   },
   app: { label: 'App', fields: [{ name: 'id', placeholder: 'App slug or client ID' }] },
+  role: { label: 'Role', fields: [{ name: 'id', placeholder: 'Team role, e.g. contributor' }] },
+  'access-group': { label: 'Access group', fields: [{ name: 'id', placeholder: 'Access group name or ID' }] },
 } as const
 type Kind = keyof typeof KINDS
 const isKind = (value: string | null): value is Kind => value !== null && value in KINDS
@@ -145,13 +147,15 @@ function Who<K extends string>(props: { kinds: readonly K[]; labels: Record<K, s
 const EXPLAIN_KINDS = ['you', 'user', 'project', 'github', 'app'] as const
 const EXPLAIN_LABELS = { you: 'You', user: 'User', project: 'Project', github: 'GitHub', app: 'App' }
 const FIELDS = ['id', 'environment', 'workflow', 'branch']
+type ExplainKind = Exclude<(typeof EXPLAIN_KINDS)[number], 'you'>
+const explains = (value: string | null): value is ExplainKind => value !== null && value !== 'you' && (EXPLAIN_KINDS as readonly string[]).includes(value)
 
 /** Asks the board which grants decide a channel, for you or a principal you name. The question lives in the URL. */
 function Explain({ state, where }: { state: State; where: Where }) {
   const asked = where.params.get('channel') ?? ''
   const askedKind = where.params.get('who')
   const [channel, setChannel] = useState(asked)
-  const [kind, setKind] = useState<(typeof EXPLAIN_KINDS)[number]>(isKind(askedKind) ? askedKind : 'you')
+  const [kind, setKind] = useState<(typeof EXPLAIN_KINDS)[number]>(explains(askedKind) ? askedKind : 'you')
   const [fields, setFields] = useState<Record<string, string>>(() => Object.fromEntries(FIELDS.map((name) => [name, where.params.get(name) ?? ''])))
   const [answer, setAnswer] = useState<{ explanation: Explanation } | { problem: string } | null>(null)
   const query = where.params.toString()
@@ -159,7 +163,7 @@ function Explain({ state, where }: { state: State; where: Where }) {
     if (!asked) return setAnswer(null)
     let current = true
     const params = where.params
-    board.explain(asked, whomOf(isKind(params.get('who')) ? (params.get('who') as Kind) : 'you', Object.fromEntries(FIELDS.map((name) => [name, params.get(name) ?? ''])))).then(
+    board.explain(asked, whomOf(explains(params.get('who')) ? (params.get('who') as ExplainKind) : 'you', Object.fromEntries(FIELDS.map((name) => [name, params.get(name) ?? ''])))).then(
       (explanation) => current && setAnswer({ explanation }),
       (error) => current && setAnswer({ problem: said(error) }),
     )
@@ -172,7 +176,7 @@ function Explain({ state, where }: { state: State; where: Where }) {
     if (!place) return
     navigate(here({ params: { channel: place, who: kind === 'you' ? null : kind, ...Object.fromEntries(FIELDS.map((name) => [name, kind === 'you' ? null : fields[name]?.trim() || null])) } }))
   }
-  const subject = askedKind && isKind(askedKind) ? (where.params.get('id') ?? askedKind) : 'you'
+  const subject = explains(askedKind) ? (where.params.get('id') ?? askedKind) : 'you'
   return (
     <form
       className="explain"
@@ -211,7 +215,7 @@ function Explained({ explanation, subject, state }: { explanation: Explanation; 
             can.length > 0 ? 'by no grant: the board lets its own code and deployments in' : 'by no grant: nothing lets them in'
           ) : (
             <>
-              at <b>{pattern}</b>, by {level === 'principal' ? 'a grant that names them' : level === 'group' ? 'a grant that names a group they are in' : 'a grant for everyone'}
+              at <b>{pattern}</b>, by {level === 'principal' ? 'a grant that names them' : level === 'role' ? 'a grant that names their role or an access group they are in' : level === 'group' ? 'a grant that names a group they are in' : 'a grant for everyone'}
               {over.length > 0 && <span className="faint"> (over {over.join(', ')})</span>}
             </>
           )}
@@ -230,8 +234,8 @@ function Explained({ explanation, subject, state }: { explanation: Explanation; 
   )
 }
 
-const GRANT_KINDS = ['user', 'project', 'github', 'app', 'all-users', 'all-projects', 'all-apps', 'everyone'] as const
-const GRANT_LABELS = { user: 'User', project: 'Project', github: 'GitHub', app: 'App', 'all-users': 'Every user', 'all-projects': 'Every project', 'all-apps': 'Every app', everyone: 'Everyone' }
+const GRANT_KINDS = ['user', 'project', 'github', 'app', 'role', 'access-group', 'all-users', 'all-projects', 'all-apps', 'everyone'] as const
+const GRANT_LABELS = { user: 'User', project: 'Project', github: 'GitHub', app: 'App', role: 'Role', 'access-group': 'Access group', 'all-users': 'Every user', 'all-projects': 'Every project', 'all-apps': 'Every app', everyone: 'Everyone' }
 
 /** The principal the fields name, as a grant takes one. */
 function principalOf(kind: (typeof GRANT_KINDS)[number], fields: Record<string, string>): PrincipalInput {
@@ -242,6 +246,8 @@ function principalOf(kind: (typeof GRANT_KINDS)[number], fields: Record<string, 
   if (kind === 'project') return { kind, project: id, ...environments }
   if (kind === 'github') return { kind, repository: id, ...(fields.workflow?.trim() ? { workflow: fields.workflow.trim() } : {}), ...(fields.branch?.trim() ? { branch: fields.branch.trim() } : {}) }
   if (kind === 'app') return { kind, app: id }
+  if (kind === 'role') return { kind, role: id }
+  if (kind === 'access-group') return { kind, accessGroup: id }
   return { kind }
 }
 

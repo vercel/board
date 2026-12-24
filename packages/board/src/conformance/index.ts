@@ -3262,6 +3262,24 @@ const CHECKS: Check[] = [
   },
   {
     group: 'grants',
+    name: "names a team role in capitals, as a level between one principal and every person",
+    run: (ctx) =>
+      withGrants(ctx, async ({ make }) => {
+        const subtree = subtreeOf(ctx)
+        const grant = await make({ principals: [{ kind: 'role', role: 'contributor' }], can: { [subtree]: ['read'] } })
+        alike(grant.principals, [{ kind: 'role', role: 'CONTRIBUTOR' }], "the grant's principals")
+        const swapped = await ctx.board.updateGrant(grant.id, { add: [{ kind: 'role', role: 'VIEWER' }], remove: [{ kind: 'role', role: 'Contributor' }] })
+        alike(swapped.grant.principals, [{ kind: 'role', role: 'VIEWER' }], 'principals after adding the viewer role and removing the contributor one')
+        // With a viewer, the level a role grant decides at; a board without team roles matches no one by role.
+        const { viewer } = ctx.principals
+        if (viewer === null) return
+        const explained = await explain(ctx, `${subtree}thread`, { user: viewer })
+        same(explained.level, 'role', `the level that decides ${subtree}thread for the viewer`)
+        alike(explained.grants.map((one) => one.id), [grant.id], 'the grant that decides')
+      }),
+  },
+  {
+    group: 'grants',
     name: 'names an app by its slug or client ID, keeps it by client ID, and every app as a group',
     run: (ctx) => {
       const { app } = ctx.principals

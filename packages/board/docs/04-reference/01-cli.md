@@ -618,6 +618,8 @@ A principal is a flag, and repeating flags names several:
 | `--github <owner/repo\|id>` | GitHub Actions runs in a repository, by its ID where no project of the team links it | `--workflow`, `--git-branch`, `--event` |
 | `--oidc <issuer>` | an issuer's tokens | `--claim name=value`, `sub` always; `--audience` |
 | `--app <slug\|id>` | an app installed on the team | |
+| `--role <role>` | every person with a team role, such as `contributor` | |
+| `--access-group <name\|id>` | every person in an access group | |
 | `--all-users` | every person on the team | |
 | `--all-projects` | every project's deployments on the team | `-e, --environment` |
 | `--all-apps` | every app installed on the team | |
@@ -638,8 +640,9 @@ made out to, for an issuer that can't make one out to the board's URL: see
 [how grants combine](../01-board/09-access.md#how-grants-combine).
 `--can pattern=permissions` repeats;
 permissions are a comma-separated list, `all`, or `none`. A board that verifies tokens itself,
-as `vb serve` does, takes IDs: `--user u_123`, `--project prj_123`, and an
-app's client ID.
+as `vb serve` does, takes IDs: `--user u_123`, `--project prj_123`, an
+app's client ID, and an access group's `ag_…`. It knows no one's role or
+access groups, so a `--role` or `--access-group` grant lets no one in there.
 
 `create --file <path>` makes several grants in one write, or none of them:
 the file is a JSON array of grants, each `{ principals, can }` as
