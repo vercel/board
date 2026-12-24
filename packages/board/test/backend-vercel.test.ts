@@ -4021,6 +4021,22 @@ describe('vercel()', () => {
     await expect(team.removeSync(made.id)).rejects.toMatchObject({ status: 404, code: 'sync_not_found' })
   })
 
+  it("has Vercel's API sync a repo only for someone who confirms who reads it and may change the repo on GitHub", async () => {
+    const api = fakeMessageboard({ githubSync: true })
+    const team = handleOn(api)
+    await team.post('prs', 'the channel is there')
+    const repo = { app: 'github/vercel', repo: 'acme/web' }
+    // Without saying they know who'll read the repo's PRs, nobody makes one: not even the repo's admin.
+    await expect(team.createSync({ channel: 'prs', source: 'github', github: repo })).rejects.toMatchObject({ status: 400, code: 'audience_unconfirmed' })
+    // ada's GitHub login only reads acme/web, and bob has none linked.
+    const confirmed = { channel: 'prs', source: 'github', github: { ...repo, confirmAudience: true } } as const
+    await expect(handleOn(api, 'user:u_ada').createSync(confirmed)).rejects.toMatchObject({ status: 403, code: 'github_access_required' })
+    await expect(handleOn(api, 'user:u_bob').createSync(confirmed)).rejects.toMatchObject({ status: 403, code: 'github_access_required' })
+    expect(await team.syncs()).toEqual([])
+    const made = await team.createSync(confirmed)
+    expect(made).toMatchObject({ channel: 'prs', source: 'github', github: { app: 'github/vercel', repoId: 700001, repo: 'acme/web' }, state: 'pending' })
+  })
+
   it("has Vercel's API sync a channel with a connector's events, named as the connector is and sent as it's asked for", async () => {
     const api = fakeMessageboard({ connectors: { scl_jira1: { uid: 'jira/acme', service: 'jira' }, scl_tg1: { uid: 'telegram/acme', service: 'telegram' } } })
     const team = handleOn(api)

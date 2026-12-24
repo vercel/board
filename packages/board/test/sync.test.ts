@@ -1626,11 +1626,11 @@ describe('sync', () => {
     // Pushes post nothing: GitHub's timeline already lists them.
     expect(await read(julian, 'prs')).toHaveLength(1)
 
-    // A push to a PR the board never saw doesn't make it a root: only opening, readying, or reopening does.
+    // A push to a PR the board never saw, whose `opened` it missed, opens its thread at that commit, with no reply.
     await send({ action: 'synchronize', pull_request: pr(14, 'ddd4444') })
-    await send({ action: 'opened', pull_request: pr(15, 'eee5555') })
-    await vi.waitFor(async () => expect((await read(julian, 'prs')).map((m) => m.labels.pr)).toContain('vercel/board#15'))
-    expect((await read(julian, 'prs')).map((m) => m.labels.pr)).not.toContain('vercel/board#14')
+    await vi.waitFor(async () => expect((await read(julian, 'prs')).map((m) => m.labels.pr)).toContain('vercel/board#14'))
+    expect((await read(julian, 'prs')).find((m) => m.labels.pr === 'vercel/board#14')!.labels).toMatchObject({ state: 'open', head: 'ddd4444' })
+    expect(await read(julian, 'prs')).toHaveLength(2)
   })
 
   it('leaves `tag.*` or `assignee.*` alone when a payload leaves out `labels` or `assignees`', async () => {

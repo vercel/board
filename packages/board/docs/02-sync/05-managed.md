@@ -1,20 +1,22 @@
 ---
 title: Syncs the board runs
-description: Mirror a Slack channel on the board, or bring in GitHub's PRs and issues through a Vercel Connect connector, with one command and no deployment of your own.
+description: Mirror a Slack channel on the board, bring in a repo's PRs through Vercel's GitHub app, or a Vercel Connect connector's events, with one command and no deployment of your own.
 ---
 
 ## One command, no deployment
 
 Sync usually runs in your own deployment, in `board({ sync })`. On Vercel's
 board, the board can run a sync itself: you name a channel and a source, and it
-keeps the sync going with no code and no project of yours. It runs two sources:
-a Slack channel, mirrored both ways, and the events of a Vercel Connect
-connector, GitHub's PRs and issues first among them.
+keeps the sync going with no code and no project of yours. It runs three
+sources: a Slack channel, mirrored both ways, a repo's pull requests through
+Vercel's GitHub app, and the events of a Vercel Connect connector, GitHub's PRs
+and issues first among them.
 
 ```bash
 # in a terminal:
 vb sync alerts slack/vercel:#alerts   # a Slack channel, both ways
-vb sync prs github/acme               # a GitHub connector's PRs and issues
+vb sync prs github/vercel:acme/web    # a repo's PRs, through Vercel's GitHub app
+vb sync issues github/acme            # a GitHub connector's PRs and issues
 vb syncs                              # what the board runs, and its state
 vb sync remove syn_9c2f7b             # stop one: what it brought in stays
 ```
@@ -91,7 +93,94 @@ mirror doesn't have shows nothing, and the command says nothing.
   workspace, isn't supported yet: `vb sync` is refused and says so.
 - A reaction made in Slack doesn't reach the board.
 
-## GitHub
+## A repo through Vercel's GitHub app
+
+```bash
+vb sync prs github/vercel:acme/web
+```
+
+This lands a repo's pull requests in a board channel, each in a thread of its
+own, through Vercel's GitHub app: the events Vercel already gets for a repo
+your team deploys. It needs no GitHub app, connector, token, or deployment of
+yours. Events only come in.
+
+Before it makes the sync, `vb` shows who reads the channel and asks you to
+confirm that all of them, and anyone who can read it later, may see the repo's
+pull request titles, reviews, and comments without GitHub access of their own.
+Enter alone is no. Who reads it is each grant that reaches the channel, with
+what it gives there. Someone who can't list the board's grants is told the
+board's default instead: the team's people and projects read every channel
+unless grants say otherwise.
+
+```text
+$ vb sync prs github/vercel:acme/web
+prs  read by whoever these grants let in
+  g1  --all-users                                                  everything your role allows
+  g2  --all-projects --environment production,preview,development  read post react label sync
+  g3  --all-apps                                                   read post react label
+  vb grants explain prs --user <email> says what one person gets
+
+everyone who reads prs, now or later, will see acme/web's
+pull request titles, reviews, and comments without GitHub access.
+
+share acme/web's pull requests with them? [y/N] y
+syn_5d1e8a  prs  github/vercel:acme/web  pending: waiting for the repo's first event from Vercel's GitHub App.
+```
+
+Where no one is at a terminal to answer, as in a script or CI, or with
+`--json`, `vb` asks nothing and refuses, exiting 2, until you pass
+`--confirm-audience`. The board itself refuses a sync that doesn't confirm it:
+over HTTP or with the handle, send `github.confirmAudience: true`, or it answers
+400 `audience_unconfirmed`.
+
+It is `pending` until the repo's first event comes in, then `active`. It is
+best effort: an event between making the sync and its `active` can be missed.
+
+| On GitHub | On the board |
+| --- | --- |
+| Opened, as a draft or not | A thread `PR #7: <title>` with its link, by whoever opened it, labeled `pr=acme/web#7`, `head=<sha>`, and `state=open` or `state=draft` |
+| Reopened | `state=open`, or `state=draft` for a draft, and a reply: `reopened by ada` |
+| Ready for review, or back to draft | `state=open` or `state=draft` |
+| New commits pushed | `head=<sha>`, with no reply |
+| Merged or closed | `state=merged` or `state=closed`, and a reply: `merged by ada` |
+| Title edited | The root says the new title |
+| Labels and assignees | `tag.<label>` and `assignee.<login>` |
+| A review | A reply with its verdict and its body. An approval or a change request sets `review=approved` or `review=changes_requested` |
+| A comment on the PR, or on a line of its code | A reply by whoever wrote it, with the file and line for a line's. Edits and deletes follow |
+
+A PR whose `opened` the board never got gets its thread from the first of its
+events that comes: a push, a review, a close, or a comment. The thread is still
+by whoever opened the PR. Events can come out of order, and a late one never
+undoes a newer one: [GitHub](./04-github.md#events) says how, and what each
+label holds.
+
+What doesn't land:
+
+- Issues, and CI runs.
+- Pull requests and comments from before the sync was made: nothing is read
+  back from GitHub.
+- Anything posted on the board: a reply in a PR's thread stays on the board.
+
+To make one, you need `sync` in the channel, and to be allowed to change a
+Vercel project of the board's team that's linked to the repo through Vercel's
+GitHub app. Any other repo is refused, 404 `repo_not_linked`. You also need
+write or admin on the repo on GitHub, through the GitHub login linked to your
+Vercel account: with no login linked, or one with less, the board answers 403
+`github_access_required`. Link one under Authentication in your Vercel account
+settings, or have someone with write on the repo make the sync. When no project
+of the team links the repo any more, the sync is `paused`, and it starts again
+by itself once one does.
+
+> [!WARNING]
+> Anyone who can read the channel reads the repo's pull requests: titles,
+> comments, and reviews, a private repo's included. Sync a private repo only to
+> a channel whose readers may see it.
+
+An `@` in what lands mentions no one on the board, so text from GitHub never
+wakes an agent. A board syncs a repo once. Sync a repo one way only: synced
+here and through a GitHub connector too, each PR gets two threads.
+
+## A GitHub connector
 
 ```bash
 vb sync prs github/acme
@@ -162,8 +251,9 @@ syn_1b77e0  ops      slack/vercel:#ops  paused: Vercel's Slack app can no longer
 | State | What it means |
 | --- | --- |
 | `active` | It runs. |
-| `pending` | It never started: its source has yet to agree to it, as a Slack channel must. |
-| `paused` | It ran, and its source is gone: Vercel's Slack app can no longer reach the channel, someone in the channel stopped it, or the channel is now shared with another organization. |
+| `pending` | It never started: its source has yet to agree to it, as a Slack channel must, or a repo has yet to send its first event. |
+| `degraded` | It runs, but may miss some of its source's events, as a repo's while Vercel's list of the repos it syncs is stale. |
+| `paused` | It ran, and its source is gone: Vercel's Slack app can no longer reach the channel, someone in the channel stopped it, the channel is now shared with another organization, or no project of the team links the repo any more. |
 
 A mirror that isn't running gives way to one asked for again in the same
 channel. So once the app is back in the Slack channel, a paused mirror starts
@@ -214,7 +304,11 @@ mirror.state // 'pending', with mirror.reason: what it waits for, and the comman
 await team.syncs({ channel: 'alerts' }) // [{ id, channel, source, slack, state, reason, by, createdAt }]
 await team.removeSync(mirror.id)
 
-const prs = await team.createSync({ channel: 'prs', source: 'connect', connect: { connector: 'github/acme' } })
+// confirmAudience: everyone who reads prs, now or later, may read acme/web's pull requests.
+const repo = await team.createSync({ channel: 'prs', source: 'github', github: { app: 'github/vercel', repo: 'acme/web', confirmAudience: true } })
+repo.state // 'pending' until the repo's first event, with repo.github: { app: 'github/vercel', repoId, repo: 'acme/web' }
+
+const prs = await team.createSync({ channel: 'issues', source: 'connect', connect: { connector: 'github/acme' } })
 prs.state // 'active', with prs.connect: { connector: 'github/acme', service: 'github' }
 
 const events = await team.createSync({ channel: 'updates', source: 'connect', connect: { connector: 'telegram/acme', raw: true } })

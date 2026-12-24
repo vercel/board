@@ -109,6 +109,7 @@ export const options = {
   times: { type: 'string', value: 'N', description: 'repeating this many times' },
   can: { type: 'string', multiple: true, value: 'pattern=perms', description: 'what they may do, repeated: perms, all, or none' },
   'lock-me-out': { type: 'boolean', description: "go ahead with a change you couldn't take back" },
+  'confirm-audience': { type: 'boolean', description: "sync a repo without asking: everyone who reads the channel, now or later, sees its pull requests" },
   // Grants: whom one names, each flag a principal, with the modifiers after it.
   user: { type: 'string', multiple: true, value: 'email', description: 'a person on the team' },
   project: { type: 'string', multiple: true, short: 'p', value: 'name|id', description: "a project's deployments" },
@@ -641,13 +642,14 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         name: 'source',
         required: false,
         description:
-          "what the board syncs the channel with (on Vercel's board): slack/vercel:#channel, a Slack channel through Vercel's Slack app; or jira/acme, the events of a Vercel Connect connector",
+          "what the board syncs the channel with (on Vercel's board): slack/vercel:#channel, a Slack channel through Vercel's Slack app; github/vercel:owner/repo, a repo's pull requests through Vercel's GitHub app; or jira/acme, the events of a Vercel Connect connector",
       },
     ],
-    options: [option('workspace'), option('raw')],
+    options: [option('workspace'), option('raw'), option('confirm-audience')],
     examples: [
       { name: 'list where a thread is synced', value: 'sync 812' },
       { name: 'mirror a Slack channel both ways, once someone there agrees', value: 'sync alerts slack/vercel:#alerts' },
+      { name: "land a repo's pull requests, each a thread, once you confirm who reads prs", value: 'sync prs github/vercel:acme/web' },
       { name: "bring a connector's events in, each attached to its message", value: 'sync issues jira/acme --raw' },
     ],
     runsWithoutSubcommand: true,

@@ -67,7 +67,8 @@ type ManagedSync = {
   source: string
   slack?: { app: string; workspaceId: string; channelId: string; name?: string }
   connect?: { id: string; connector: string; service: string; raw?: true }
-  state: 'pending' | 'active' | 'paused'
+  github?: { app: string; repoId: number; repo: string }
+  state: 'pending' | 'active' | 'degraded' | 'paused'
   reason?: string
   createdBy: string
   createdAt: number
@@ -384,6 +385,10 @@ type Shared = {
   receipt: (actor: Actor, operationId: unknown) => void
   stored: Map<string, Uint8Array<ArrayBuffer>>
   externalImports: boolean
+  /** True for an API that syncs a repo through Vercel's GitHub app (`source: 'github'`). Without it, as an API from before it, its request's schema refuses one: 400. */
+  githubSync: boolean
+  /** The GitHub login linked to each person's Vercel account, and what it may do on each repo. */
+  githubLogins: Record<string, { login: string; repos: Record<string, 'read' | 'write' | 'admin'> }>
   actorsById: boolean
   namesNarrowed: boolean
   platformHandles: boolean
@@ -2320,6 +2325,40 @@ function fakeBoard(shared: Shared, boardId: string) {
         managedSyncOperations.set(`${actor.id}|${body.operationId}`, sync.id)
         return { sync }
       }
+      if (body.source === 'github' && shared.githubSync) {
+        // The one app the API syncs a repo through, which its request's schema says.
+        if (body.github?.app !== 'github/vercel') throw new Refused(400, 'invalid_request', 'Invalid request: `github.app` should be equal to one of the allowed values "github/vercel".')
+        // Whoever reads the channel reads the repo's PRs: the caller says they know it, every time.
+        if (body.github.confirmAudience !== true)
+          throw new Refused(400, 'audience_unconfirmed', "Everyone who can read the channel, now or later, will read this repo's pull requests without GitHub access: confirm it with `github.confirmAudience: true`.")
+        const repo = String(body.github.repo)
+        const repoId = shared.directory.repositories[repo]
+        if (repoId === undefined)
+          throw new Refused(404, 'repo_not_linked', `None of this team's projects that you may change is linked to \`${repo}\` through Vercel's GitHub App. A board syncs only a repo one of them deploys.`)
+        // Only someone who could change the repo on GitHub shares it: write or admin, through the GitHub login linked to their Vercel account.
+        const login = actor.principal.type === 'user' ? shared.githubLogins[actor.principal.userId] : undefined
+        if (!login) throw new Refused(403, 'github_access_required', "Your Vercel account has no linked GitHub login, so the board can't tell you may change this repo.")
+        if (!['write', 'admin'].includes(login.repos[repo] ?? 'none'))
+          throw new Refused(403, 'github_access_required', `${login.login} has no write or admin on \`${repo}\` on GitHub.`)
+        if ([...managedSyncs.values()].some((sync) => sync.github?.repoId === Number(repoId))) throw new Refused(409, 'sync_exists', 'This board already syncs that repo.')
+        // Nothing of the repo has come in yet: it runs from its first event.
+        const sync: ManagedSync = {
+          id: `syn_${randomUUID().replaceAll('-', '').slice(0, 24)}`,
+          channelId: body.channelId,
+          source: 'github',
+          github: { app: 'github/vercel', repoId: Number(repoId), repo },
+          state: 'pending',
+          reason: "waiting for the repo's first event from Vercel's GitHub App.",
+          createdBy: actor.id,
+          createdAt: now(),
+        }
+        managedSyncs.set(sync.id, sync)
+        managedSyncOperations.set(`${actor.id}|${body.operationId}`, sync.id)
+        return { sync }
+      }
+      // An API from before it knew a source refuses it as its request's schema does.
+      if (body.source !== 'slack' && body.source !== 'connect')
+        throw new Refused(400, 'invalid_request', 'Invalid request: `source` should be equal to one of the allowed values "slack", "connect".')
       if (body.source !== 'slack' || !body.slack) throw new Refused(400, 'invalid_request', 'A sync names the Slack channel it mirrors: `source: "slack"`, and `slack` with its `channel`.')
       // The one app the API mirrors through so far, which its request's schema says.
       if (body.slack.app !== 'slack/vercel') throw new Refused(400, 'invalid_request', 'Invalid request: `slack.app` should be equal to one of the allowed values "slack/vercel".')
@@ -3598,6 +3637,10 @@ export function fakeMessageboard(
     tokens?: Record<string, string>
     /** An import's author is the platform user alone (`principal: { type: 'external' }`), as Vercel's API named them before platform profiles. */
     externalImports?: boolean
+    /** True for an API that syncs a repo through Vercel's GitHub app: a repo of `repositories` is one a project of the team is linked to. */
+    githubSync?: boolean
+    /** The GitHub login linked to each person's Vercel account, by user ID, and its access to each repo: julian administers acme/web and acme/api, ada only reads acme/web, and no one else has one linked. */
+    githubLogins?: Record<string, { login: string; repos: Record<string, 'read' | 'write' | 'admin'> }>
     /** An import's handle is the platform user's own (`Malte Ubl`), as Vercel's API named them before it put them under their project's name. */
     platformHandles?: boolean
     /**
@@ -3663,6 +3706,8 @@ export function fakeMessageboard(
     feedReads: 0,
     matchMessages: options.matchMessages ?? true,
     externalImports: options.externalImports ?? false,
+    githubSync: options.githubSync ?? false,
+    githubLogins: options.githubLogins ?? { u_jb: { login: 'julian', repos: { 'acme/web': 'admin', 'acme/api': 'admin' } }, u_ada: { login: 'ada', repos: { 'acme/web': 'read' } } },
     actorsById: options.actorsById ?? true,
     namesNarrowed: options.namesNarrowed ?? true,
     platformHandles: options.platformHandles ?? false,
