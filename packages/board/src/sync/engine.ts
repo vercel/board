@@ -6,7 +6,7 @@ import { ExternalAuthor, externalMessageKey, isThreadTarget, PREVIEW_REMOVED } f
 import { ExternalEvent, type ExternalFile, type ExternalLink, type ExternalSnapshot, type Origin } from '../contract/external.ts'
 import { fileSize, importedFileName, typeOf } from '../contract/files.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, toStorable, type Attachment } from '../contract/schemas.ts'
-import { ACTORS_BY_ID_MAX, ACTORS_LIMIT_MAX, type BoardEventView, type LeasedSourceEvent, type LinkView, type MessageView, type SyncThreadView } from '../api/routes.ts'
+import { ACTOR_ID_MAX, ACTORS_BY_ID_MAX, type BoardEventView, type LeasedSourceEvent, type LinkView, type MessageView, type SyncThreadView } from '../api/routes.ts'
 import type { Method, Protocol } from '../api/protocol.ts'
 import { afterRetry } from '../server/attempts.ts'
 import type { Caller, InboxDelivery, ProtocolMethods } from '../server/backend.ts'
@@ -22,7 +22,7 @@ import { channelMissing, opensBlock, routesFor, ReceivedEvent, ResolvedTarget, U
 import type { SyncIn, SyncOut } from './fn.ts'
 import { ChannelPath } from '../contract/schemas.ts'
 import { byVercelBot, displayText, vercelDeployments, type VercelDeployment } from '../contract/bots.ts'
-import { actorAbove, actorParts, platformProfile, shownName, viaText } from '../contract/profiles.ts'
+import { actorParts, platformProfile, shownName, viaText } from '../contract/profiles.ts'
 
 /** An event as sync gets it: a board event's view, with the message as it was before for a label change. */
 export type SyncEvent = BoardEventView & { before?: MessageView }
@@ -44,10 +44,11 @@ export type SyncHost = {
 }
 
 /**
- * The actors sync renders with: who each is, and who this sync is on its board (`principal`), whose
- * platform users it may mention natively. Null when the board didn't say.
+ * The actors sync renders with: each one the board was asked for by ID (`asked`) and who it said
+ * they are (`byId`), and who this sync is on its board (`principal`), whose platform users it may
+ * mention natively. Null when the board didn't say.
  */
-type Actors = { byId: Record<string, Actor & { verified?: true }>; principal: string | null }
+type Actors = { byId: Record<string, Actor & { verified?: true }>; asked: Set<string>; principal: string | null }
 
 /** `files`: a message with files may have no text. */
 const clampText = (raw: string, files = false) => {
@@ -262,18 +263,35 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     return asked
   }
 
+  /** The actors a text mentions by ID, as written. */
+  const mentioned = (text: string) => extractMentions(text).flatMap((token) => (token.kind === 'actor' ? [token.actor] : []))
+
   /**
-   * The actors sync renders with, as the board has them now: everyone its list has, a page at a
-   * time, and whoever `named` messages name that it leaves out. A profile under another
-   * (`julian/claude/812`) is on no page of the list, so one that wrote a message, or that its text
-   * mentions, is asked for by ID.
+   * The actors sync renders `messages` with: whoever wrote one and whoever its text mentions, asked
+   * for by ID. Never the board's list, so a delivery costs the same on a board of any size.
    */
-  async function actorsNow(named: readonly MessageView[] = []): Promise<Actors> {
+  async function actorsNow(messages: readonly MessageView[] = []): Promise<Actors> {
+    // Who this sync is, asked with the actors and not before them: its first delivery waits for one answer, as its next does.
     const me = principalNow().catch(() => null)
-    const byId: Actors['byId'] = {}
-    const keep = (actors: Protocol['actors']['output']['actors']) => {
-      for (const actor of actors)
-        byId[actor.id] = {
+    const actors: Actors = { byId: {}, asked: new Set(), principal: null }
+    const asked = await ask(actors, messages.flatMap((message) => [message.by.actor, ...mentioned(message.text)]))
+    actors.principal = await me
+    await ask(actors, own(actors, asked))
+    return actors
+  }
+
+  /**
+   * Asks the board, by ID, for each of `ids` it wasn't asked for yet, and answers the ones it asked
+   * for. An email is no actor's ID, and neither is anything longer than a read by ID takes: a board
+   * refuses the read, whoever else it names.
+   */
+  async function ask(actors: Actors, ids: readonly string[]): Promise<string[]> {
+    const unasked = [...new Set(ids)].filter((id) => !actors.asked.has(id))
+    for (const id of unasked) actors.asked.add(id)
+    const real = unasked.filter((id) => !isEmail(id) && id.length <= ACTOR_ID_MAX)
+    for (let at = 0; at < real.length; at += ACTORS_BY_ID_MAX)
+      for (const actor of (await call('actors', { id: real.slice(at, at + ACTORS_BY_ID_MAX) })).actors)
+        actors.byId[actor.id] = {
           id: actor.id,
           kind: actor.kind,
           handle: actor.handle,
@@ -283,17 +301,16 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           ...(actor.platform ? { platform: actor.platform } : {}),
           ...(actor.verified ? { verified: true as const } : {}),
         }
-    }
-    let after: string | undefined
-    do {
-      const page = await call('actors', { limit: ACTORS_LIMIT_MAX, ...(after !== undefined ? { after } : {}) })
-      keep(page.actors)
-      after = page.next ?? undefined
-    } while (after !== undefined)
-    const said = named.flatMap((message) => [message.by.actor, ...extractMentions(message.text).flatMap((token) => (token.kind === 'actor' ? [token.actor] : []))])
-    const under = [...new Set(said)].filter((id) => !byId[id] && actorAbove(id) !== null)
-    for (let at = 0; at < under.length; at += ACTORS_BY_ID_MAX) keep((await call('actors', { id: under.slice(at, at + ACTORS_BY_ID_MAX) })).actors)
-    return { byId, principal: await me }
+    return real
+  }
+
+  /** This sync's own profile of each of `ids` that has no profile and that the board has no actor by: who a mention may name by the short ID (`actorNamed`). */
+  const own = (actors: Actors, ids: readonly string[]) =>
+    actors.principal === null ? [] : ids.filter((id) => !actors.byId[id] && actorParts(id).profile === null).map((id) => `${actors.principal}+${id}`)
+
+  /** Asks the board for each of `ids` it wasn't asked for yet, and for one it has no actor by, as this sync's own profile of it. */
+  async function meet(actors: Actors, ids: readonly string[]): Promise<void> {
+    await ask(actors, own(actors, await ask(actors, ids)))
   }
 
   // --- channels ---------------------------------------------------------------
@@ -903,7 +920,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * is text and goes as written, an `@handle` included: no sync reads one as a mention.
    */
   async function textFor(key: string, actors: Actors, text: string): Promise<string> {
-    const exact = extractMentions(text).flatMap((token) => (token.kind === 'actor' ? [token.actor] : []))
+    const exact = mentioned(text)
     if (exact.length === 0) return text
     const found = new Map<string, string | null>()
     let asked = 0
@@ -976,17 +993,32 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     const attribution = `${environment}${after}`
     const platform = platformOf(key)
     const bot = byVercelBot(message, actor)
-    const body = (renderer ?? ((input) => platform.render(input)))(immutable({
-      message: { ...structuredClone(message), text: displayText(message.text, bot) },
-      author: actor ? { ...actor } : null,
-      mentionOf: (id: string) => nativeMention(key, id, actors),
-      label: name,
-      target,
-    }))
+    // A renderer may mention someone the message doesn't name, a label's owner say. One of this
+    // entry's users the board wasn't asked for yet is asked for, and the message renders again
+    // with them: each pass that renders again asked for someone new.
+    let body: unknown
+    for (;;) {
+      const unasked: string[] = []
+      body = (renderer ?? ((input) => platform.render(input)))(immutable({
+        message: { ...structuredClone(message), text: displayText(message.text, bot) },
+        author: actor ? { ...actor } : null,
+        mentionOf: (id: string) => {
+          if (!actors.asked.has(id) && userOf(key, id, actors) !== null) unasked.push(id)
+          return nativeMention(key, id, actors)
+        },
+        label: name,
+        target,
+      }))
+      if (unasked.length === 0) break
+      await meet(actors, unasked)
+    }
     if (typeof body !== 'string') throw badRequest('a provider renderer must return markdown')
     // A text that opens a block is one only at a line's start: under its label, whichever renderer wrote it, not beside it.
     const labeled = `**${name}**: `
-    const markdown = await textFor(key, actors, body.startsWith(labeled) && opensBlock(body.slice(labeled.length)) ? `**${name}**:\n\n${body.slice(labeled.length)}` : body)
+    const written = body.startsWith(labeled) && opensBlock(body.slice(labeled.length)) ? `**${name}**:\n\n${body.slice(labeled.length)}` : body
+    // And whoever the renderer wrote in as a mention itself.
+    await meet(actors, mentioned(written))
+    const markdown = await textFor(key, actors, written)
     // Where the platform shows a sender per message, it shows one the board checked: anyone else's
     // name is what they sent, so it stays a label in the text, under the app.
     // Vercel's deployment comment goes with its deployments, for a platform that lays them out itself.
@@ -1326,7 +1358,8 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     // has since changed or deleted: their later edit or delete is on its way too.
     const message = event.type === 'message.edited' ? await messageOf(event.payload.id) : (event.message ?? (await messageOf(event.payload.id)))
     if (!message || (event.type === 'message.edited' && message.deleted)) return
-    const actors = await actorsNow([message])
+    // Only an edit renders the message: a delete and a reaction name no one.
+    const actors = await actorsNow(event.type === 'message.edited' ? [message] : [])
     for (const [target, copy] of Object.entries(copies)) {
       if (!(await ours(target)) || (event.payload.from !== null && keyOf(target) === event.payload.from)) continue
       try {

@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSlackAdapter } from '@chat-adapter/slack'
 import { slack, type SlackClient } from '../src/sync/slack.ts'
 import { github, repos } from '../src/sync/github.ts'
-import { channels, mirror } from '../src/sync/fn.ts'
+import { channels, mirror, render } from '../src/sync/fn.ts'
 import { fakePlatform } from './sync-fixtures.ts'
 import { BOARD_URL, caller, personToken, testBoard } from './harness.ts'
+import { board as boardOn } from '../src/server/index.ts'
+import { vercel } from '../src/backend-vercel/index.default.ts'
+import { as, fakeMessageboard } from './messageboard.ts'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -106,6 +109,24 @@ describe('a board with more actors than a page of them lists', () => {
   })
 })
 
+describe('a renderer that mentions someone the message never names', () => {
+  it('has them by name in Slack, as anyone its text mentions', async () => {
+    const { adapter, sent } = slackApi()
+    // A root says who owns it, from a label: no one its author wrote in.
+    const owned = render(({ message, label }) => `**${label}**: ${message.text}${message.labels.owner ? `, owned by @[${message.labels.owner}]` : ''}`, channels({ C1: mirror('firehose') }))
+    const board = testBoard({ sync: { slack: slack({ adapter }, owned) } })
+    const token = await personToken('julian')
+    const as = (profile: string) => caller(board.fetch, token, { 'x-board-profile': profile })
+    const zed = as('zed')
+    expect((await zed('POST', '/messages', { channel: 'lobby', text: 'hi' })).status).toBe(201)
+    const id = (await zed('GET', '/me')).body.actor as string
+
+    expect((await as('claude')('POST', '/messages', { channel: 'firehose', text: 'ship it', labels: { owner: id } })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toBe('**claude via julian**: ship it, owned by zed')
+  })
+})
+
 describe('a Slack channel read on demand', () => {
   it('shows each user a message mentions by their ID, under the sync key, as an import brings one in', async () => {
     const web = {
@@ -124,5 +145,84 @@ describe('a Slack channel read on demand', () => {
     }
     expect(await read('slack')).toEqual(['cc @[slack:user:U_GRACE] and @[slack:user:U_KAI], see `code`'])
     expect(await read('slack-eu')).toEqual(['cc @[slack-eu:user:U_GRACE] and @[slack-eu:user:U_KAI], see `code`'])
+  })
+})
+
+describe("a board in Vercel's API, synced by a deployment", () => {
+  const API = 'http://localhost'
+  const PONG_URL = 'https://pong.example/api/board'
+  type Api = ReturnType<typeof fakeMessageboard>
+  /** A person's handle on the board, by their user ID. */
+  const person = (api: Api, id: string) => boardOn({ backend: vercel({ team: 'team_test', api: API, fetch: as(api, `user:${id}`), files: api.files }) })
+
+  it('is asked for the actors a message names, by ID, and never for its list of them', async () => {
+    const api = fakeMessageboard()
+    const inner = as(api, 'project:prj_pong:production')
+    // What the deployment asks the API of the board's actors: each list, and each actor by ID.
+    const lists: string[] = []
+    const asked: string[] = []
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.pathname.endsWith('/actors')) (url.searchParams.has('id') ? asked.push(...url.searchParams.getAll('id')) : lists.push(url.search))
+      return inner(input, init)
+    }) as typeof globalThis.fetch
+    const s = fakePlatform('slack')
+    /** The deployment, in an instance of its own: what one learned of the board's actors, another hasn't. */
+    const instance = () => {
+      const pong = boardOn({
+        backend: vercel({ team: 'team_test', api: API, fetch, files: api.files }),
+        url: PONG_URL,
+        basePath: '/api/board',
+        sync: { slack: slack({ adapter: s.adapter }, channels({ C1: 'general' })) },
+      })
+      return { wake: () => pong.fetch(new Request(`${PONG_URL}/wake`, { method: 'POST' })) }
+    }
+    // Others the board has, who write where no sync posts from.
+    for (const profile of ['claude', 'codex', 'fx']) await person(api, 'u_val').as(profile).post('lobby', { text: 'hi' })
+    const ada = person(api, 'u_jb')
+    // The deployment's first request registers its sync: it delivers what's written from then on.
+    const first = instance()
+    await first.wake()
+
+    // Longer than any actor's ID: Vercel's API refuses a read that names it, whoever else the read names.
+    const long = 'x'.repeat(301)
+    const root = await ada.post('general', { text: `over to @[vercel:user:u_val+claude], cc @[grace@acme.com] and @[${long}]` })
+    await first.wake()
+    await vi.waitFor(() => expect(s.channelPosts.map((post) => JSON.parse(post.text).markdown)).toEqual([`**Ada Lovelace**: over to claude, cc grace@acme.com and @[${long}]`]))
+    expect(lists).toEqual([])
+    // Besides itself: who wrote the message and who it mentions, and none of the others. An email is no actor's ID, and neither is that.
+    expect([...new Set(asked)].filter((id) => !id.startsWith('vercel:project:prj_pong:production')).sort()).toEqual(['vercel:user:u_jb', 'vercel:user:u_val+claude'])
+
+    // A reaction renders nothing, so an instance that never met who the message mentions doesn't ask.
+    const before = asked.length
+    await ada.react(root.id, 'eyes')
+    await instance().wake()
+    await vi.waitFor(() => expect(s.reactions).toHaveLength(1))
+    expect([lists, asked.slice(before).includes('vercel:user:u_val+claude')]).toEqual([[], false])
+  })
+
+  it("mentions its own platform user natively by the short ID a message names them by, where that takes who they are: a login, on GitHub", async () => {
+    const api = fakeMessageboard()
+    const hub = fakePlatform('github')
+    const pong = boardOn({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_pong:production'), files: api.files }),
+      url: PONG_URL,
+      basePath: '/api/board',
+      // It imports the repo's pull requests, and sends what's written in their threads back.
+      sync: { github: github({ adapter: hub.adapter }, async (sync) => { await repos({ 'acme/web': 'prs' })(sync); if (sync.direction === 'out') await sync.deliver() }) },
+    })
+    await pong.fetch(new Request(`${PONG_URL}/webhooks/github`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-github-delivery': 'd1' },
+      body: JSON.stringify({ action: 'opened', repository: { full_name: 'acme/web' }, sender: { id: 42, login: 'ada' }, pull_request: { number: 7, title: 'Add sync', html_url: 'https://github.com/acme/web/pull/7', draft: false, merged: false } }),
+    }))
+    const julian = person(api, 'u_jb')
+    await vi.waitFor(async () => expect((await julian.channel('prs').messages()).messages).toHaveLength(1))
+    const [opened] = (await julian.channel('prs').messages()).messages
+    // On the board she's the deployment's profile of her, and the reply names her as GitHub does.
+    expect(opened!.by.actor).toBe('vercel:project:prj_pong:production+github:user:42')
+    await julian.reply(opened!.id, 'over to @[github:user:42]')
+    await pong.fetch(new Request(`${PONG_URL}/wake`, { method: 'POST' }))
+    await vi.waitFor(() => expect(hub.posts.map((post) => JSON.parse(post.text).markdown)).toEqual(['**Ada Lovelace**: over to @ada']))
   })
 })

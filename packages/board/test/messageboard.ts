@@ -3156,6 +3156,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     if (method === 'GET' && rest === '/actors') {
       if (actor.narrowed && !shared.namesNarrowed) throw new Refused(403, 'forbidden', "You can't read this board.")
       const ids = url.searchParams.getAll('id')
+      if (ids.some((id) => id.length > 300)) throw new Refused(400, 'invalid_request', 'An actor ID is at most 300 characters.')
       const under = url.searchParams.get('under')
       const [prefix, limit] = [url.searchParams.get('prefix'), url.searchParams.get('limit')]
       const [handles, bare] = [url.searchParams.getAll('handle'), url.searchParams.getAll('bare')]
