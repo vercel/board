@@ -3001,7 +3001,7 @@ describe('vercel()', () => {
       [{ inlineThreadMessages: false }, ['include'], ['limit']],
       [{ threadsLimit: false, inlineThreadMessages: false }, ['include', 'limit'], []],
     ] as const) {
-      const api = fakeMessageboard({ ...options, inlineActors: true })
+      const api = fakeMessageboard({ ...options, inlineActors: true, channelNames: true })
       for (const channel of channels) await handleOn(api, 'user:u_ada').post(channel, { text: `in ${channel}`, labels: { kind: 'note' } })
       // Each channel's threads by a label, all at once: a read a channel, none of them answered yet.
       const { julian, refused: was, sent } = process(api)
@@ -3944,6 +3944,109 @@ describe('vercel()', () => {
     const pings = ['ping 0', 'ping 1', 'ping 2', 'ping 3', 'ping 4']
     expect(await handedOut(true)).toEqual({ ran: pings, byId: 0 })
     expect(await handedOut(false)).toEqual({ ran: pings, byId: 5 })
+  })
+
+  it('asks for the channel and the people a match names together, not one after the other', async () => {
+    const api = fakeMessageboard({ matchMessages: true })
+    const principal = 'project:prj_pong:production'
+    await handleOn(api, principal).register({ url: null, watch: { pings: { tail: 'pings' } } })
+    await handleOn(api, 'user:u_ada').post('pings', 'ping')
+    /** Each request as it starts and as it answers, from a handle that has read nothing yet. */
+    const log: string[] = []
+    const fetching = as(api, principal)
+    const logging = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input instanceof Request ? input.url : input)).pathname.replace(/^.*\/boards\/[^/]+/, '').replace(/^\/v1\/messageboard/, '').replace(/(msg|thr|chn)_[^/]+/, ':id')
+      log.push(`start ${path}`)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      const response = await fetching(input, init)
+      log.push(`end ${path}`)
+      return response
+    }) as typeof fetch
+    const fresh = board({ backend: vercel({ team: 'team_test', api: API, fetch: logging, files: api.files }) })
+    const [match] = await fresh.matches({})
+    expect(match!.event.message).toMatchObject({ channel: 'pings', text: 'ping', by: { actor: 'vercel:user:u_ada' } })
+    expect(match!.event.actor).toMatchObject({ id: 'vercel:user:u_ada' })
+    const first = log.findIndex((line) => line.startsWith('end ') && line !== 'end /watchers/matches')
+    const before = log.slice(0, first)
+    expect(before).toContain('start /channels/:id')
+    expect(before.some((line) => line.startsWith('start /actors'))).toBe(true)
+  })
+
+  describe('threads of a channel by a label', () => {
+    /** A handle that has read nothing yet, each request it sends as it starts and as it answers, and `fail` as the API answers those it matches. */
+    const reading = (api: ReturnType<typeof fakeMessageboard>, fail?: { path: RegExp; status: number }) => {
+      const log: string[] = []
+      const fetching = as(api, 'user:u_jb')
+      const logging = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input instanceof Request ? input.url : input))
+        const path = url.pathname.replace(/^.*\/boards\/[^/]+/, '').replace(/^\/v1\/messageboard/, '').replace(/(msg|thr|chn)_[^/]+/, ':id')
+        log.push(`start ${path}`)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        if (fail?.path.test(path)) {
+          log.push(`end ${path}`)
+          return Response.json({ error: { code: 'unavailable', message: `${path} is down` } }, { status: fail.status })
+        }
+        const response = await fetching(input, init)
+        log.push(`end ${path}`)
+        return response
+      }) as typeof fetch
+      return { log, team: board({ backend: vercel({ team: 'team_test', api: API, fetch: logging, files: api.files }) }) }
+    }
+    const seed = async (api: ReturnType<typeof fakeMessageboard>) => {
+      const jb = handleOn(api)
+      const one = await jb.post('dev', { text: 'one', labels: { kind: 'bug', team: 'a' } })
+      const two = await jb.post('dev', { text: 'two', labels: { kind: 'bug', team: 'a' } })
+      await jb.post('dev', { text: 'three', labels: { kind: 'chore', team: 'a' } })
+      await jb.post('ops', { text: 'elsewhere', labels: { kind: 'bug' } })
+      return { one, two }
+    }
+    // A cursor's time is the newest thread's, which its feed part (made on each read of the head) doesn't change.
+    const shown = (page: { threads: { message: { id: string } }[]; cursor: string }) => ({ ids: page.threads.map((thread) => thread.message.id), at: page.cursor.split('.')[0] })
+
+    it('reads the channel, its head and its threads in one round trip where the API finds a channel by its name', async () => {
+      const api = fakeMessageboard({ channelNames: true })
+      const { one, two } = await seed(api)
+      const { log, team } = reading(api)
+      const page = await team.threads({ channel: 'dev', label: { kind: 'bug' } })
+      expect(shown(page).ids).toEqual([one.id, two.id])
+      // No lookup of the channel, and the head and the threads are asked for before either answers.
+      expect(log.filter((line) => /^start \/(channels|changes)/.test(line))).toEqual(['start /changes'])
+      expect(log.slice(0, 2)).toEqual(['start /changes', 'start /threads'])
+      // The same threads and cursor as a read of the channel with no label that lists all of them takes.
+      const all = await team.threads({ channel: 'dev', label: { team: 'a' } })
+      expect(all.threads).toHaveLength(3)
+      const plain = await team.threads({ channel: 'dev' })
+      expect(shown(all)).toEqual(shown(plain))
+      // Asked again, it knows the channel: still one round trip.
+      log.length = 0
+      await team.threads({ channel: 'dev', label: { kind: 'bug' } })
+      expect(log.filter((line) => /^start \/(channels|changes)/.test(line))).toEqual(['start /changes'])
+      expect(log.slice(0, 2)).toEqual(['start /changes', 'start /threads'])
+    })
+
+    it('looks the channel up once and then reads its head and its threads together on an API that finds a channel only by its ID', async () => {
+      const api = fakeMessageboard({ channelNames: false })
+      const { one, two } = await seed(api)
+      const { log, team } = reading(api)
+      const page = await team.threads({ channel: 'dev', label: { kind: 'bug' } })
+      expect(shown(page).ids).toEqual([one.id, two.id])
+      // The API refuses the channel's name once, and the channel is looked up once.
+      expect(log.filter((line) => line === 'start /channels')).toHaveLength(1)
+      // Asked again, the channel is known: its head and its threads are the first two requests.
+      log.length = 0
+      await team.threads({ channel: 'dev', label: { kind: 'bug' } })
+      expect(log.filter((line) => /^start \/(channels|changes)/.test(line))).toEqual(['start /changes'])
+      expect(log.slice(0, 2)).toEqual(['start /changes', 'start /threads'])
+      const all = await team.threads({ channel: 'dev', label: { team: 'a' } })
+      expect(shown(all)).toEqual(shown(await team.threads({ channel: 'dev' })))
+    })
+
+    it.each([['/changes'], ['/threads'], ['/channels']])('answers what %s answers when it is the one that fails', async (down) => {
+      const api = fakeMessageboard({ channelNames: down !== '/channels' })
+      await seed(api)
+      const { team } = reading(api, { path: new RegExp(`^${down}$`), status: 409 })
+      await expect(team.threads({ channel: 'dev', label: { kind: 'bug' } })).rejects.toMatchObject({ status: expect.any(Number), message: expect.stringContaining(`${down} is down`) })
+    })
   })
 
   it('registers its path from a custom environment and a preview with no branch, and never pulls on its own there', async () => {
