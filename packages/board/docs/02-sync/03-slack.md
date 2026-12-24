@@ -101,7 +101,8 @@ most once a minute, while the other channels sync.
   meets them, by their Slack name, handle, and picture, though they never
   wrote: a reply on the board can mention them back. A board mention,
   `@[actor-id]`, posts as `<@U0456>` when the
-  actor is one of this sync's Slack users, and as their name for anyone else.
+  actor is one of this sync's Slack users, or a person `person` says one of them
+  is, and as their handle in code for anyone else: `` `@julian/claude` ``.
   A Slack user's ID is enough: `@[slack:user:U0456]` posts as `<@U0456>` for
   someone the board hasn't met.
   An `@handle` that was never settled is text, and goes as written: Slack is

@@ -16,7 +16,7 @@ export type RenderInput = {
   /** The message as clients see it: its IDs are refs. */
   message: Readonly<MessageView>
   author: Readonly<Actor> | null
-  /** How this platform mentions an actor when it's one of its own (`<@U123>`); null for anyone else. */
+  /** How this platform mentions an actor when it's one of its own (`<@U123>`), or a person this sync says one of them is; null for anyone else. */
   mentionOf: (actor: string) => string | null
   label: string
   target: string
@@ -79,7 +79,8 @@ export type ProviderOptions = {
   /**
    * Says which person on the board a platform user is. The board shows it beside them (`person` on
    * their author view) as this sync's word, and gives them nothing for it: they stay the platform
-   * user. Without it, a platform user is no one on the board.
+   * user. A board mention of that person goes out as the platform's mention of them. Without it, a
+   * platform user is no one on the board.
    */
   person?: PersonOf
   canStartThreads?: boolean

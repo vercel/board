@@ -216,6 +216,10 @@ the platform user, on the author of what they wrote and in the actors list:
 
 - **The message stays the platform user's.** `by` is theirs, the person's
   `--by` doesn't cover it, and nothing the person may do follows from it.
+- **A mention of the person is a mention of them there.** `@julian` on the
+  board posts as `<@U0456>` in Slack, through the entry that said so, and Slack
+  notifies them. The board learns whose an account is when they write on the
+  platform: until then, the person is their handle in code.
 - **It's the entry's word, as their name is.** Whatever acts on it trusts the
   sync that said it: the board's own, or the project `by.principal` names for a
   [sync elsewhere](#who-an-import-is-by).

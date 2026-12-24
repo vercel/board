@@ -419,7 +419,7 @@ describe('who an import is by', () => {
     ])
   })
 
-  it("is mentioned natively on Slack only by the sync that speaks for them: the board's own names a sync elsewhere's by name", async () => {
+  it("is mentioned natively on Slack only by the sync that speaks for them: the board's own writes a sync elsewhere's by handle", async () => {
     const s = fakePlatform('slack')
     const team = testBoard({ sync: { slack: slack({ adapter: s.adapter }, channels({ C1: 'firehose' })) } })
     const support = caller(team.fetch, await deploymentToken('support', 'prj_support', 'preview'))
@@ -429,7 +429,7 @@ describe('who an import is by', () => {
     const julian = await julianOn(team.fetch)
     await vi.waitFor(async () => expect(await read(julian, 'firehose')).toHaveLength(1))
     await julian('POST', '/messages', { channel: 'firehose', text: '@[slack:user:U_ADA] and @[vercel:project:prj_support:preview+slack-eu:user:U_MALTE], have a look' })
-    await vi.waitFor(() => expect(s.channelPosts.map((post) => post.text)).toEqual([JSON.stringify({ markdown: '**julian**: <@U_ADA> and Malte, have a look' })]))
+    await vi.waitFor(() => expect(s.channelPosts.map((post) => post.text)).toEqual([JSON.stringify({ markdown: '**julian**: <@U_ADA> and `@support/malte`, have a look' })]))
   })
 
   it("tells the middleware who an import lands as: a sync elsewhere's profile of its user, or the board's own sync's user", async () => {
@@ -517,7 +517,7 @@ describe('platform users, named by sync key', () => {
     expect([sourcePlatform(message!), sourcePlatform({ ...message!, author: null })]).toEqual(['slack', 'slack-eu'])
   })
 
-  it('are mentioned natively only by the sync of their own key, and by name through any other', async () => {
+  it('are mentioned natively only by the sync of their own key, and by handle through any other', async () => {
     const us = fakePlatform('slack')
     const eu = fakePlatform('slack')
     const team = testBoard({ sync: { slack: slack({ adapter: us.adapter }, channels({ C1: 'firehose' })), 'slack-eu': slack({ adapter: eu.adapter }, channels({ C9: 'firehose' })) } })
@@ -529,8 +529,8 @@ describe('platform users, named by sync key', () => {
     await vi.waitFor(() => expect([...us.channelPosts, ...eu.channelPosts].filter((post) => post.text.includes('have a look'))).toHaveLength(2))
     const posted = (platform: typeof us) => platform.channelPosts.find((post) => post.text.includes('have a look'))!.text
     expect([posted(us), posted(eu)]).toEqual([
-      JSON.stringify({ markdown: '**julian**: <@U_ADA> and Bob, have a look' }),
-      JSON.stringify({ markdown: '**julian**: Ada and <@U_BOB>, have a look' }),
+      JSON.stringify({ markdown: '**julian**: <@U_ADA> and `@Bob`, have a look' }),
+      JSON.stringify({ markdown: '**julian**: `@Ada` and <@U_BOB>, have a look' }),
     ])
   })
 

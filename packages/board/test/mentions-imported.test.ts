@@ -71,7 +71,7 @@ describe("a mention that comes in from Slack, on the board's own sync", () => {
     expect(sent[0]).toContain('<@U_GRACE>, over to you')
   })
 
-  it("mentions a Slack app's bot, which Slack can't mention by its bot ID, by its name instead", async () => {
+  it("mentions a Slack app's bot, which Slack can't mention by its bot ID, by its handle instead", async () => {
     const { board, sent, says } = mirrored()
     const julian = await julianOn(board.fetch)
     await says('', '600.1', 'building it', { subtype: 'bot_message', bot_id: 'B_RAVEN', username: 'raven', text: 'building it' })
@@ -83,7 +83,7 @@ describe("a mention that comes in from Slack, on the board's own sync", () => {
     expect(reply.body.mentions).toMatchObject([{ actor: { id: raven.id } }])
     await vi.waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0]).not.toContain('<@B_RAVEN>')
-    expect(sent[0]).toContain(`${raven.name} keep it`)
+    expect(sent[0]).toContain(`\`@${raven.handle}\` keep it`)
   })
 
   it('names them under the sync key the mention came through, as it names who wrote', async () => {

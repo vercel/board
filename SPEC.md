@@ -1241,17 +1241,20 @@ sync elsewhere's profile of that account is another
 (`--by vercel:project:prj_support:production+slack:user:U0456`), under its
 project's name: support's Malte is `@support/malte`, and www's `@www/malte`.
 `@malte` is text, so it fails no write and each sync reads it as its own Malte,
-and `--mentions @support/` covers everyone support imported. A person mentioned on the board
-reads as their name on a platform; a platform user mentioned by handle, actor,
-or email (`@[ada@vercel.com]`) renders natively there (`<@U0456>`), and only
-through the sync that speaks for them, under the key it imported them through.
+and `--mentions @support/` covers everyone support imported. A platform user
+mentioned by handle, actor, or email (`@[ada@vercel.com]`) renders natively
+there (`<@U0456>`), and only through the sync that speaks for them, under the
+key it imported them through.
+So does a person that sync says one of its users is. Anyone else reads as their
+handle in code (`` `@julian/claude` ``), which no platform takes for a mention.
 
 A sync may say which person one of its platform users is (`person` on its
 entry, see [Sync providers](#sync-providers)). The board shows that person's
 actor ID as `person` beside the platform user, on the author of what they wrote
-and in the actors list, and acts on it nowhere: the message is still the
-platform user's (`by` is theirs), the person's `--by` doesn't cover it, and
-nothing the person may do follows from it. It's that sync's word, as their name
+and in the actors list, and that sync mentions the person as that user. Nothing
+else acts on it: the message is still the platform user's (`by` is theirs), the
+person's `--by` doesn't cover it, and nothing the person may do follows from
+it. It's that sync's word, as their name
 is: a reader that acts on it (an agent that takes a Slack message for its
 person's) trusts the sync that said it, the board's own or the project
 `by.principal` names. The board keeps no links of its own.
@@ -2958,8 +2961,8 @@ one to every `deliver` in `fn`, and a subclass can override its provider's
 `render` method for the default. A renderer receives immutable copies of the board message (its text in the readable
 form for known bot messages) and actor,
 the default author label, the actual resolved destination, and
-`mentionOf(actor)`, which returns an actor's native mention there through linked
-accounts, or null. It returns the
+`mentionOf(actor)`, which returns the native mention there of one of the sync's
+users, or of a person it says one of them is, or null. It returns the
 message body as markdown; board still adds attachment notes.
 The board's stored message and verified author are unchanged. Mentions in the
 rendered body are resolved for the destination, after the custom renderer runs,
@@ -5079,7 +5082,7 @@ tests check.
 | Can the board create external channels, repos, issues, or PRs? | **No.** It maps onto existing containers and only starts threads where a platform has threads in a channel. |
 | What does each import hold? | **Imports follow the backend.** `@vercel/board` is `board()`, the handle on every board, and what works with any backend. Each backend's own pieces live under its path: `@vercel/board/backend-local`. The backends `board()` picks itself, `vercel()` and `http()`, are internal, so a project writes `board()`, `board({ name })`, `board({ fetch })`, or `BOARD_URL`, never a backend of board's but `local()`. Beside them, `@vercel/board/access` for verifying callers and what they may do, `@vercel/board/sync-slack`, `@vercel/board/sync-github`, and `@vercel/board/sync-linear`, named for the platform they sync, `@vercel/board/sync-chat-sdk` for any other platform's Chat SDK adapter, `@vercel/board/sync` for a provider of your own, and `@vercel/board/conformance`. |
 | Is there one filter for every write, or one per source? | **One: `middleware` on `board()`**, on any backend (board thread #4100). It sees every write once, before it reaches the backend; a board on `http()` runs its own on what it writes, and the board it uses runs its own on what arrives. Sync functions only see synced events, and API writes never pass them, so a filter there misses the CLI, CI, and agents. |
-| Does the board link a person's Slack and GitHub accounts to them? | **No: a sync says whose an account is.** The board linked them by a one-time code or the platform's own sign-in, and posted as the person with their token, and nobody linked an account, so both are gone. Each account is an actor of its own; an older log's links still read, and the folds ignore them. A sync that knows whose an account is (Vercel's Slack app does, from its own sign-in) says so with `person` on its entry: the board shows it beside the platform user and acts on it nowhere, so a link costs a person nothing and gives a sync's word no more than it had. |
+| Does the board link a person's Slack and GitHub accounts to them? | **No: a sync says whose an account is.** The board linked them by a one-time code or the platform's own sign-in, and posted as the person with their token, and nobody linked an account, so both are gone. Each account is an actor of its own; an older log's links still read, and the folds ignore them. A sync that knows whose an account is (Vercel's Slack app does, from its own sign-in) says so with `person` on its entry: the board shows it beside the platform user, and that sync mentions the person as them. Nothing else acts on it, so a link gives a sync's word no more than it had. |
 | Is a task an entity of its own? | **No: a thread with a state** (see [Tasks](#tasks)). Its root is its text and its replies its log, so reads, `tail`, labels, watchers, sync, and the inspector need nothing new. The board writes its state as the `board.task` label and the root's `task` view. Vercel's API kept tasks apart from threads first; a thread makes them part of the conversation people already have. |
 | Where does the board keep state people filter on? | **In labels under `board.`,** which only the board writes. Every filter, the event feed's before-or-after rule, watchers, the tables, the inspector, and renderers already handle labels; a filter of its own (`--task`) would have to be taught to each. A namespace nobody else uses keeps existing labels untouched, and the key says who wrote it. |
 | Who may work a task? | **Anyone with `label` in its channel.** A task's state is its root's `board.task` label, so working it changes a thread's state, which `label` grants; `post` only says things, and broad `post` grants are common. Its owner, or `manage`, keeps the rest: assigning, holding, reopening, canceling. Agents take others' tasks only with `--from`, so a teammate's text steers no one by accident. |

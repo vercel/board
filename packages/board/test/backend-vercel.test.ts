@@ -5092,7 +5092,7 @@ describe('vercel()', () => {
     await vi.waitFor(() => expect(hub.posts.map((post) => JSON.parse(post.text).markdown)).toEqual(['**Ada Lovelace**: over to @ada']))
   })
 
-  it("delivers a mention natively through the sync whose user it names, and by name through any other: two syncs' Maltes, and an email its Slack knows", async () => {
+  it("delivers a mention natively through the sync whose user it names, and by handle through any other: two syncs' Maltes, and an email its Slack knows", async () => {
     const api = fakeMessageboard()
     const lookupByEmail = vi.fn(async ({ email }: { email: string }) => {
       if (email !== 'ada@vercel.com') throw new Error('users_not_found')
@@ -5117,9 +5117,30 @@ describe('vercel()', () => {
     await web.fetch(new Request(`${WEB_URL}/wake`, { method: 'POST' }))
     const posted = (platform: typeof pongSlack) => platform.channelPosts.map((post) => JSON.parse(post.text).markdown).filter((text: string) => text.includes('have a look'))
     await vi.waitFor(() => expect([posted(pongSlack), posted(webSlack)]).toEqual([
-      ['**Ada Lovelace**: @malte have a look, <@U_M1> and malte, cc <@U_ADA> and <@U_M1>'],
-      ['**Ada Lovelace**: @malte have a look, malte and <@U_M2>, cc ada@vercel.com and @[slack:user:U_M1]'],
+      ['**Ada Lovelace**: @malte have a look, <@U_M1> and `@web/malte`, cc <@U_ADA> and <@U_M1>'],
+      ['**Ada Lovelace**: @malte have a look, `@pong/malte` and <@U_M2>, cc ada@vercel.com and @[slack:user:U_M1]'],
     ]))
+  })
+
+  it("mentions a person as the Slack user its own sync says they are, never by another project's word under the same key", async () => {
+    const api = fakeMessageboard()
+    const ada = handleOn(api)
+    const { actor: id, handle } = await ada.me()
+    const [pongSlack, webSlack] = [fakePlatform('slack'), fakePlatform('slack')]
+    const project = (principal: string, url: string, platform: typeof pongSlack, channel: string, person: () => string | null) =>
+      board({ backend: vercel({ team: 'team_test', api: API, fetch: as(api, principal), files: api.files }), url, basePath: '/api/board', sync: { slack: slack({ adapter: platform.adapter, person }, channels({ [channel]: 'general' })) } })
+    const pong = project('project:prj_pong:production', PONG_URL, pongSlack, 'C1', () => null)
+    const web = project('project:prj_web:production', WEB_URL, webSlack, 'C9', () => id)
+    const says = (deployment: typeof pong, url: string, threadId: string, user: string) =>
+      deployment.fetch(new Request(`${url}/webhooks/slack`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'message', threadId, id: threadId.split(':')[2], text: 'hi', user, name: 'ada' }) }))
+    await says(pong, PONG_URL, 'slack:C1:300', 'U_PONG')
+    await says(web, WEB_URL, 'slack:C9:400', 'U_WEB')
+    await vi.waitFor(async () => expect((await ada.channel('general').messages()).messages).toHaveLength(2))
+    await ada.post('general', { text: `over to @[${id}]` })
+    await pong.fetch(new Request(`${PONG_URL}/wake`, { method: 'POST' }))
+    await web.fetch(new Request(`${WEB_URL}/wake`, { method: 'POST' }))
+    const posted = (platform: typeof pongSlack) => platform.channelPosts.map((post) => JSON.parse(post.text).markdown).filter((text: string) => text.includes('over to'))
+    await vi.waitFor(() => expect([posted(pongSlack), posted(webSlack)]).toEqual([[`**Ada Lovelace**: over to \`@${handle}\``], ['**Ada Lovelace**: over to <@U_WEB>']]))
   })
 
   it("syncs Slack through the engine from its first webhook, a file as an attachment on the board, and a board reply back to Slack", async () => {
