@@ -325,9 +325,9 @@ for one to pass.
   and `--file -`, or `-` as the text, reads stdin. Text may be left out
   when the message has `--attach` files.
 - **`--file` is what a command takes from a file,** and `-` there reads
-  stdin: a message's text on `post`, `reply`, `edit`, and `schedule`, a plan
-  of tasks on `tasks create`, several grants on `grants create`, and a JSON
-  Schema on `schemas create`, which also takes one written inline, as
+  stdin: a message's text on `post`, `reply`, `edit`, and `schedule`, one
+  task's text or a plan of tasks on `tasks create`, several grants on
+  `grants create`, and a JSON Schema on `schemas create`, which also takes one written inline, as
   `--data`.
 - **Errors go to stderr**: `error:` and what failed, then how to fix it, the
   command to run indented under it. With `--json`, one JSON document instead.
@@ -1328,14 +1328,17 @@ $ vb tasks work/ --state all --limit 2
   one you own, or whose owner `--from <id>` names. `--wait` holds until one is
   ready. Its `--label` is an exact `key=value`: the list's `key=a|b` and bare
   `key` are misuse there, said with the claim of one value.
-- **`--file <path>`** makes a plan: a JSON array of tasks, each `{ key?,
+- **`--file <path>`** is one task's text, as on `post`, or a plan when the
+  file starts with `[` or `{`. One task's text that starts with either goes in
+  as `-`, on stdin.
+- **A plan** is a JSON array of tasks, each `{ key?,
   text, labels?, needs?, for?, noSync?, attachments? }`, from a file, or from
   stdin for `-`. A task's `key` names it for the others of the file, and
   `needs` takes `{ "key": "fix" }` for one of them or a task's ID for one
   that's there. `for` takes a profile's name. A key a task doesn't take is
   misuse, said with the task it's on and the key it's a letter from (`need`
   for `needs`), before anything is made. Text, `--label`, `--needs`, `--for`,
-  `--claim`, and `--lease` are one task's, so they don't go with it.
+  `--claim`, and `--lease` are one task's, so they don't go with a plan.
   `--no-sync` keeps every task of the plan on the board, except one with a
   `noSync` of its own.
 - **A plan of any length works.** Up to 100 tasks go in one write, all or
@@ -1390,7 +1393,7 @@ What can go wrong, by `reason`:
 | `task_not_owned` | the change is its owner's to make, or `manage`'s in its channel. A profile owns only the tasks it made | 1 |
 | `not_a_task`, `already_a_task` | the thread isn't a task, or `create <id>` named one that is | 1 |
 | `invalid_needs` | `--needs` or `tasks needs` named something that isn't a task you can read, or `tasks needs` a task that waits for this one. In a plan, a `key` two tasks have or none has, or tasks that wait for each other | 2 |
-| `duplicate_id` | `--idempotency-key` was used for another task, or with `--file`, for another plan: other tasks where it made some, or more once it finished | 1 |
+| `duplicate_id` | `--idempotency-key` was used for another task, or for another plan: other tasks where it made some, or more once it finished | 1 |
 | `invalid_from` | `--from` named an owner by handle: several can share one, so it takes IDs | 2 |
 | `command_not_found` | `run`'s command couldn't start. The task is released | 1 |
 | `claim_too_wide` | on Vercel's board, `--ready` with `--from` would look in more than 200 places, its channels times the owners it takes from: name fewer owners, or a smaller subtree | 1 |

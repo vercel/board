@@ -338,15 +338,13 @@ function parse(argv: string[]) {
 
 /**
  * An option that has another name now, `--file`: passing the old one says so, as a command that's
- * gone does. Where the old one has no `--file` to become (one task's text, a schema written
- * inline), it says where that goes instead.
+ * gone does. Where the old one has no `--file` to become (a schema written inline), it says
+ * where that goes instead.
  */
 function renamedOption(name: string, word: string | undefined, argv: string[]): Failed | undefined {
   // Only where the old option was: anywhere else its name is as unknown as any, and --file may
   // be no option there, or another thing (a claim has none, and a grant's is its grants).
   const creates = word !== undefined && argv[argv.indexOf(word) + 1] === 'create'
-  if (name === 'text-file' && word === 'tasks' && creates)
-    return usage('--text-file is gone from tasks create.', { reason: 'unknown_option', next: [{ instruction: 'Pass the text, or - to read it from stdin: --file there is a plan of several' }] })
   if (name === 'schema' && word === 'schemas' && creates) {
     // What it held says which it is now: a file as @<path> and stdin as - are --file's, and JSON written inline is --data's.
     const at = argv.findIndex((arg) => arg === '--schema' || arg.startsWith('--schema='))
@@ -357,7 +355,7 @@ function renamedOption(name: string, word: string | undefined, argv: string[]): 
     const again = [...argv.slice(0, at), option, value, ...argv.slice(at + (joined ? 1 : 2))]
     return usage(`--schema is ${option} now.`, { reason: 'unknown_option', next: [{ instruction: `Run it with ${option}`, argv: [...cli(), ...again] }] })
   }
-  const was = (name === 'text-file' && word !== undefined && TEXT.has(word)) || (name === 'tasks-file' && word === 'tasks' && creates)
+  const was = (name === 'text-file' && word !== undefined && TEXT.has(word)) || ((name === 'text-file' || name === 'tasks-file') && word === 'tasks' && creates)
   if (!was) return undefined
   const again = argv.map((arg) => (arg === `--${name}` ? '--file' : arg.startsWith(`--${name}=`) ? `--file=${arg.slice(name.length + 3)}` : arg))
   return usage(`--${name} is --file now.`, { reason: 'unknown_option', next: [{ instruction: 'Run it with --file', argv: [...cli(), ...again] }] })
@@ -633,20 +631,13 @@ function oneText(command: string, target: string, extra: string[]) {
 /**
  * A message's text: the argument, stdin for `-`, or the file `--file` names (`-` for stdin).
  * `optional` when the message can go without, as one with `--attach` files can. `missing` is
- * what's said when there's none: a task's `--file` holds a plan, so it says so itself.
+ * what's said when there's none.
  */
 async function text(value: string | undefined, { optional = false, missing = "Missing the message's text: pass it, - to read it from stdin, or --file <path>." } = {}): Promise<string> {
   const file = flags.file
   if (file !== undefined) {
     if (value !== undefined) throw usage("Can't use --file with text: a message has no title, so its whole text comes from one or the other.")
-    if (file === '-') return (await io.stdin()).replace(/\n$/, '')
-    const data = await io.readFile(file).catch((error: unknown) => {
-      // A file too big to attach is far too long for a message: say it of the text, not of --attach.
-      if (!(error instanceof Failed) || error.failure.reason !== 'payload_too_large') throw error
-      throw new Failed({ class: 'limit', reason: 'payload_too_large', message: `Can't use ${file} as the text. A message's text is at most ${MESSAGE_TEXT_MAX.toLocaleString('en-US')} characters.` })
-    })
-    if (!data) throw usage(`Can't read ${file}. There's no such file.`, { reason: 'file_not_found', next: [] })
-    return new TextDecoder().decode(data).replace(/\n$/, '')
+    return fileText(file)
   }
   if (value === undefined) {
     if (optional) return ''
@@ -656,6 +647,17 @@ async function text(value: string | undefined, { optional = false, missing = "Mi
   return (await io.stdin()).replace(/\n$/, '')
 }
 
+/** What `--file` holds, as text: the file, or stdin for `-`, without its last newline. */
+async function fileText(file: string): Promise<string> {
+  if (file === '-') return (await io.stdin()).replace(/\n$/, '')
+  const data = await io.readFile(file).catch((error: unknown) => {
+    // A file too big to attach is far too long for a message: say it of the text, not of --attach.
+    if (!(error instanceof Failed) || error.failure.reason !== 'payload_too_large') throw error
+    throw new Failed({ class: 'limit', reason: 'payload_too_large', message: `Can't use ${file} as the text. A message's text is at most ${MESSAGE_TEXT_MAX.toLocaleString('en-US')} characters.` })
+  })
+  if (!data) throw usage(`Can't read ${file}. There's no such file.`, { reason: 'file_not_found', next: [] })
+  return new TextDecoder().decode(data).replace(/\n$/, '')
+}
 
 /** Uploads each `--attach` file, reading them all before sending any. */
 async function attachments(board: ReturnType<typeof client>): Promise<Attachment[]> {
@@ -2645,16 +2647,15 @@ function seconds(flag: 'wait' | 'lease', lease = TASK_LEASE): number | undefined
  * The whole plan goes under one key, `--idempotency-key`'s or this run's own, so one that stops
  * midway says what was made and is finished by the same command.
  */
-async function createPlan(target: string, text: string | undefined, path: string): Promise<number> {
-  if (isMessageRef(target)) throw usage(`--file holds a plan, which starts threads in a channel, and ${ref(target)} is a thread.`)
-  if (text !== undefined) throw usage("Text is one task's: with --file, each task in the file has its own.")
-  // What the file holds comes first: one task's text in it means these options are that task's, on stdin.
-  const parsed = await planSource(path)
+async function createPlan(target: string, source: string, path: string): Promise<number> {
+  if (flags.attach?.length) throw usage("Can't use --attach with a plan: its tasks take their files as attachments, by ID.", { next: [planHelp()] })
+  // Whether it's JSON comes first: one task's text means these options are that task's.
+  const parsed = parsePlan(source, path)
   const own = (['label', 'needs', 'for', 'claim', 'lease'] as const).find((name) => (flags as Record<string, unknown>)[name] !== undefined && (flags as Record<string, unknown>)[name] !== false)
   if (own !== undefined) {
     const key = PLAN_KEY_OF_FLAG[own]
-    if (key === undefined) throw usage(`--${own} is one task's: with --file, each task in the file has its own.`)
-    throw usage(`--${own} is one task's: with --file, set ${key} on each task in the file.`)
+    if (key === undefined) throw usage(`--${own} is one task's: in a plan, each task has its own.`)
+    throw usage(`--${own} is one task's: in a plan, set ${key} on each task.`)
   }
   const board = client()
   // --no-sync is each task's that doesn't say: one with its own noSync keeps it.
@@ -2759,24 +2760,18 @@ function checkPlan(plan: Record<string, unknown>[], where: string): void {
 }
 
 /**
- * What a plan's `--file` holds, as JSON: the file, or stdin for `-`. Prose is the likeliest slip,
- * --file carried over from post, where it's the text: it says the same command with the file on
- * stdin, `-` as the text, and the options it was given.
+ * Whether a task's `--file` holds a plan: it starts as JSON does. Any other file is one task's
+ * text, as on `post`. A plan with a typo still starts as one, so it fails and never becomes a task.
  */
-async function planSource(path: string): Promise<unknown> {
-  const where = path === '-' ? 'stdin' : path
-  let source: string
-  if (path === '-') source = await io.stdin()
-  else {
-    const data = await io.readFile(path)
-    if (!data) throw usage(`Can't read ${path}. There's no such file.`, { reason: 'file_not_found', next: [] })
-    source = new TextDecoder().decode(data)
-  }
+const isPlan = (source: string) => /^\s*[[{]/.test(source)
+
+/** A plan's JSON. One task's text may start with a bracket too, so the failure says how that goes in. */
+function parsePlan(source: string, path: string): unknown {
   try {
     return JSON.parse(source)
   } catch {
     const piped = `${commandLine(rerunWithout(['--file'], '-'))}${path === '-' ? '' : ` < ${commandLine([path])}`}`
-    throw usage(`${where} isn't JSON: --file on tasks create is a plan of tasks.`, { next: [{ instruction: `One task's text goes on stdin, as -: ${piped}` }, planHelp()] })
+    throw usage(`${path === '-' ? 'stdin' : path} isn't JSON: a file that starts with [ or { is a plan of tasks.`, { next: [{ instruction: `If it's one task's text, pass it on stdin, as -: ${piped}` }, planHelp()] })
   }
 }
 
@@ -3078,8 +3073,13 @@ async function tasks(args: string[]): Promise<number> {
     const [target, body, extra] = rest
     if (!target) throw usage("Missing a channel to start a task in, or a thread's ID to make one of.", { reason: 'missing_arguments' })
     if (extra !== undefined) throw usage(`tasks create takes a channel and quoted text: ${extra} is one too many.`)
-    if (flags.file !== undefined && flags.attach?.length) throw usage("Can't use --attach with --file: a plan's tasks take their files as attachments, by ID.", { next: [planHelp()] })
-    if (flags.file !== undefined) return createPlan(target, body, flags.file)
+    let filed: string | undefined
+    if (flags.file !== undefined) {
+      if (isMessageRef(target)) throw usage(`--file is for new tasks in a channel, and ${ref(target)} is a thread.`)
+      if (body !== undefined) throw usage("Can't use --file with text: a task's whole text comes from one or the other.")
+      filed = await fileText(flags.file)
+      if (isPlan(filed)) return createPlan(target, filed, flags.file)
+    }
     const lease = seconds('lease')
     if (lease !== undefined && !claimFlag()) throw usage('--lease is how long a claim holds the task: pass --claim too.')
     const { board, claims } = tasksOn()
@@ -3108,7 +3108,7 @@ async function tasks(args: string[]): Promise<number> {
       made = await board.tasks.create({ re: messageId(target) }, about)
     } else {
       // A task's root is a message: how long its text is says what a backend's refusal of it means, as for a post.
-      const said = await text(body, { missing: "Missing the task's text: pass it, or - to read it from stdin. --file takes a plan of several." })
+      const said = filed ?? (await text(body, { missing: "Missing the task's text: pass it, - to read it from stdin, or --file <path>." }))
       sentLength = said.length
       const files = await attachments(board)
       made = await board.tasks.create(target, {

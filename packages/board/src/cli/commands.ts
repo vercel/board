@@ -744,10 +744,10 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     subcommands: [
       {
         name: 'create',
-        description: 'start a thread as a task, or with an ID, make that thread one: you own it. With --file, a plan of them',
+        description: 'start a thread as a task, or with an ID, make that thread one: you own it. A JSON --file makes several',
         arguments: [
           { name: 'channel|id', required: true, description: "a channel, or a thread's ID to make a task of it as it is" },
-          { name: 'text', required: false, description: 'what to do, for a new thread: - reads it from stdin, and --file takes its place' },
+          { name: 'text', required: false, description: 'what to do, for a new thread: - reads it from stdin' },
         ],
         options: [
           option('label', 'for a new thread: label it, to route it', 'k=v'),
@@ -756,13 +756,14 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
           claimNow,
           option('lease', 'with --claim: how long to hold it'),
           option('attach', 'for a new thread: attach a file, up to 10, each up to 100 MB (4 MB on some boards)'),
-          option('file', 'a plan, from a JSON file (- reads stdin): an array of tasks, each { key?, text, labels?, needs?, for?, noSync?, attachments? }, all made, in as many writes as it takes. needs is a list, even of one, like "needs": ["fix", "812"]: keys of the plan ("fix" or {"key": "fix"}) and tasks that are there by ID ("812" or {"id": "812"})'),
-          option('no-sync', 'for a new thread, not one that is there: keep it on the board, sync it nowhere. With --file, each task that sets no noSync of its own'),
+          option('file', 'the text, from a file: - reads stdin. A JSON file is a plan: an array of tasks, each { key?, text, labels?, needs?, for?, noSync?, attachments? }, all made, in as many writes as it takes. needs is a list, even of one, like "needs": ["fix", "812"]: keys of the plan ("fix" or {"key": "fix"}) and tasks that are there by ID ("812" or {"id": "812"})'),
+          option('no-sync', 'for a new thread, not one that is there: keep it on the board, sync it nowhere. With a plan, each task that sets no noSync of its own'),
           option('idempotency-key', 'for a new thread or a plan, not a thread that is there: sending the same one again makes it once'),
         ],
         examples: [
           { name: 'hand a fix to whoever takes fixes', value: 'tasks create work "fix CVE-123 in acme/web" --label step=fix' },
           { name: 'a review that waits for it', value: 'tasks create work "review the fix for CVE-123" --label step=review --needs 812' },
+          { name: 'a task whose text is in a file', value: 'tasks create work --file task.md' },
           { name: 'hand over a job with its file', value: 'tasks create work "build it" --attach job.json' },
           { name: 'make a task of a thread that is there', value: 'tasks create 812' },
           { name: 'a plan of tasks that wait for each other', value: 'tasks create work --file plan.json --idempotency-key migration-7' },
