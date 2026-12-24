@@ -230,7 +230,7 @@ A sync with it in one subtree can't import into another, and a message it
 can't sync is as good as missing to it.
 
 A new board gives it to every project on its team, everywhere, through g2.
-So any of their deployments, previews included, can run a sync against the
+So any of their production and preview deployments, previews included, can run a sync against the
 board: register a platform, write as its users (shown through the
 deployment), and read every sync's inbox. It can also attach a thread it reads to a Slack
 channel or a GitHub issue the board's own sync reaches, which then posts the
@@ -240,7 +240,7 @@ channels they sync:
 
 ```text
 $ vb grants update g2 --can '*=read,post,react,label'
-updated g2  --all-projects --environment production,preview,development  read post react label
+updated g2  --all-projects --environment production,preview  read post react label
 $ vb grants create --project prj_support --environment production --can support=all
 created g4  --project prj_support --environment production  support=all
 ```

@@ -52,7 +52,7 @@ describe('cli grants', () => {
     expect((await vb(['grants'])).stdout).toBe(
       [
         ['g1', '--all-users', 'everything'],
-        ['g2', '--all-projects --environment production,preview,development', 'read post react label sync'],
+        ['g2', '--all-projects --environment production,preview', 'read post react label sync'],
         ['g3', '--all-apps', 'read post react label'],
         [closed.id, '--everyone', 'security/=none'],
         [people.id, '--user u_alice --user u_bob', 'security/=all'],
