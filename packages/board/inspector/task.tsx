@@ -4,7 +4,7 @@ import * as board from './board.ts'
 import { here, Link } from './nav.tsx'
 import { isTask, moves, nameOf, profilesOf, stateNow, type State, type TaskRoot, type TaskState, type Viewer } from './store.ts'
 import { AskForm, Menu, MenuItem, MenuSeparator, nativeMenu, Panel, type AskProps } from './ui.tsx'
-import { capital, clock, firstLine } from './words.ts'
+import { capital, clock, firstLine, unmarked } from './words.ts'
 
 // A task is a thread with a state, so it shows as one more line on its root: the state, who holds
 // it and for how long, who it's for, what it waits for, and how it ended. The thread pane shows the
@@ -59,15 +59,16 @@ export function Lease({ until }: { until: string }) {
   )
 }
 
-/** The tasks one waits for, each a link to its thread, with its state where the page has it. */
+/** The tasks one waits for, each a link to its thread under its first line (its ID until the page has it, and on hover), with its state where the page has it. */
 export function Needs({ ids, state }: { ids: string[]; state: State }) {
   return (
     <span className="needs">
       {ids.map((id) => {
         const need = state.messages[id]
+        const line = need ? unmarked(firstLine(need.text)) : ''
         return (
-          <Link key={id} to={here({ thread: id })} className="need" title={need ? firstLine(need.text) : `#${id}`}>
-            #{id}
+          <Link key={id} to={here({ thread: id })} className="need" title={`#${id}`}>
+            <span className="need-line">{line || `#${id}`}</span>
             {isTask(need) && <span className={`need-state ${stateNow(need.task, Date.now())}`}>{stateNow(need.task, Date.now())}</span>}
           </Link>
         )

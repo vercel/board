@@ -522,7 +522,8 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .task-note { color: var(--dim); overflow-wrap: anywhere; }
 .lease { font-variant-numeric: tabular-nums; }
 .needs { display: inline-flex; flex-wrap: wrap; gap: 0 8px; }
-.need { color: var(--accent); cursor: default; }
+.need { color: var(--accent); cursor: default; display: inline-flex; max-width: 100%; min-width: 0; }
+.need-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 32ch; }
 .need:hover { text-decoration: underline; }
 .need-state { margin-left: 4px; color: var(--faint); }
 .need-state.completed { color: var(--muted); }
