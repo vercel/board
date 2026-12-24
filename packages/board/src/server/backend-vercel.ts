@@ -1457,28 +1457,39 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   type ThreadPage = { messages: ApiMessage[]; cursor: string | null; channel?: ApiChannel; thread?: ApiThread }
   /** What a read of a thread found: its messages, its channel when the read asked for it, and `end`, its last message's sequence, 0 for a thread with none. */
   type ThreadRead = { messages: ApiMessage[]; channel: ApiChannel | undefined; end: number }
+  /** Whether the API reads a thread's messages in a range (`after`, `limit`, `order`): until it refuses one, it's asked. */
+  let threadRanges = true
   /**
    * A thread's messages, all of them, and with `include` its channel: the API answers it with a page of them
    * (`include=channel`), so naming it costs no request of its own. The first page is asked for it, and it's kept
    * as any channel an answer names. An API that doesn't take the parameter here refuses the read, and nothing
-   * is read in its place.
+   * is read in its place. Pages are the API's longest (`limit`), not its default of 50: a thread of up to 100
+   * messages is one request. An API from before ranges refuses `limit`, and is asked again without it.
    */
   const threadMessages = async (who: Who, threadId: string, signal?: AbortSignal, include?: 'channel'): Promise<ThreadRead> => {
     const path = await onBoard(who, `/threads/${encodeURIComponent(threadId)}/messages`)
     const messages: ApiMessage[] = []
     let channel: ApiChannel | undefined
     let cursor: string | undefined
+    const page = async (query: Record<string, string | undefined>) => {
+      if (!threadRanges) return reading<ThreadPage>(who, path, { query, ...(signal ? { signal } : {}) })
+      try {
+        return await reading<ThreadPage>(who, path, { query: { ...query, limit: String(PAGE_MAX) }, ...(signal ? { signal } : {}) })
+      } catch (error) {
+        if (!unknownParameter(error, 'limit')) throw error
+        threadRanges = false
+        return reading<ThreadPage>(who, path, { query, ...(signal ? { signal } : {}) })
+      }
+    }
     do {
-      const page = await reading<ThreadPage>(who, path, { query: { cursor, include: channel ? undefined : include }, ...(signal ? { signal } : {}) })
-      messages.push(...page.messages)
-      if (page.channel) learn(who, (channel = page.channel))
-      cursor = page.cursor ?? undefined
+      const read = await page({ cursor, include: channel ? undefined : include })
+      messages.push(...read.messages)
+      if (read.channel) learn(who, (channel = read.channel))
+      cursor = read.cursor ?? undefined
     } while (cursor)
     return { messages, channel, end: messages.at(-1)?.sequence ?? 0 }
   }
 
-  /** Whether the API reads a thread's messages in a range (`after`, `limit`, `order`): until it refuses one, it's asked. */
-  let threadRanges = true
   /**
    * A thread's root, and its replies in a range: after the message at `after`, the first `limit` of them, or with no
    * `after`, the newest. The API reads the range itself, a page of 100 at most, and answers the thread with its
