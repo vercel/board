@@ -124,6 +124,9 @@ describe('cli', () => {
     expect((await vb(['edit', id, 'edited', 'q=launch'])).stderr).toMatch(/^error: q=launch looks like a label, and edit changes only the text\.\n\n {2}Label the message:\n {4}vb label \S+ q=launch\n/)
     expect(await vb(['schedule', 'notes', 'status', 'update', '--in', '1d'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: schedule takes one text, and update is one too many\./) })
     expect(JSON.parse((await vb(['schedules', '--json'])).stdout).schedules).toEqual([])
+    // schedules only lists: a cancel there, or a second ID, is refused rather than read as a thread to list.
+    expect(await vb(['schedules', 'cancel', 's12'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: schedules only lists: `vb schedule cancel` cancels one\.\n\n {2}Cancel it:\n {4}vb schedule cancel s12\n/) })
+    expect(await vb(['schedules', id, 'more'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: schedules takes one ID: more is one too many\./) })
     expect(JSON.parse((await vb(['read', id, '--json'])).stdout).message).toMatchObject({ text: 'root', labels: {} })
     // Stdin is the text's, never an attachment's.
     expect((await vb(['reply', id, 'see attached', '--attach', '-'])).stderr).toMatch(/^error: Can't attach -: stdin is for the message's text\./)
