@@ -1732,5 +1732,5 @@ of them must match.
   with `--after` anywhere, a part at a time where much came since. `--re` takes any filter, reading that reply,
   or its thread whole. It refuses `--by` and `--source` without `--text` or
   `--mentions`, which `tail` and `wait` take. Shorter `--text`, and both on a
-  team without search, look through one page of a channel's threads, by each
-  one's first and newest message.
+  team without search, take one channel only, and look through one page of its
+  threads, by each one's first and newest message.
