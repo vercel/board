@@ -94,6 +94,12 @@ export type BoardBinding = {
   team: string | null
   /** Whether to make the board `name` names when the team has none by that name: `board({ ensure })`, true unless it says false. */
   ensure: boolean
+  /**
+   * Who owns this deployment's watcher registration on Vercel's board: `'auto'` (default) lets the
+   * backend register and drain `/wake` itself; `'manual'` leaves `register()`, `matches()`, and
+   * `ack()` to the host so dynamic watchers and `sync` share one registration.
+   */
+  registration?: 'auto' | 'manual'
   /** What runs on this board's events, by ID: this project's watchers, and sync's outbound at `SYNC` when it syncs. */
   subscriptions: Record<string, Subscription>
   /**
