@@ -382,7 +382,17 @@ function foreignOption(name: string, word: string): Failed {
   if (renamed) return renamed
   if (name === 'text' && TEXT.has(word)) return usage(`--text is a filter for read, tail, and wait. ${word} takes its text as an argument, in quotes.`)
   if (name === 'attach' && word === 'edit') return usage("edit can't attach files: reply with the file instead.", { reason: 'unknown_option', next: [{ instruction: 'Reply with it', argv: [...cli(), 'reply', '<ID>', '<TEXT>', '--attach', '<FILE>'] }] })
-  return usage(`Unknown option --${name} for ${named()} ${word}.`, { reason: 'unknown_option', next: [{ instruction: 'See all options', argv: [...cli(), word, '--help'] }] })
+  const help: Recovery = { instruction: 'See all options', argv: [...cli(), word, '--help'] }
+  const channel = name === 'channel' && word === 'read' ? ordered.find((option) => option.name === name)?.value : undefined
+  if (channel !== undefined) {
+    // A message's ID already says where it is, so the channel beside one just goes.
+    const again: Recovery =
+      positionals[1] === undefined
+        ? { instruction: 'Pass the channel as the argument', argv: rerunWithout(['--channel'], channel) }
+        : { instruction: 'Read it without --channel', argv: rerunWithout(['--channel']) }
+    return usage(`Unknown option --channel for ${named()} read. It takes one channel or message ID, as an argument.`, { reason: 'unknown_option', next: [again, help] })
+  }
+  return usage(`Unknown option --${name} for ${named()} ${word}.`, { reason: 'unknown_option', next: [help] })
 }
 
 /** An option `word`'s command reads its own way, written before the command: it goes after it. */
