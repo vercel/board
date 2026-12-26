@@ -1306,6 +1306,23 @@ describe('cli', () => {
     expect(await vb(['read', 'dev', '--board', 'design'])).toMatchObject({ code: 2, stderr: expect.stringContaining('error: Unknown option --board for vb read. Did you mean --name?\n') })
   }, 30_000)
 
+  it('says how to read a thread or a channel without --channel', async () => {
+    const { id } = JSON.parse((await vb(['post', 'read-channel', 'on it', '--json'])).stdout).message
+    const suggested = async (...args: string[]) => {
+      const refused = await vb([...args, '--json'])
+      expect(refused).toMatchObject({ code: 2, stdout: '' })
+      expect(failure(refused).reason).toBe('unknown_option')
+      return failure(refused).next![0]!.argv
+    }
+    const thread = await suggested('read', id, '--channel', 'read-channel')
+    expect(thread).toEqual(['vb', 'read', id, '--json'])
+    expect(JSON.parse((await vb(thread.slice(1))).stdout).message.text).toBe('on it')
+    expect(await suggested('read', '--channel=read-channel', id)).toEqual(['vb', 'read', id, '--json'])
+    const channel = await suggested('read', '--channel', 'read-channel', '--limit', '3')
+    expect(channel).toEqual(['vb', 'read', '--limit', '3', '--json', 'read-channel'])
+    expect(JSON.parse((await vb(channel.slice(1))).stdout).threads).toHaveLength(1)
+  }, 30_000)
+
   it('names the whole argument an unknown option is in, when it holds several words', async () => {
     // A shell variable that wasn't split: --as is real, but the argument it starts isn't an option.
     const joined = await vb(['read', 'dev', '--as x --scope acme'])
