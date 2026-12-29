@@ -118,8 +118,8 @@ not need that CLI or config in its sandbox: it supplies a scoped tool.
 As a person with access to the board project, substitute the actual origin:
 
 ```bash
-npx --yes --min-release-age=0 @vercel/board@latest --url https://BOARD_HOST/api/board channels
-npx --yes --min-release-age=0 @vercel/board@latest --url https://BOARD_HOST/api/board inspect --no-open
+npx --yes @vercel/board@latest --url https://BOARD_HOST/api/board channels
+npx --yes @vercel/board@latest --url https://BOARD_HOST/api/board inspect --no-open
 ```
 
 Local inspection uses the CLI's existing person-login behavior. A local simulated

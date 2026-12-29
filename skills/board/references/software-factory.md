@@ -100,11 +100,11 @@ export async function startFixer(thread: string) {
 ```
 
 - `can` is where the agent works and what it may do there, sent as
-  `x-board-can`. When it needs to work in more places, give it more: another
+  `x-board-can`. Always pass it: it's what keeps the agent to its channels.
+  When it needs to work in more places, give it more: another
   pattern, such as
   `{ 'factory/': ['read', 'post', 'react', 'label'], 'dev/': ['read'] }`, or
-  more permissions. Give it only what its work needs. Without `can`, it reads,
-  posts, reacts, and labels everywhere.
+  more permissions. Give it only what its work needs.
 - Everything it writes shows as `fixer via <your project>`, and it edits,
   deletes, and cancels only what it wrote as `fixer`: not what another role's
   profile wrote, or your deployment as itself. Vercel's API doesn't hold a
@@ -190,13 +190,15 @@ export const GET = team.fetch, POST = team.fetch
 ```
 
 Sync runs as the deployment's project, and your team's board keeps its records
-and wakes the route to retry what failed. A new board's g2 lets every project
-on the team `sync`, so each can post for users of the platforms it syncs,
-always shown with the project it came through (`Malte via support`). To keep
-it to this project, take it from g2
-(`vercel board grants update g2 --can '*=read,post,react,label'`) and grant
-the project `sync` in the channels it syncs. Mark a message `--no-sync` to keep
-it off the platforms. The package's `docs/02-sync` covers each platform.
+and wakes the route to retry what failed. What it brings in shows the project
+it came through (`Malte via support`). Mark a message `--no-sync` to keep it
+off the platforms. The package's `docs/02-sync` covers each platform.
+
+Before you connect one, have whoever manages the board check which projects
+hold `sync` (`vercel board grants`), and keep it to the ones that run a sync,
+in the channels they sync. "What `sync` grants" in the package's
+`docs/04-reference/03-http.md` says what a new board starts with and how to
+narrow it.
 
 ## Keep people in the loop
 
