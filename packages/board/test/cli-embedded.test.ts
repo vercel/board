@@ -1326,6 +1326,12 @@ describe('the embedded CLI', () => {
       const posted = (await capture(() => app.run(['post', 'alerts', 'production is down', '--scope', 'acme']))).stdout.trim()
       await sync.syncReceipt({ kind: 'thread', message: posted, target: 'slack-T0ACME:C0ALERTS', targetKind: 'channel', cause: 'config' })
       await sync.syncReceipt({ kind: 'message', message: posted, target: 'slack-T0ACME:C0ALERTS', external: { thread: 'slack-T0ACME:C0ALERTS:1700000100.000100', message: '1700000100.000100' } })
+      // The board syncs this channel, so a person's handle, which has no sources of its own, never says it has no sync.
+      expect(await capture(() => app.run(['sources', '--scope', 'acme']))).toEqual({
+        code: 0,
+        stdout: 'no sources here: a project that syncs this board has its own. `vercel board syncs` lists the syncs the board runs itself, and `vercel board sync <message>` says where a thread is synced\n',
+        stderr: '',
+      })
       const where = await capture(() => app.run(['sync', posted, '--scope', 'acme']))
       expect([where.code, where.stdout, where.stderr]).toEqual([0, 'board-sync/slack-T0ACME  C0ALERTS  https://acme.slack.com/archives/C0ALERTS/p1700000100000100\n', ''])
     } finally {

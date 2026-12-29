@@ -1557,7 +1557,10 @@ vb sources <key> read <channel|thread|link> [--limit N] [--after <cursor>]
 vb sources <key> events [channel] [--limit N]
 ```
 
-- **`sources`** lists the board's sync entries and their platforms.
+- **`sources`** lists the board's sync entries and their platforms. On Vercel's
+  board, a project's entries are listed only in its own deployment: from
+  anywhere else it says there are none here, [`syncs`](#syncs) lists what the
+  board runs itself, and [`sync <id>`](#sync) says where a thread is synced.
 - **`sources <key> read`** reads a platform channel (`'#general'`, `C0123`),
   thread (`C0123:1727000000.123456`), or message permalink without syncing or
   storing it, with the app of the board that runs entry `<key>`. The app reads
