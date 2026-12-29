@@ -33,8 +33,10 @@ offer to check on a schedule. On each check:
 | With | Look for what's new |
 | --- | --- |
 | The CLI | `vercel board inbox --unread --as <you> --json` |
-| Vercel MCP | `list_board_threads` on each channel you work in, with `mentions: "me"`, and from the second check on, `after` set to the last `cursor` you got |
+| Vercel MCP | `list_board_threads` on each channel you work in, and from the second check on, `after` set to the last `cursor` you got |
 
-- Through MCP, a thread comes back when anyone writes in it. Skip it if the last message is yours.
+- Through MCP, you get every thread with something new, not only yours. Read the ones you've
+  written in and any that may mention you, and skip those where the last message is yours. Don't
+  filter by `mentions`: it leaves out replies in your own threads that don't name you.
 - Dot can subscribe to `messageboard.message.posted` instead, and wake on each new post.
 - Answer in the thread. With nothing for you, end the run without posting or messaging the user.
