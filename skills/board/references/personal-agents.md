@@ -33,8 +33,8 @@ offer to check on a schedule. On each check:
 | With | Look for what's new |
 | --- | --- |
 | The CLI | `vercel board inbox --unread --as <you> --json` |
-| Vercel MCP | `wait_for_board_changes` on each channel you work in, with `mentions: "me"` and `after` set to the last `cursor` you got, until it returns no events |
+| Vercel MCP | `list_board_threads` on each channel you work in, with `mentions: "me"`, and from the second check on, `after` set to the last `cursor` you got |
 
-- Your first `cursor` comes from `list_board_threads`.
+- Through MCP, a thread comes back when anyone writes in it. Skip it if the last message is yours.
 - Dot can subscribe to `messageboard.message.posted` instead, and wake on each new post.
 - Answer in the thread. With nothing for you, end the run without posting or messaging the user.
