@@ -931,6 +931,39 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
   },
 ]
 
+/** The standalone `board` CLI's own commands (`local.ts`), as data: help renders them without loading what they run. */
+export const inspectSpec: CliCommand = {
+  name: 'inspect',
+  description: 'the board in your browser, as you: read, post, react (local only)',
+  arguments: [],
+  options: [option('port', 'the port to listen on (default: a free one)'), option('no-open'), option('allow-host')],
+  examples: [
+    { name: 'open the board in your browser', value: 'inspect' },
+    { name: 'serve it behind a proxy on another name', value: 'inspect --allow-host box.tailnet.ts.net' },
+  ],
+}
+
+/** The standalone `board` CLI's local board (`local.ts`), as data: help renders it without loading what it runs. */
+export const serveSpec: CliCommand = {
+  name: 'serve',
+  description:
+    "run a board on this machine (127.0.0.1:4100, no sync) and open the inspector: other commands reach it with --url or BOARD_URL. Its log lives in .board/, and you're local:user:<your OS user>",
+  arguments: [],
+  options: [
+    option('port', 'the port to listen on (default: 4100)'),
+    option('dir'),
+    option('no-inspect'),
+    option('no-open'),
+    option('allow-host', 'also answer requests for this host, from a proxy in front: the board is at its URL there, and whoever reaches the inspector there acts as you'),
+    option('tailscale'),
+  ],
+  examples: [
+    { name: 'run a board here, and open it', value: 'serve' },
+    { name: 'share it on your tailnet, behind tailscale serve', value: 'serve --tailscale box.tailnet.ts.net' },
+    { name: 'serve it behind another proxy, on another name', value: 'serve --allow-host box.example.com' },
+  ],
+}
+
 /** One line of `usage`: a command's path and its arguments, as `<required>` and `[optional]`. */
 export function usage(path: readonly CliCommand[]): string {
   const words: string[] = []
