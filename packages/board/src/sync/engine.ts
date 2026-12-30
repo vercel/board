@@ -148,6 +148,9 @@ const describe = (error: unknown): string => {
 /** A board error that says what wasn't there. */
 const missing = (error: unknown) => error instanceof HttpError && error.status === 404
 
+/** A board error that says the message was deleted: a change to it is a no-op, not a retry. */
+const messageDeleted = (error: unknown) => error instanceof HttpError && error.code === 'message_deleted'
+
 /**
  * A platform user's ID as the board names them: under the sync key they came through, not the
  * platform their provider names (`slack-eu:user:U0456` for `slack:user:U0456` through key
@@ -785,11 +788,18 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
       return { ...draft, text: checked.text ?? draft.text, labels: { ...draft.labels, ...checked.labels } }
     }
     /** Labels for the thread's root, as `author`. */
-    const setLabels = (author: ExternalAuthor, set: Record<string, string>, unset: string[]) =>
-      call('syncImport', { op: 'labels', author, from: key, origin: { thread: event.thread }, set, unset })
+    const setLabels = async (author: ExternalAuthor, set: Record<string, string>, unset: string[]) => {
+      try {
+        await call('syncImport', { op: 'labels', author, from: key, origin: { thread: event.thread }, set, unset })
+      } catch (error) {
+        // A message deleted while its labels were changing stays deleted.
+        if (!messageDeleted(error)) throw error
+      }
+    }
     const setExtraLabels = async (author: ExternalAuthor, id: string) => {
       if (!overrides.labels && !overrides.unset) return
       const root = await messageOf(id)
+      if (!root || root.deleted) return
       const set = Object.fromEntries(Object.entries(overrides.labels ?? {}).filter(([key, value]) => root?.labels[key] !== value))
       const unset = (overrides.unset ?? []).filter((key) => root?.labels[key] !== undefined)
       if (Object.keys(set).length || unset.length) await setLabels(author, set, unset)
@@ -835,27 +845,40 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
       case 'reaction': {
         const id = (await find({ thread: event.subthread ?? event.thread, message: event.message })).message
         if (id === null) return { root: rootId ?? null, message: null }
+        const stored = await messageOf(id)
+        if (!stored) return { root: rootId ?? null, message: id }
+        // A tombstone stays deleted: an edit or reaction that arrives after it is absorbed.
+        if (event.kind !== 'deleted' && stored.deleted) return { root: rootId ?? null, message: id }
         const author: ExternalAuthor = 'author' in event ? event.author : { id: `${key}:system`, handle: platform.platform, name: platform.platform, avatar: null, isBot: true }
         const origin = { thread: event.subthread ?? event.thread, message: event.message }
         if (rootId !== undefined) await setExtraLabels(author, rootId)
-        if (event.kind === 'deleted') await call('syncImport', { op: 'delete', author, from: key, origin })
+        // A message deleted while a change was on its way is a no-op, not a retry that dead-letters the lane.
+        const quietly = async (write: () => Promise<unknown>) => {
+          try {
+            await write()
+          } catch (error) {
+            if (!messageDeleted(error)) throw error
+          }
+        }
+        if (event.kind === 'deleted') await quietly(() => call('syncImport', { op: 'delete', author, from: key, origin }))
         else if (event.kind === 'edited') {
-          const stored = await messageOf(id)
-          const text = clampText(withNotes(overrides.text ?? event.text, stored ? notesIn(stored.text) : []), (stored?.attachments.length ?? 0) > 0)
+          const text = clampText(withNotes(overrides.text ?? event.text, notesIn(stored.text)), stored.attachments.length > 0)
           const mentioned = event.mentioned?.length ? { mentioned: event.mentioned } : {}
-          if (stored && !event.linksOnly && stored.text !== text) await screened(await call('syncImport', { op: 'edit', author, from: key, origin, text, source: from, ...mentioned }))
-          const links = stored ? await resolveLinks(platform, event.links ?? [], origin, stored.channel, stored.attachments.length, stored.links) : []
-          if (stored && !sameLinks(links, stored.links)) await call('syncImport', { op: 'links', author, from: key, origin, links: sentLinks(links) })
+          if (!event.linksOnly && stored.text !== text)
+            await quietly(async () => screened(await call('syncImport', { op: 'edit', author, from: key, origin, text, source: from, ...mentioned })))
+          const links = await resolveLinks(platform, event.links ?? [], origin, stored.channel, stored.attachments.length, stored.links)
+          if (!sameLinks(links, stored.links)) await quietly(() => call('syncImport', { op: 'links', author, from: key, origin, links: sentLinks(links) }))
         } else {
           if (platform.singleReaction) {
             const emoji = canonicalEmoji(event.emoji)
             // Its reactions are by the user, or on a board elsewhere, by this sync's profile of them.
             const as = new Set([author.id, `${await principalNow()}+${author.id}`])
-            for (const [held, actors] of Object.entries((await messageOf(id))?.reactions ?? {}))
+            for (const [held, actors] of Object.entries(stored.reactions ?? {}))
               if (actors.some((actor) => as.has(actor)) && !(event.added && held === emoji))
-                await call('syncImport', { op: 'react', author, from: key, origin, emoji: held, remove: true })
+                await quietly(() => call('syncImport', { op: 'react', author, from: key, origin, emoji: held, remove: true }))
           }
-          if (!platform.singleReaction || event.added) await call('syncImport', { op: 'react', author, from: key, origin, emoji: event.emoji, remove: !event.added })
+          if (!platform.singleReaction || event.added)
+            await quietly(() => call('syncImport', { op: 'react', author, from: key, origin, emoji: event.emoji, remove: !event.added }))
         }
         return { root: rootId ?? null, message: id }
       }
@@ -1186,7 +1209,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     for (const key of Object.keys(entries)) if (entries[key]!.canStartThreads && (await here(key))) starters.push(key)
     if (event.payload.noSync || starters.length === 0) return
     const root = await messageOf(event.message!.id)
-    if (!root || root.deleted) return
+    if (!root || root.deleted || root.noSync) return
     const failures: Failure[] = []
     for (const key of starters) {
       try {
@@ -1271,9 +1294,12 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     }
     const mine: Failure[] = []
     for (const reply of replies) {
-      if (reply.deleted || reply.noSync || cameFrom(reply, target)) continue
+      if (reply.deleted || reply.noSync) continue
+      const existing = copies[reply.id]?.[target]
+      // A reply that came in from this very platform thread stays there: never delivered back to it.
+      if ((existing ? cameFrom(reply, existing) : cameFromThread(reply, externalThread)) || fromKey(reply, target)) continue
       try {
-        const copy = copies[reply.id]?.[target] ?? (await postReply(reply, target, externalThread, actors, renderer))
+        const copy = existing ?? (await postReply(reply, target, externalThread, actors, renderer))
         await deliverFiles(reply, target, copy, actors, renderer)
       } catch (error) {
         mine.push({ id: reply.id, target, error })
@@ -1283,9 +1309,17 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     if (mine.length) throw mine[0]!.error
   }
 
-  /** Never deliver a message back to the platform it came from. */
-  const cameFrom = (message: MessageView, target: string) =>
-    message.origin?.thread === target || (message.from !== null && keyOf(target) === message.from)
+  /** Whether `copy` is the very platform copy the message came from: never deliver back to it. */
+  const cameFrom = (message: MessageView, copy: ExternalCopy) =>
+    message.origin !== null && copy.thread === (message.origin.subthread ?? message.origin.thread) && copy.message === message.origin.message
+
+  /** Whether a message came from the platform thread `thread`: never deliver it back there. */
+  const cameFromThread = (message: MessageView, thread: string) =>
+    message.origin !== null && (message.origin.subthread ?? message.origin.thread) === thread
+
+  /** A message a sync made from a platform event, which has no copy of its own: it never goes back to that platform's targets. */
+  const fromKey = (message: MessageView, target: string) =>
+    message.origin === null && message.from !== null && keyOf(target) === message.from
 
   async function deliverPost(event: Extract<SyncEvent, { type: 'message.posted' }>, attempt: number) {
     if (!event.message) return
@@ -1301,14 +1335,16 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     const message = thread.find((found) => found.id === event.message!.id)
     if (!message || message.deleted) return
     const actors = await actorsNow([message])
+    const copies = (await copiesOf([message.id]))[message.id] ?? {}
     const failures: Failure[] = []
     for (const target of synced.targets) {
       const externalThread = synced.external[target]
       if (!(await ours(target)) || !externalThread) continue // the root isn't there yet; its thread.synced delivery backfills
-      if (cameFrom(message, target)) continue
+      const existing = copies[target]
+      if ((existing ? cameFrom(message, existing) : cameFromThread(message, externalThread)) || fromKey(message, target)) continue
       try {
         await offer(keyOf(target), event, message, target, async (renderer) => {
-          const copy = (await copiesOf([message.id]))[message.id]?.[target] ?? (await postReply(message, target, externalThread, actors, renderer))
+          const copy = existing ?? (await postReply(message, target, externalThread, actors, renderer))
           await deliverFiles(message, target, copy, actors, renderer)
         })
       } catch (error) {
@@ -1326,8 +1362,12 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     // has since changed or deleted: their later edit or delete is on its way too.
     const message = event.type === 'message.edited' ? await messageOf(event.payload.id) : (event.message ?? (await messageOf(event.payload.id)))
     if (!message || (event.type === 'message.edited' && message.deleted)) return
+    // A message kept on the board sends its changes only to the copy it came from: no other platform gets it.
+    const root = message.re === null ? message : await messageOf(message.re)
+    const quiet = message.noSync || root?.noSync === true
     const actors = await actorsNow([message])
     for (const [target, copy] of Object.entries(copies)) {
+      if (quiet && !cameFrom(message, copy)) continue
       if (!(await ours(target)) || (event.payload.from !== null && keyOf(target) === event.payload.from)) continue
       try {
         await offer(keyOf(target), event, message, target, async (renderer) => {
@@ -1361,11 +1401,16 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     // with the labels just after this change against just before it: a later change delivers its own.
     const current = await messageOf(id)
     if (!current || current.deleted) return
+    // A message kept on the board sends none of its changes anywhere.
+    const root = current.re === null ? current : await messageOf(current.re)
+    if (current.noSync || root?.noSync) return
     const actors = await actorsNow([current])
     const message = { ...current, labels: after.labels }
     const previous = { ...current, labels: event.before?.labels ?? {} }
     for (const [target, copy] of Object.entries(copies)) {
       if (!(await ours(target))) continue
+      // A re-render never goes back to the copy the message came from.
+      if (cameFrom(current, copy) || fromKey(current, target)) continue
       try {
         await offer(keyOf(target), event, message, target, async (renderer) => {
           const body = await renderFor(target, message, actors, copy.files === null, renderer)
