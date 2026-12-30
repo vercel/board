@@ -584,6 +584,24 @@ const pause = (ms: number, signal?: AbortSignal) =>
         signal?.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true })
       })
 
+/** How many reads a page's items make at once: enough to hide a round trip, few enough to keep within a token's rate. */
+const AT_ONCE = 8
+/** `items`, each mapped by `fn`, at most `limit` at a time: the results in the items' order. */
+async function atOnce<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  if (items.length <= limit) return Promise.all(items.map(fn))
+  const out = new Array<R>(items.length)
+  let next = 0
+  await Promise.all(
+    Array.from({ length: limit }, async () => {
+      while (next < items.length) {
+        const i = next++
+        out[i] = await fn(items[i]!, i)
+      }
+    }),
+  )
+  return out
+}
+
 /** A UUIDv7, which the API takes as an operation ID. */
 function operationId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
@@ -1197,11 +1215,21 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
 
   // Channels are named on the board and addressed by ID in the API.
   let channels: Promise<ApiChannel[]> | null = null
+  /** The list loaded last, by its ID: every name a summary names is one lookup, not a scan of the list. */
+  let channelsById: Map<string, ApiChannel> | null = null
   const loadChannels = async (who: Who, fresh = false): Promise<ApiChannel[]> => {
-    if (fresh) channels = null
-    channels ??= onBoard(who, '/channels').then((path) => all<ApiChannel>(who, path, 'channels'))
+    if (fresh) {
+      channels = null
+      channelsById = null
+    }
+    channels ??= onBoard(who, '/channels').then(async (path) => {
+      const listed = await all<ApiChannel>(who, path, 'channels')
+      channelsById = new Map(listed.map((channel) => [channel.id, channel] as const))
+      return listed
+    })
     return channels.catch((error: unknown) => {
       channels = null
+      channelsById = null
       throw error
     })
   }
@@ -1271,6 +1299,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   /** Drops what's kept of the channel `id` under `name`, for every caller: it was renamed, and that name is free, or another channel's. */
   const forget = (id: string, name: string) => {
     channels = null
+    channelsById = null
     for (const named of namedBy.values()) if (named.get(name)?.id === id) named.delete(name)
     byChannelId.delete(id)
     posted.delete(id)
@@ -1287,7 +1316,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     byChannelId.set(id, Promise.resolve({ id, name }))
   }
   async function channelById(who: Who, id: string): Promise<ApiChannel> {
-    const listed = channels ? (await loadChannels(who)).find((channel) => channel.id === id) : undefined
+    let listed = channelsById?.get(id)
+    if (!listed && channels) listed = channelsById?.get(id) ?? (await loadChannels(who)).find((channel) => channel.id === id)
     if (listed) return listed
     let asked = byChannelId.get(id)
     if (!asked) {
@@ -1303,7 +1333,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     }
     const one = await asked
     if (one) return one
-    const found = (await loadChannels(who)).find((channel) => channel.id === id) ?? (await loadChannels(who, true)).find((channel) => channel.id === id)
+    let found = channelsById?.get(id)
+    if (!found) found = (await loadChannels(who)).find((channel) => channel.id === id) ?? (await loadChannels(who, true)).find((channel) => channel.id === id)
     if (!found) throw new HttpError(502, 'remote_error', `Vercel's API names a channel it doesn't list: ${id}`)
     return found
   }
@@ -2441,7 +2472,11 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   /** Inbox items as board's views, their threads' channels and every author on the page asked for together. */
   async function inboxViews(who: Who, items: ApiInboxItem[], signal: AbortSignal): Promise<InboxItemView[]> {
     const read = await Promise.all(
-      items.map(async (item) => ({ item, channel: await channelById(who, item.thread.channelId), ends: await endsOf(who, item.thread, signal) })),
+      items.map(async (item) => {
+        // Its channel and its ends are asked for at once, so a cold page costs one round trip of each, not two in a row.
+        const [channel, ends] = await Promise.all([channelById(who, item.thread.channelId), endsOf(who, item.thread, signal)])
+        return { item, channel, ends }
+      }),
     )
     naming(
       who,
@@ -3274,16 +3309,19 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     naming(who, merged.flatMap(({ change }) => [change.actor, ...(change.currentMessage ? [change.currentMessage.createdBy] : [])]))
     // Where the read started stays with every position it hands out: a feed that hasn't caught up to it yet reads on from one.
     const start = { ...(position.past !== undefined ? { past: position.past } : {}), ...(position.floor !== undefined ? { floor: position.floor } : {}) }
-    for (const { change, i, page } of merged) {
+    const started = merged.map(({ change, i, page }) => {
       running[page.channel.id] = { at: page.at, skip: i + 1 }
+      // The board's feed says which channel each change is in, by its name.
+      const channel = page.channel.id === ACROSS ? channelOf(change) : page.channel.name
+      return { change, channel, cursor: cursorOf({ t: change.createdAt, feeds: { ...running }, ...start }) }
+    })
+    const made = await atOnce(started, AT_ONCE, async ({ change, channel, cursor }) => {
       const message = change.currentMessage
       // A label matches on the root's, which only a read of the thread has: nothing else needs one.
       const given = message && change.threadId ? { message, thread: filters.label?.length ? await threads(change.threadId) : ({ id: change.threadId } as ApiThread) } : undefined
-      // The board's feed says which channel each change is in, by its name.
-      const channel = page.channel.id === ACROSS ? channelOf(change) : page.channel.name
-      const event = await eventOf(who, change, channel, cursorOf({ t: change.createdAt, feeds: { ...running }, ...start }), filters, narrow, given, threads)
-      if (event) events.push(event)
-    }
+      return eventOf(who, change, channel, cursor, filters, narrow, given, threads)
+    })
+    for (const event of made) if (event) events.push(event)
     const after: Record<string, Feed> = { ...position.feeds }
     for (const page of pages) after[page.channel.id] = { at: page.next, skip: 0 }
     return { events, behind: pages.some((page) => page.behind), position: { t: Math.max(position.t, ...merged.map(({ change }) => change.createdAt)), feeds: after, ...start } }
@@ -3411,13 +3449,13 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       cursor = page.cursor
       const events: BoardEventView[] = []
       naming(who, page.events.flatMap((change) => [change.actor, ...(change.currentMessage ? [change.currentMessage.createdBy] : [])]))
-      for (const change of page.events) {
+      const made = await atOnce(page.events, AT_ONCE, async (change) => {
         const message = change.currentMessage
         const found = message && change.threadId ? { message, thread: query.label?.length ? await thread(change.threadId) : ({ id: change.threadId } as ApiThread) } : null
-        if (!found) continue
-        const event = await eventOf(who, change, channel.name, change.cursor ?? page.cursor, query, narrow, found)
-        if (event) events.push(event)
-      }
+        if (!found) return null
+        return eventOf(who, change, channel.name, change.cursor ?? page.cursor, query, narrow, found)
+      })
+      for (const event of made) if (event) events.push(event)
       if (events.length > 0 || Date.now() >= until || signal.aborted) return { events, cursor }
     }
   }
@@ -3466,19 +3504,19 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     naming(who, page.events.flatMap((change) => [change.actor, ...(change.currentMessage ? [change.currentMessage.createdBy] : [])]))
     const one = feed.id !== ACROSS
     const events: BoardEventView[] = []
-    for (const change of page.events) {
+    const made = await atOnce(page.events, AT_ONCE, async (change) => {
       const message = change.currentMessage
       const given = message && change.threadId ? { message, thread: query.label?.length ? await threads(change.threadId) : ({ id: change.threadId } as ApiThread) } : undefined
       // One channel's feed shows what concerns a message, under the API's own cursors, as a read after one of them does.
       // Each event of the board's feed carries the cursor right after it too: a read from it goes on with exactly what follows.
-      if (one && !given) continue
+      if (one && !given) return null
       const event = one
         ? await eventOf(who, change, feed.name, change.cursor ?? page.cursor, query, narrow, given)
         : await eventOf(who, change, channelOf(change), cursorOf({ t: change.createdAt, feeds: { [ACROSS]: { at: change.cursor ?? page.cursor, skip: 0 } } }), query, narrow, given, threads)
       // The API answers each with its message as it is now: what an event says that the message no longer carries isn't answered.
-      const settled = event && carried(event)
-      if (settled) events.push(settled)
-    }
+      return event && carried(event)
+    })
+    for (const settled of made) if (settled) events.push(settled)
     if (one) return { events, cursor: page.cursor }
     const t = page.events.length > 0 ? Math.max(...page.events.map((change) => change.createdAt)) : Date.now()
     return { events, cursor: cursorOf({ t, feeds: { [ACROSS]: { at: page.cursor, skip: 0 } } }) }
@@ -5133,7 +5171,18 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const kept = query.latest ? [...found].sort((a, b) => a.lastActivityAt - b.lastActivityAt).slice(-limit) : found
       // Each task comes with its first message, and its latest reply where the API sends it: on an API that doesn't,
       // that reply is read apart, by reference. The page's authors are named together, as a page of threads' are.
-      const tasks = await summaries(who, await Promise.all(kept.map(async (task) => ({ thread: listedOf(task), channel: await channelById(who, task.channelId) }))), signal)
+      const tasks = await summaries(
+        who,
+        await Promise.all(
+          kept.map(async (task) => {
+            const thread = listedOf(task)
+            // Its channel and its ends are asked for at once, so a cold page costs one round trip of each, not two in a row.
+            const [channel, ends] = await Promise.all([channelById(who, task.channelId), endsOf(who, thread, signal)])
+            return { thread, channel, ends }
+          }),
+        ),
+        signal,
+      )
       const last = found.at(-1)
       return { tasks, cursor: last ? idAt(last.id, 1) : none.cursor }
     },
