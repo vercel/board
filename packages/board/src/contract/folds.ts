@@ -483,8 +483,8 @@ export function foldActors(state: ActorsState, event: BoardEvent): ActorsState {
  */
 function meetAbove(state: ActorsState, under: Actor): void {
   const { profile } = actorParts(under.id)
-  // Only for a handle that's a principal's with the profile's name under it, as board() makes one: each handle above is then that one, a part shorter.
-  if (under.kind !== 'agent' || profile === null || !under.handle.toLowerCase().endsWith(`/${profile}`)) return
+  // Only for a handle that's a principal's with the profile's name under it, as board() makes one: each handle above is then that one, a part shorter. Handles are compared lowercased, so the profile is lowercased too.
+  if (under.kind !== 'agent' || profile === null || !under.handle.toLowerCase().endsWith(`/${profile.toLowerCase()}`)) return
   let handle = under.handle
   for (let id = actorAbove(under.id); id !== null; id = actorAbove(id)) {
     handle = handle.slice(0, handle.lastIndexOf('/'))

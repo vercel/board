@@ -159,6 +159,27 @@ describe("a feed's newest events, with nothing their messages no longer carry", 
 
     expect(await raw(team)).not.toContain('reason-of-a-hold-since-lifted')
   })
+
+  it('keeps a reaction written with a Slack alias under its canonical name', async () => {
+    const team = testBoard()
+    const { id } = await team.post('dev', { text: 'reacted to' })
+    expect((await send(team, `/messages/${id}/reactions`, { emoji: '+1' })).ok).toBe(true)
+
+    const reactions = (JSON.parse(await raw(team)) as Events).events.filter((event) => event.type === 'reaction.added')
+    expect(reactions.map((event) => event.payload.emoji)).toEqual(['+1'])
+  })
+
+  it("leaves out a task's failure once it's canceled with the same reason", async () => {
+    const team = testBoard()
+    const { task } = (await (await send(team, '/tasks', { channel: 'work', text: 'ship it' })).json()) as { task: { id: string } }
+    const { claim } = (await (await send(team, `/tasks/${task.id}/claim`, {})).json()) as { claim: { epoch: number; token: string } }
+    expect((await send(team, `/tasks/${task.id}/fail`, { epoch: claim.epoch, token: claim.token, reason: 'deleted' })).ok).toBe(true)
+    expect((await send(team, `/tasks/${task.id}/cancel`, { reason: 'deleted' })).ok).toBe(true)
+
+    const events = (JSON.parse(await raw(team)) as Events).events
+    expect(events.filter((event) => event.type === 'task.failed')).toEqual([])
+    expect(events.filter((event) => event.type === 'task.canceled')).toHaveLength(1)
+  })
 })
 
 describe('what an event says that its message no longer carries', () => {
