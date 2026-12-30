@@ -217,11 +217,20 @@ const unreachable = (what: string) => forbidden(`this token can't ${what}: it ne
 type AccessIn = (principal: Known, grants: readonly StoredGrant[]) => Promise<Access | null>
 
 /** `grants` with no `everyone` in them: what a caller's own limits are, its role, its grants and its groups', and its `x-board-can`. */
-const withoutEveryone = (grants: readonly StoredGrant[]): StoredGrant[] =>
+const withoutEveryoneOf = (grants: readonly StoredGrant[]): StoredGrant[] =>
   grants.flatMap((grant) => {
     const principals = grant.principals.filter((principal) => principal.kind !== 'everyone')
     return principals.length === 0 ? [] : [{ ...grant, principals }]
   })
+
+/** Each frozen grants array's grants without `everyone`, computed once: what a write's own limits read again and again. */
+const withoutEveryoneIn = new WeakMap<readonly StoredGrant[], readonly StoredGrant[]>()
+const withoutEveryone = (grants: readonly StoredGrant[]): readonly StoredGrant[] => {
+  if (!Object.isFrozen(grants)) return withoutEveryoneOf(grants)
+  let kept = withoutEveryoneIn.get(grants)
+  if (kept === undefined) withoutEveryoneIn.set(grants, (kept = Object.freeze(withoutEveryoneOf(grants))))
+  return kept
+}
 
 /**
  * What the caller may do on `grants`, the snapshot its write appends to (`caller`), and by its own
@@ -328,7 +337,7 @@ async function updated(identity: Identity, state: AccessState, { id, add, remove
     if (!lists(identity)) throw unreachable(`update ${id}`)
     throw notFound(`grant not found: ${id}`, 'grant_not_found')
   }
-  const before = Object.values(state.grants).map(storedGrant)
+  const before = Object.freeze(Object.values(state.grants).map(storedGrant))
   const named: Named = { what: `update ${id}`, doing: `updating ${id}` }
   // Whom it names is only news to someone who may change it: reach first, before any removal is checked.
   await mayGrant(identity, { revoked: row }, before, before.filter((other) => other.id !== storedGrant(row).id), accessIn, named)
@@ -351,7 +360,7 @@ async function updated(identity: Identity, state: AccessState, { id, add, remove
   if (principals.length > 32) throw badRequest('a grant names at most 32 principals', 'invalid_grant')
   const next = can === undefined ? row.can : checkCan(can)
   // As it was, it's lifted, so it's judged by reach; adding principals or setting `can` widens it too.
-  const after = [...before.filter((other) => other.id !== storedGrant(row).id), { id: storedGrant(row).id, principals, can: next }]
+  const after = Object.freeze([...before.filter((other) => other.id !== storedGrant(row).id), { id: storedGrant(row).id, principals, can: next }])
   const widens = add !== undefined || can !== undefined
   await mayGrant(identity, { revoked: row, ...(widens ? { changed: { can: next } } : {}) }, before, after, accessIn, named, lockMeOut ? undefined : after)
   if (namesIssuer(principals.filter((principal) => !row.principals.includes(principal)))) await mayGrant(identity, { changed: { can: { '*': 'all' } } }, before, after, accessIn, ISSUER)
@@ -445,7 +454,6 @@ export function createTrust(options: {
   renames: Renames
 }) {
   const logins = () => options.logins?.() ?? false
-  const accessIn: AccessIn = (principal, grants) => options.accessNow(principal, grants)
   const server = createServer({ contract: accessContract, store: options.store })
   const session = server.session(ACCESS_SESSION)
   const read = async () => (await session.state(accessReducer)).state
@@ -454,13 +462,62 @@ export function createTrust(options: {
 
   /** The board's newest rename the grants in each array `grants()` answered had. */
   const renamedIn = new WeakMap<readonly StoredGrant[], number>()
+  /** The grants one read of the access session made: frozen, their newest rename, and the session index they are at. Our own writes carry it forward. */
+  type Snapshot = { grants: readonly StoredGrant[]; renamed: number; index: number }
+  let snapshot: Snapshot | null = null
+
+  /**
+   * What a principal may do under a frozen grants snapshot, remembered per snapshot and principal
+   * (its scope included) until the snapshot is replaced. A mutable array is decided fresh every
+   * time, and a host's principal is never kept: its access ends when its own credential does.
+   */
+  const accessMemo = new WeakMap<readonly StoredGrant[], Map<string, Promise<Access | null>>>()
+  const accessIn: AccessIn = (principal, grants) => {
+    if (!Object.isFrozen(grants) || principal.facts?.issuer === 'host') return options.accessNow(principal, grants)
+    let byPrincipal = accessMemo.get(grants)
+    if (byPrincipal === undefined) accessMemo.set(grants, (byPrincipal = new Map()))
+    const key = JSON.stringify([principal.id, principal.kind, principal.handle, principal.facts ?? null, principal.scope ?? null, principal.token ?? null])
+    let found = byPrincipal.get(key)
+    if (found === undefined) {
+      found = options.accessNow(principal, grants)
+      found.catch(() => {
+        if (byPrincipal.get(key) === found) byPrincipal.delete(key)
+      })
+      if (byPrincipal.size >= 4096) byPrincipal.clear()
+      byPrincipal.set(key, found)
+    }
+    return found
+  }
+
+  const remember = (grants: readonly StoredGrant[], renamed: number, index: number): readonly StoredGrant[] => {
+    const kept = Object.freeze(grants)
+    renamedIn.set(kept, renamed)
+    options.renames.saw(renamed)
+    snapshot = { grants: kept, renamed, index }
+    return kept
+  }
+  /** After this instance's write at `index` landed at `nextIndex`: carry it forward on the snapshot, or drop the snapshot when it wasn't the state read. */
+  const wrote = (index: number, nextIndex: number, update: (grants: StoredGrant[]) => StoredGrant[]) => {
+    if (snapshot === null) return
+    if (snapshot.index !== index) {
+      snapshot = null
+      return
+    }
+    const { renamed } = snapshot
+    const kept = Object.freeze(update([...snapshot.grants]))
+    renamedIn.set(kept, renamed)
+    snapshot = { grants: kept, renamed, index: nextIndex }
+  }
+
   const trust: Trust = {
-    async grants(): Promise<StoredGrant[]> {
-      const state = await read()
-      const grants = Object.values(state.grants).map(storedGrant)
-      renamedIn.set(grants, state.renamed)
-      options.renames.saw(state.renamed)
-      return grants
+    async grants(): Promise<readonly StoredGrant[]> {
+      const now = snapshot
+      if (now !== null && !(options.renames.seen() > now.renamed)) {
+        // Another instance (or a write outside this session) may have appended since: check the session's tail.
+        if ((await session.history({ gte: now.index + 1 })).length === 0) return now.grants
+      }
+      const { state, index } = await session.state(accessReducer)
+      return remember(Object.values(state.grants).map(storedGrant), state.renamed, index)
     },
     // An access decided from these grants answers by a channel's path only until a newer rename is seen.
     decided(access, grants) {
@@ -479,11 +536,11 @@ export function createTrust(options: {
     const team = await options.team()
     const rows = await whileHeadMoves(async () => {
       const { state, index } = await latest()
-      const before = Object.values(state.grants).map(storedGrant)
+      const before = Object.freeze(Object.values(state.grants).map(storedGrant))
       const made: StoredGrant[] = []
       // Each against the issuers of the grants before it in the write too: two that name the same principals can't sit side by side.
       for (const body of bodies) made.push({ id: grantId(state.nextGrant + made.length), ...checkGrant(body, grantIssuers([...before, ...made]), team, logins()) })
-      const after = [...before, ...made]
+      const after = Object.freeze([...before, ...made])
       const standing = await standingOf(identity, before, accessIn, lockMeOut ? undefined : after)
       made.forEach((grant, at) => {
         const named: Named = made.length === 1 ? THIS_GRANT : { what: `grant ${at + 1} of ${made.length}`, doing: `grant ${at + 1} of ${made.length}` }
@@ -491,7 +548,9 @@ export function createTrust(options: {
         // No lockout to judge here: the grant it stands for isn't one the write makes.
         if (namesIssuer(grant.principals)) judge(identity, standing && { caller: standing.caller, own: standing.own }, { changed: { can: { '*': 'all' } } }, after, ISSUER)
       })
-      return session.append.ifLastIndex(index, ...made.map((grant) => ({ type: 'grant.created' as const, payload: { principals: grant.principals as never, can: grant.can as never, by: identity.actor.id } })))
+      const rows = await session.append.ifLastIndex(index, ...made.map((grant) => ({ type: 'grant.created' as const, payload: { principals: grant.principals as never, can: grant.can as never, by: identity.actor.id } })))
+      wrote(index, rows.at(-1)?.index ?? index, (grants) => [...grants, ...made])
+      return rows
     })
     const { grants } = await read()
     return rows.map((row) => {
@@ -520,8 +579,14 @@ export function createTrust(options: {
       const id = await whileHeadMoves(async () => {
         const { state, index } = await latest()
         const event = await updated(identity, state, input, [], accessIn, team, logins())
-        await session.append.ifLastIndex(index, event)
-        return event.payload.id
+        const [row] = await session.append.ifLastIndex(index, event)
+        const changed = event.payload
+        wrote(index, row?.index ?? index, (grants) =>
+          grants.map((grant) =>
+            grant.id === grantId(changed.id) ? { id: grant.id, principals: changed.principals as never, can: changed.can as never } : grant,
+          ),
+        )
+        return changed.id
       })
       return { grant: grantView((await read()).grants[id]!) }
     },
@@ -564,10 +629,12 @@ export function createTrust(options: {
      */
     async renameLines(identity: Identity, rename: Renaming, at: number) {
       const { state, index } = await latest()
-      const before = Object.values(state.grants).map(storedGrant)
+      const before = Object.freeze(Object.values(state.grants).map(storedGrant))
       const result = renamedGrants({ grants: before, ...rename })
       if ('refused' in result) throw renameRefused(result.refused, rename, lists(identity))
       await mayRename(identity, rename, result.patterns, before, withCans(before, result.then), accessIn)
+      // The rename's events are appended after this call: never serve the grants from before them.
+      snapshot = null
       return {
         server,
         sessionId: ACCESS_SESSION,
@@ -585,10 +652,11 @@ export function createTrust(options: {
           if (!lists(identity)) throw unreachable(`revoke ${id}`)
           return { revoked: false }
         }
-        const before = Object.values(state.grants).map(storedGrant)
-        const after = before.filter((other) => other.id !== storedGrant(row).id)
+        const before = Object.freeze(Object.values(state.grants).map(storedGrant))
+        const after = Object.freeze(before.filter((other) => other.id !== storedGrant(row).id))
         await mayGrant(identity, { revoked: row }, before, after, accessIn, { what: `revoke ${id}`, doing: `revoking ${id}` }, lockMeOut ? undefined : after)
-        await session.append.ifLastIndex(index, { type: 'grant.deleted', payload: { id: row.id, by: identity.actor.id } })
+        const [appended] = await session.append.ifLastIndex(index, { type: 'grant.deleted', payload: { id: row.id, by: identity.actor.id } })
+        wrote(index, appended?.index ?? index, (grants) => grants.filter((grant) => grant.id !== grantId(row.id)))
         return { revoked: true }
       })
     },
