@@ -250,6 +250,29 @@ describe('vercel()', () => {
     expect((await handle.thread(root.id)).message.labels).toEqual({ step: 'fix' })
   })
 
+  it('keeps a reaction the API stores under Slack\'s name in the newest events', async () => {
+    const api = fakeMessageboard({ feedLast: true })
+    const plain = as(api, 'user:u_jb')
+    let reactionUrl = ''
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input instanceof Request ? input.url : input))
+      if ((init?.method ?? (input instanceof Request ? input.method : 'GET')) === 'POST' && url.pathname.endsWith('/reactions')) reactionUrl = url.toString()
+      return plain(input, init)
+    }
+    const team = board({ backend: vercel({ team: 'team_test', api: API, fetch, files: api.files }) })
+    const { id } = await team.post('dev', { text: 'reacted to' })
+    await team.react(id, 'eyes')
+    // Another client of the API writes Slack's name, which the API keeps as it was given.
+    const time = Date.now().toString(16).padStart(12, '0')
+    const rest = crypto.randomUUID().replaceAll('-', '')
+    const operationId = `${time.slice(0, 8)}-${time.slice(8)}-7${rest.slice(13, 16)}-a${rest.slice(17, 20)}-${rest.slice(20)}`
+    const written = await plain(reactionUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operationId, emoji: '+1' }) })
+    expect(written.status).toBe(200)
+
+    const reactions = (await team.poll({ channel: 'dev', last: 10, all: true })).events.filter((event) => event.type === 'reaction.added')
+    expect(reactions.map((event) => (event.payload as { emoji: string }).emoji)).toEqual(['eyes', '+1'])
+  })
+
   it("passes the conformance kit's checks of who writes against an API that reads them as board's protocol has it, and all but x-board-avatar's against Vercel's", async () => {
     const statuses = (report: Awaited<ReturnType<typeof conformance>>) =>
       report.checks.filter((check) => IDENTITY.includes(`${check.group}: ${check.name}`)).map((check) => [check.status, check.detail ?? null])

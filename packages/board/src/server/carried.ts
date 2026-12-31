@@ -15,9 +15,14 @@ export function carried(event: BoardEventView): BoardEventView | null {
   const payload = event.payload as Record<string, unknown>
   switch (event.type) {
     case 'reaction.added':
-    case 'reaction.removed':
-      // By its own keys alone, in canonical form: folds store Chat SDK's names and older events may use Slack's aliases (+1).
-      return own(message.reactions, canonicalEmoji(payload.emoji as string))?.includes((payload.by as { actor?: string } | undefined)?.actor ?? '') ? event : null
+    case 'reaction.removed': {
+      // By its own keys alone, raw or canonical: folds store Chat SDK's names and older events may use Slack's aliases (+1),
+      // while vercel() takes the API's keys as it answers them.
+      const emoji = payload.emoji as string
+      const actor = (payload.by as { actor?: string } | undefined)?.actor ?? ''
+      const held = own(message.reactions, emoji)?.includes(actor) || own(message.reactions, canonicalEmoji(emoji))?.includes(actor)
+      return held ? event : null
+    }
     case 'message.synced':
     case 'message.files_synced':
       return message.deleted ? null : event
