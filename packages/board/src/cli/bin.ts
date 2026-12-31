@@ -47,7 +47,15 @@ async function fast(args: string[]): Promise<string | null> {
   ])
   if (words.length === 0) return `${rootHelp({ name: 'board', commands: [inspectSpec, serveSpec] }, VERSION)}\n`
   const path = commandPath(words, [...commands, inspectSpec, serveSpec])
-  return path === null ? null : `${commandHelp('board', path)}\n`
+  if (path === null) return null
+  // A command with subcommands, given a word where one goes that names none: the CLI knows some
+  // words that aren't subcommands (`tasks reply` is a reply on a task's thread) and reports them.
+  const [command] = path
+  if (command) {
+    const subAt = command.argumentsBeforeSubcommand ? command.arguments.length + 1 : 1
+    if (command.subcommands && !path[1] && words.length > subAt) return null
+  }
+  return `${commandHelp('board', path)}\n`
 }
 
 /**

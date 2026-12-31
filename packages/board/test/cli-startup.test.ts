@@ -62,6 +62,7 @@ describe('CLI startup', () => {
       ['read', '--help'],
       ['tasks', '--help'],
       ['tasks', 'create', '--help'],
+      ['tasks', 'reply', '--help'],
       ['rm', '--help'],
       ['serve', '--help'],
       ['inspect', '--help'],
