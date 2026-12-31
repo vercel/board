@@ -1296,8 +1296,8 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     for (const reply of replies) {
       if (reply.deleted || reply.noSync) continue
       const existing = copies[reply.id]?.[target]
-      // A reply that came in from this very platform thread stays there: never delivered back to it.
-      if ((existing ? cameFrom(reply, existing) : cameFromThread(reply, externalThread)) || fromKey(reply, target)) continue
+      // A reply that came in from this very platform stays there: never delivered back to it.
+      if (reply.origin?.thread === target || (reply.from !== null && keyOf(target) === reply.from)) continue
       try {
         const copy = existing ?? (await postReply(reply, target, externalThread, actors, renderer))
         await deliverFiles(reply, target, copy, actors, renderer)
@@ -1312,10 +1312,6 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
   /** Whether `copy` is the very platform copy the message came from: never deliver back to it. */
   const cameFrom = (message: MessageView, copy: ExternalCopy) =>
     message.origin !== null && copy.thread === (message.origin.subthread ?? message.origin.thread) && copy.message === message.origin.message
-
-  /** Whether a message came from the platform thread `thread`: never deliver it back there. */
-  const cameFromThread = (message: MessageView, thread: string) =>
-    message.origin !== null && (message.origin.subthread ?? message.origin.thread) === thread
 
   /** A message a sync made from a platform event, which has no copy of its own: it never goes back to that platform's targets. */
   const fromKey = (message: MessageView, target: string) =>
@@ -1341,7 +1337,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
       const externalThread = synced.external[target]
       if (!(await ours(target)) || !externalThread) continue // the root isn't there yet; its thread.synced delivery backfills
       const existing = copies[target]
-      if ((existing ? cameFrom(message, existing) : cameFromThread(message, externalThread)) || fromKey(message, target)) continue
+      if (message.origin?.thread === target || (message.from !== null && keyOf(target) === message.from)) continue
       try {
         await offer(keyOf(target), event, message, target, async (renderer) => {
           const copy = existing ?? (await postReply(message, target, externalThread, actors, renderer))

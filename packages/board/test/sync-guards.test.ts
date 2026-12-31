@@ -125,4 +125,21 @@ describe('sync guards', () => {
     )
     expect((await julian('GET', `/messages/${root!.id}`)).body.message.deleted).toBe(true)
   })
+
+  it('never copies a reply imported from C1 into C2 under the same sync key', async () => {
+    const s = fakePlatform('slack')
+    const board = testBoard({
+      sync: { slack: slack({ adapter: s.adapter }, channels({ C1: 'firehose', C2: 'firehose' })) },
+    })
+    const webhook = webhookOf(board)
+    const julian = caller(board.fetch, await personToken())
+    await webhook('slack', { type: 'message', threadId: 'slack:C1:200', id: '200', text: 'root', user: 'U_ADA' })
+    await vi.waitFor(async () => expect(await read(julian, 'firehose')).toHaveLength(1))
+    await vi.waitFor(() => expect(s.channelPosts).toHaveLength(1)) // the root mirrored into C2
+    const [root] = await read(julian, 'firehose')
+    await webhook('slack', { type: 'message', threadId: 'slack:C1:200', id: '201', text: 'reply from C1', user: 'U_ADA' })
+    await vi.waitFor(async () => expect((await julian('GET', `/messages/${root!.id}`)).body.replies).toHaveLength(1))
+    await settle()
+    expect(s.posts).toEqual([]) // the reply stays on C1 and is never copied to C2
+  })
 })
