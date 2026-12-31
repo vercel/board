@@ -1356,7 +1356,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     if (found) return { channel: found, created: false }
     try {
       const { channel } = await api<{ channel: ApiChannel }>(who, 'POST', await onBoard(who, '/channels'), { body: { operationId: operationId(), name } })
+      // The list is stale, and so is the index of it: another handle may have renamed one since it was read.
       channels = null
+      channelsById = null
       namedTo(who).set(name, channel)
       return { channel, created: true }
     } catch (error) {

@@ -190,6 +190,27 @@ describe("vercel() asks for a page's channels and message ends together", () => 
     expect((await jb.inbox.items()).items[0]!.first.channel).toBe('dev2')
   })
 
+  it('a create after another handle renamed a channel forgets the loaded list too', async () => {
+    const api = fakeMessageboard()
+    const ada = handleOn(api, 'user:u_ada')
+    const root = await ada.post('dev', { text: 'question' })
+    const seeder = handleOn(api, 'user:u_jb')
+    await seeder.inbox.add(root.id)
+    const inner = as(api, 'user:u_jb')
+    // An API that won't show a channel by ID: names come from the list, which is indexed once loaded.
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input instanceof Request ? input.url : input))
+      if ((init?.method ?? 'GET') === 'GET' && /\/channels\/[^/]+$/.test(url.pathname))
+        return Response.json({ error: { code: 'not_found', message: 'Channel not found.' } }, { status: 404 })
+      return inner(input, init)
+    }) as typeof globalThis.fetch
+    const jb = board({ backend: vercel({ team: 'team_test', api: API, fetch, files: api.files }) })
+    expect((await jb.inbox.items()).items[0]!.first.channel).toBe('dev')
+    await ada.renameChannel('dev', 'dev2')
+    await jb.createChannel('other')
+    expect((await jb.inbox.items()).items[0]!.first.channel).toBe('dev2')
+  })
+
   it('finds channels by their IDs from the list it loaded once, however many there are', async () => {
     const api = fakeMessageboard()
     const writer = handleOn(api, 'user:u_ada')
