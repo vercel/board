@@ -7,7 +7,8 @@ import { board } from '../src/server/index.ts'
 import { http } from '../src/backend-http/index.ts'
 import { board as defaultBoard } from '../src/server/index.default.ts'
 import { http as defaultHttp } from '../src/backend-http/index.default.ts'
-import { bearer, BOARD_URL, caller, personToken, testBoard } from './harness.ts'
+import { bearer, BOARD_URL, caller, personToken, testBoard, workflowToken } from './harness.ts'
+import { memory } from '../src/store/memory.ts'
 import { connect } from '../src/client/node.ts'
 import { as, fakeMessageboard } from './messageboard.ts'
 
@@ -54,6 +55,63 @@ describe('a handle on a board over http()', () => {
     expect((await client.threads({ channel: 'triage', label: { state: 'open' } })).threads.map((t) => t.message.id)).toEqual([busy.id, old.id])
     expect((await client.threads({ channel: 'triage', after: cursor })).threads.map((t) => t.message.id)).toEqual([old.id])
     expect((await client.threads({ text: 'busy 2' })).threads.map((t) => t.message.id)).toEqual([busy.id])
+  })
+
+  it('pages forward through threads from the last thread returned, never the log position', async () => {
+    const { team, client } = await setup()
+    const roots = []
+    for (const text of ['root A', 'root B', 'root C', 'root D']) roots.push(await client.post('triage', text))
+    // In process, a full page after a cursor says `more`, and its cursor is the last thread it returned.
+    const local = await team.threads({ channel: 'triage', after: roots[0]!.id, limit: 2 })
+    expect(local.threads.map((t) => t.message.id)).toEqual([roots[1]!.id, roots[2]!.id])
+    expect(local.cursor).toBe(roots[2]!.id)
+    expect(local.more).toBe(true)
+    expect((await team.threads({ channel: 'triage', after: local.cursor, limit: 2 })).threads.map((t) => t.message.id)).toEqual([roots[3]!.id])
+    // Over HTTP the next page goes on from the same cursor, so the last thread of the page isn't skipped.
+    const first = await client.threads({ channel: 'triage', after: roots[0]!.id, limit: 2 })
+    expect(first.threads.map((t) => t.message.id)).toEqual([roots[1]!.id, roots[2]!.id])
+    expect(first.cursor).toBe(roots[2]!.id)
+    expect(first).not.toHaveProperty('more')
+    expect((await client.threads({ channel: 'triage', after: first.cursor, limit: 2 })).threads.map((t) => t.message.id)).toEqual([roots[3]!.id])
+  })
+
+  it('caps a restricted reader’s cursor at the channels it listed, not a full page past them', async () => {
+    // Make the board’s channels be listed before two posts land: one in a new channel the reader may
+    // read, one in the old channel it already could. A first page holding only the old channel’s post
+    // must not carry a cursor past the new channel’s thread, or reading on skips it for good.
+    const base = memory()
+    let land: (() => Promise<void>) | null = null
+    const store = {
+      ...base,
+      tables: {
+        ...base.tables,
+        async threads(filter: Parameters<typeof base.tables.threads>[0], page: Parameters<typeof base.tables.threads>[1]) {
+          const run = land
+          land = null
+          if (run) await run()
+          return base.tables.threads(filter, page)
+        },
+      },
+    }
+    const team = testBoard({ store })
+    await team.revokeGrant('g2')
+    await team.createGrant({ principals: [{ kind: 'github', repository: 'acme/web' }], can: { old: ['read'], new: ['read'] } })
+    const julian = board({ backend: http(BOARD_URL, { fetch: bearer((input, init) => team.fetch(new Request(input, init)), await personToken()) }) })
+    const reader = board({ backend: http(BOARD_URL, { fetch: bearer((input, init) => team.fetch(new Request(input, init)), await workflowToken()) }) })
+    const roots = []
+    for (const text of ['old one', 'old two', 'old three']) roots.push(await julian.post('old', text))
+    let fresh!: Awaited<ReturnType<typeof julian.post>>
+    let late!: Awaited<ReturnType<typeof julian.post>>
+    land = async () => {
+      fresh = await julian.post('new', 'in a channel the reader could not see yet')
+      late = await julian.post('old', 'in the old channel')
+    }
+    const page = await reader.threads({ after: roots[2]!.id, limit: 1 })
+    expect(page.threads.map((t) => t.message.id)).toEqual([late.id])
+    // The channels it filtered by were listed before both posts: its cursor stops there.
+    expect(page.cursor).toBe(roots[2]!.id)
+    // Reading on from that cursor reaches the thread in the new channel, not past it.
+    expect((await reader.threads({ after: page.cursor, limit: 1 })).threads.map((t) => t.message.id)).toEqual([fresh.id])
   })
 
   it('pages back through threads by their latest activity, each thread once, until `older` is null', async () => {

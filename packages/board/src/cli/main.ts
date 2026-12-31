@@ -1869,7 +1869,8 @@ async function run(command: string | undefined, args: string[]): Promise<number>
       // it stopped: a bigger page after the same cursor is what's sure to miss none.
       const latest = page.threads.at(-1)
       // A board that read only part of what came since says so: what goes on is this page's cursor, read again now.
-      if (listed.more === true && flags.after !== undefined) {
+      // A peek asked for one thread more, so a full peek page saying `more` has that thread in hand and carries on from the last shown.
+      if (listed.more === true && flags.after !== undefined && !peek) {
         out(`\nmore since then: ${commandLine(rerunWithout(['--after'], '--after', String(page.cursor)))}`)
         return 0
       }
