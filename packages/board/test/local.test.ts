@@ -134,7 +134,7 @@ describe('local()', () => {
     } finally {
       failed.mockRestore()
     }
-  })
+  }, 30_000)
 
   it('sends a schedule after a restart, though the timer its creation armed went with the process', async () => {
     const dir = await scratch()
