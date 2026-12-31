@@ -1,4 +1,4 @@
-import { reducer } from 'experimental-a2'
+import { reducer, type A2Telemetry } from 'experimental-a2'
 import { createServer } from 'experimental-a2/server'
 import type { Protocol } from '../api/protocol.ts'
 import type { GrantView, PrincipalView } from '../api/routes.ts'
@@ -433,6 +433,7 @@ function renameRefused(refused: GrantsRenameRefusal, { from }: Renaming, listed:
  */
 export function createTrust(options: {
   store: Parameters<typeof createServer>[0]['store']
+  telemetry?: A2Telemetry | undefined
   /** What a principal may do now, or under `grants`, the snapshot a grant write appends to. */
   accessNow: (principal: Known, grants?: readonly StoredGrant[]) => Promise<Access | null>
   /** What decides a channel for a principal, under board()'s grants. */
@@ -446,7 +447,7 @@ export function createTrust(options: {
 }) {
   const logins = () => options.logins?.() ?? false
   const accessIn: AccessIn = (principal, grants) => options.accessNow(principal, grants)
-  const server = createServer({ contract: accessContract, store: options.store })
+  const server = createServer({ contract: accessContract, store: options.store, ...(options.telemetry ? { telemetry: options.telemetry } : {}) })
   const session = server.session(ACCESS_SESSION)
   const read = async () => (await session.state(accessReducer)).state
   /** The grants as they are now, and the index a conditional write holds them at. */

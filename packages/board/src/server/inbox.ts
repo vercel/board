@@ -1,4 +1,4 @@
-import { idempotentId, reducer } from 'experimental-a2'
+import { idempotentId, reducer, type A2Telemetry } from 'experimental-a2'
 import { createServer, type A2Store } from 'experimental-a2/server'
 import type { Protocol } from '../api/protocol.ts'
 import { INBOX_LIMIT_DEFAULT, INBOX_LOOK_MAX, type FollowView, type InboxChange, type InboxEventView, type InboxItemView, type InboxReason, type InboxTaskNews } from '../api/routes.ts'
@@ -255,14 +255,14 @@ function olderAt(value: string): number {
  * (what mentions them, what's written in a thread or a channel they follow); what a reader does to
  * their own (add, remove, read, snooze, follow) they append themselves.
  */
-export function createInbox(options: { store?: A2Store | undefined }) {
+export function createInbox(options: { store?: A2Store | undefined; telemetry?: A2Telemetry | undefined }) {
   let bound: { session: BoardSession; reads: BoardReads; accessNow: (principal: Known) => Promise<Access | null>; actorAccess: (principal: Known) => Promise<Access | null> } | null = null
   const board = () => {
     if (!bound) throw new Error('inboxes used before the board bound them')
     return bound
   }
 
-  const server = createServer({ contract: readersContract, ...(options.store ? { store: options.store } : {}) })
+  const server = createServer({ contract: readersContract, ...(options.store ? { store: options.store } : {}), ...(options.telemetry ? { telemetry: options.telemetry } : {}) })
   /** The session that holds `reader`'s inbox: its own, apart from its principal's and from any other profile's. */
   const sessionOf = (reader: string) => server.session(readerSession(reader))
 

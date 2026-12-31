@@ -28,6 +28,9 @@ export function sqliteDb(path: string): Db {
   if (path !== ':memory:') mkdirSync(dirname(resolve(/* turbopackIgnore: true */ path)), { recursive: true })
   const db: DatabaseSync = new Database(path)
   db.exec('pragma busy_timeout = 5000')
+  // Matches A2's own handle on the same file: synchronous is per connection, so without this every
+  // tables commit would fsync under this one while A2's log commits with WAL's normal sync.
+  db.exec('pragma synchronous = normal')
   for (const statement of ddl('sqlite')) db.exec(statement)
 
   const statements = new Map<string, { statement: StatementSync; order: number[] }>()

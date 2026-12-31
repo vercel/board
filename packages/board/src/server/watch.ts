@@ -1,4 +1,4 @@
-import { A2Error, idempotentId } from 'experimental-a2'
+import { A2Error, idempotentId, type A2Telemetry } from 'experimental-a2'
 import { consumer, createServer, type A2Scheduler, type A2Store, type ConsumerContext } from 'experimental-a2/server'
 import type { BoardEventView } from '../api/routes.ts'
 import type { Watcher, WatcherContext } from './watcher.ts'
@@ -83,6 +83,7 @@ export function createWatchers(options: {
   run: (id: string, event: BoardEventView, trigger: string, attempt: number) => Promise<void>
   store?: A2Store | undefined
   scheduler?: A2Scheduler | undefined
+  telemetry?: A2Telemetry | undefined
   /** Watchers registered here, whose matches queue for their registrant to pull. */
   registered?: {
     state: () => Promise<RegistryState>
@@ -121,6 +122,7 @@ export function createWatchers(options: {
     contract: watchContract,
     ...(options.store ? { store: options.store } : {}),
     ...(options.scheduler ? { scheduler: options.scheduler } : {}),
+    ...(options.telemetry ? { telemetry: options.telemetry } : {}),
     consumers: [runner],
   })
 
