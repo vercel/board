@@ -159,6 +159,37 @@ describe("vercel() asks for a page's channels and message ends together", () => 
     expect(tracker.overlapped()).toBeGreaterThan(0)
   })
 
+  it('a list in flight across a rename does not pin the old name', async () => {
+    const api = fakeMessageboard()
+    const inner = as(api, 'user:u_jb')
+    let hold = false
+    let release = () => {}
+    let started = () => {}
+    const inFlight = new Promise<void>((r) => (started = r))
+    const gate = new Promise<void>((r) => (release = r))
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input instanceof Request ? input.url : input))
+      const res = await inner(input, init)
+      if (hold && (init?.method ?? 'GET') === 'GET' && url.pathname.endsWith('/channels') && !url.searchParams.has('name')) {
+        hold = false
+        started()
+        await gate
+      }
+      return res
+    }) as typeof globalThis.fetch
+    const jb = board({ backend: vercel({ team: 'team_test', api: API, fetch, files: api.files }) })
+    const root = await jb.post('dev', { text: 'q' })
+    await jb.inbox.add(root.id)
+    expect((await jb.inbox.items()).items[0]!.first.channel).toBe('dev')
+    hold = true
+    const listing = jb.poll({ wait: 0 })
+    await Promise.race([inFlight, new Promise((_, no) => setTimeout(() => no(new Error('list not read')), 2000))])
+    await jb.renameChannel('dev', 'dev2')
+    release()
+    await listing.catch(() => {})
+    expect((await jb.inbox.items()).items[0]!.first.channel).toBe('dev2')
+  })
+
   it('finds channels by their IDs from the list it loaded once, however many there are', async () => {
     const api = fakeMessageboard()
     const writer = handleOn(api, 'user:u_ada')

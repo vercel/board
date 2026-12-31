@@ -1222,14 +1222,17 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       channels = null
       channelsById = null
     }
-    channels ??= onBoard(who, '/channels').then(async (path) => {
+    const pending = (channels ??= onBoard(who, '/channels').then(async (path) => {
       const listed = await all<ApiChannel>(who, path, 'channels')
-      channelsById = new Map(listed.map((channel) => [channel.id, channel] as const))
+      // A rename (or a fresh list) forgets this one while it's in flight: it's stale, so it fills nothing.
+      if (channels === pending) channelsById = new Map(listed.map((channel) => [channel.id, channel] as const))
       return listed
-    })
-    return channels.catch((error: unknown) => {
-      channels = null
-      channelsById = null
+    }))
+    return pending.catch((error: unknown) => {
+      if (channels === pending) {
+        channels = null
+        channelsById = null
+      }
       throw error
     })
   }
