@@ -12,7 +12,7 @@ import { boardUrl, connect, environmentProfile, handFetch, handLogin, handToken,
 import { http } from '../backend-http/index.ts'
 import { credentialed, credentialSource, handProgram, handTeam, vercel } from '../backend-vercel/index.ts'
 import { board as boardAt, type Board } from '../server/index.ts'
-import { isBoardName, readsAfterInParts } from '../server/board.ts'
+import { isBoardName, profileOf, readsAfterInParts } from '../server/board.ts'
 import { apiThreadRoot, isApiMessageId, searchesFor } from '../server/backend-vercel.ts'
 import { normalizeEmoji } from '../contract/emoji.ts'
 import { typeOf } from '../contract/files.ts'
@@ -2832,8 +2832,8 @@ const asTyped = () => (flags.as ? ['--as', flags.as] : [])
  * passes, or else in memory for as long as the handle lasts.
  */
 function tasksOn(): { board: Board; claims: Claims } {
-  const profile = writesAs()
   if (io.board && io.claimToken !== undefined) return { board: client(), claims: tokenClaims(client(), io.claimToken) }
+  const profile = writesAs() ?? (io.board ? profileOf(io.board) : null)
   if (io.board) return { board: client(), claims: io.claims?.(profile) ?? memoryClaims(io.claimsOf ?? io.board, profile) }
   const { board, url } = connection()
   return { board, claims: fileClaims(async () => url ?? (await board.discovery()).url, profile) }

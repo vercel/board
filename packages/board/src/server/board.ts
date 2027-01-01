@@ -219,6 +219,15 @@ export function stoppedBy(board: Board, signal: AbortSignal): Board | null {
   return typeof own === 'function' ? own(signal) : null
 }
 
+/** The profile a handle writes as, by `as()`. Global, so another copy of board finds it. */
+const PROFILE = Symbol.for('@vercel/board/profile')
+
+/** The name of the profile `as()` gave `board`, lowercase as in its actor's ID: null as yourself, and for a handle that names none. */
+export function profileOf(board: Board): string | null {
+  const own = (board as { [PROFILE]?: string | null })[PROFILE]
+  return typeof own === 'string' ? own.toLowerCase() : null
+}
+
 /** Whether a handle's backend reads after a cursor a part at a time, on every handle board() makes. Global, so another copy of board finds it. */
 const IN_PARTS = Symbol.for('@vercel/board/reads-after-in-parts')
 
@@ -403,6 +412,7 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     const made = { ...client, fetch: serve, as: asFrom(caller, stop), sandboxPolicy: (options?: SandboxPolicyOptions) => sandboxPolicy(caller, options) } as Board
     if (url) Object.defineProperty(made, 'url', { get: url, enumerable: true })
     Object.defineProperty(made, STOPPED_BY, { value: (signal: AbortSignal) => handleOf(caller, trigger, signal, writes) })
+    if ('profile' in caller) Object.defineProperty(made, PROFILE, { value: caller.self })
     Object.defineProperty(made, IN_PARTS, { value: backend.readsAfterInParts === true })
     return made
   }

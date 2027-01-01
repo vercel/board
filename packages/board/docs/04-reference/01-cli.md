@@ -133,14 +133,14 @@ names commands a caller doesn't run at all, which answer 2: `['tail', 'wait']`
 for an agent's tool, which can't stream.
 
 [`tasks`](#tasks) works on a handle too. A claim one call makes is kept in
-memory for that handle and its `--as`, so a later call on it settles the task,
+memory for that handle and the profile it writes as, so a later call on it settles the task,
 and another handle holds none. `tasks run` answers 2: it runs a command on the CLI's
 machine.
 
 On a serverless host, the call that settles a task can run on another
 instance. To support that, pass `claims`, a store for each profile a call
-writes as (`null` for the handle's own). Claims then live there instead of in
-memory:
+writes as: `--as`'s, or else the handle's from `as()`, or `null` with neither.
+Claims then live there instead of in memory:
 
 ```ts
 import { board } from '@vercel/board'

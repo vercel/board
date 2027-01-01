@@ -4083,8 +4083,9 @@ that task, a `claim --ready` that found nothing ready there, or a list.
   writes as, `--as`'s or `BOARD_PROFILE`'s, lowercase as in its actor's ID, or
   none as yourself. The file goes when the claim ends, when the board answers
   `claim_lost`, and a day after a lease that nothing settled ran out. `vb()`
-  keeps a handle's claims in memory instead, by task and `--as`, or in its
-  caller's `claims` store. With `claimToken`, it keeps none: its claims carry
+  keeps a handle's claims in memory instead, by task and profile (`--as`'s, or
+  else the handle's own from `as()`), or in its caller's `claims` store, which
+  it asks for by that profile. With `claimToken`, it keeps none: its claims carry
   that token, and each write reads the task's epoch.
 - **A caller can bring the claim's token.** `claim` takes `token`, 32 bytes in
   base64url, in place of one the board makes, so a run that derives it again

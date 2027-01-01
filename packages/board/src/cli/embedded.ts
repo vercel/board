@@ -80,8 +80,8 @@ export type VbOptions = {
   /** Commands this caller doesn't run, which answer 2: `['tail', 'wait']` for an agent's tool. */
   refuse?: string[]
   /**
-   * Where the task claims this call takes and settles are kept, for the profile it writes as (null
-   * as the handle's own), in place of the handle's memory: a store in KV or a file, so a claim one
+   * Where the task claims this call takes and settles are kept, for the profile it writes as (`--as`'s,
+   * or else the one the handle has from `as()`, or null with neither), in place of the handle's memory: a store in KV or a file, so a claim one
    * call takes is settled by a call on another handle, process, or instance. It holds tokens, so
    * only you read it, and it's one board's: key it by the board too when it holds several.
    */

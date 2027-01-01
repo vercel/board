@@ -415,6 +415,26 @@ describe('vb()', () => {
     expect(kept.size).toBe(0)
   })
 
+  it("asks its caller's store for the profile the handle writes as, as for the same one by --as", async () => {
+    const asked: (string | null)[] = []
+    const kept = new Map<string, HeldClaim>()
+    const claims = (profile: string | null): Claims => {
+      asked.push(profile)
+      const key = (task: string) => `${profile}:${task}`
+      return { get: async (task) => kept.get(key(task)) ?? null, put: async (task, claim) => void kept.set(key(task), claim), drop: async (task) => void kept.delete(key(task)) }
+    }
+    const team = await handle()
+    const id = (await vb(team, ['tasks', 'create', 'work', 'fix the build', '--no-sync'])).stdout.trim()
+    // The handle's own, with a signal too, which runs the call on a handle made for it.
+    expect(await vb(team.as('Fixer'), ['tasks', 'claim', id], { claims, signal: AbortSignal.timeout(10_000) })).toMatchObject({ code: 0, stderr: '' })
+    expect([...kept.keys()]).toEqual([`fixer:${id}`])
+    // --as names another, whose claim it isn't.
+    expect(await vb(team.as('fixer'), ['tasks', 'complete', id, 'done', '--as', 'reviewer'], { claims })).toMatchObject({ code: 1 })
+    // The same actor by --as holds the same claim.
+    expect(await vb(team, ['tasks', 'complete', id, 'done', '--as', 'fixer'], { claims })).toMatchObject({ code: 0, stderr: '' })
+    expect(asked).toEqual(['fixer', 'reviewer', 'fixer'])
+  })
+
   it('takes a token from its caller, so any call with it settles the claim, with no store', async () => {
     const served = testBoard()
     const token = createHmac('sha256', 'a caller secret').update('run 7f3a9c').digest('base64url')
