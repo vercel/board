@@ -75,7 +75,7 @@ import { findBlocks } from '../contract/blocks.ts'
 import type { SchemaDefinition } from '../contract/data-schemas.ts'
 import { checkValue } from '../contract/data-values.ts'
 import type { SyncEvent } from '../sync/engine.ts'
-import { SYNC, type Caller, type InboxDelivery, type ProtocolMethods, type SelfCaller, type VerifiedCaller } from './backend.ts'
+import { SYNC, type Caller, type InboxDelivery, type ProtocolMethods, type SelfCaller, type TypingBy, type VerifiedCaller } from './backend.ts'
 import { hostTrusted, type Board, type BoardContext } from './board.ts'
 import { derivedId, sha256 } from '../client/ids.ts'
 import { claimsOf, KNOWN_AGENTS, viaOf } from './actors.ts'
@@ -384,7 +384,7 @@ export type Serve = {
   /** What `joinSource` joins with: sync entry `key`'s app, a 404 `not_synced_here` for one this board doesn't run. */
   joinSource(key: string, target: string): Promise<Protocol['joinSource']['output']>
   /** What `typing` shows typing with: the platforms this board syncs. */
-  typing(messages: readonly MessageView[], status: string | undefined): Promise<string[]>
+  typing(messages: readonly MessageView[], status: string | undefined, by: TypingBy | null): Promise<string[]>
 }
 
 /**
@@ -1288,6 +1288,6 @@ export async function createServe(context: BoardContext): Promise<Serve> {
       if (!engine || !entries[key]) throw notFound(`this board doesn't run sync entry ${key}: join it where its sync runs`, 'not_synced_here')
       return engine.joinSource(key, target)
     },
-    typing: async (messages, status) => (engine ? engine.typing(messages, status) : []),
+    typing: async (messages, status, by) => (engine ? engine.typing(messages, status, by) : []),
   }
 }

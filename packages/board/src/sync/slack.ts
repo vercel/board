@@ -50,11 +50,14 @@ export type SlackClient = {
     getPermalink?(args: { channel: string; message_ts: string }): Promise<{ permalink?: string }>
   }
   /** A thread's status, under it: how Slack shows that a reply is being written. */
-  assistant?: { threads: { setStatus(args: { channel_id: string; thread_ts: string; status: string; loading_messages: string[] }): Promise<unknown> } }
+  assistant?: { threads: { setStatus(args: SlackStatus): Promise<unknown> } }
   /** Says which scopes the app has (`response_metadata.scopes`, from Slack's `x-oauth-scopes`). */
   /** Also whose a token is (`user_id`), for a person's own. */
   auth?: { test(args?: Record<string, unknown>): Promise<{ user_id?: string; user?: string; team_id?: string; response_metadata?: { scopes?: string[] } }> }
 }
+
+/** `username` and `icon_url` show who's typing in place of the app; they need `chat:write.customize`, as a post's do. */
+type SlackStatus = { channel_id: string; thread_ts: string; status: string; loading_messages: string[]; username?: string; icon_url?: string }
 
 type SlackPost = {
   channel: string
@@ -604,6 +607,13 @@ export type SlackOptions = {
    * stay the Slack user. The board asks about the author of every event, so keep what you look up.
    */
   person?: PersonOf
+  /**
+   * The Web API client typing goes through, for an adapter of your own: with it, a status shows
+   * under the name and picture of who's typing, and one Slack refuses is left out of what `typing`
+   * answers. Give it one that doesn't retry: a status that waits lands after the reply. Without
+   * it, the adapter shows the status, as the app. A connector has its own.
+   */
+  typing?: () => Promise<SlackClient | undefined>
 }
 
 /**
@@ -648,7 +658,11 @@ function fromConnector(connector: string) {
 
 export class SlackProvider extends ChatSyncProvider<SlackEvent> {
   private readonly web: () => Promise<SlackClient | undefined>
+  /** The client typing goes through, which tries once: a connector's, or the one given. */
+  private readonly typist: (() => Promise<SlackClient | undefined>) | undefined
   private scopes: Promise<string[]> | undefined
+  /** Those scopes, once Slack has said them. */
+  private granted: string[] | undefined
 
   constructor(given: SlackOptions, sync: SyncFn<SlackEvent>) {
     const connected = typeof given.adapter === 'string' ? fromConnector(given.adapter) : null
@@ -891,17 +905,6 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       },
       uploadName: (file) => slackFileName(file.filename, file.mimeType),
       refusesFiles: (error) => REFUSED.has((error as { data?: { error?: string } } | null)?.data?.error ?? ''),
-      // With a connector, typing is one call on the client that tries once, and one Slack refuses throws, so
-      // the board lists only the threads that took it. An adapter of your own shows it itself, on its own client.
-      ...(connected
-        ? {
-            async startTyping(thread: string, _latest: string | null, status?: string) {
-              const { channel, threadTs } = (options.adapter as SlackInternals).decodeThreadId(thread)
-              const web = await connected.typing()
-              await web.assistant!.threads.setStatus({ channel_id: channel, thread_ts: threadTs, status: status ?? TYPING, loading_messages: [status ?? TYPING] })
-            },
-          }
-        : {}),
       async deleteFiles(ids) {
         const web = await client()
         for (const file of ids)
@@ -1179,6 +1182,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       },
     }, sync)
     this.web = client
+    this.typist = options.typing ?? connected?.typing
     // The adapter leaves a message's mentions to board, going out and coming in: a webhook reaches it without `ready()`.
     literalMentions(options.adapter as SlackInternals)
     askNothingWhileReceiving(options.adapter as SlackInternals, () => this.receivingWebhook())
@@ -1366,6 +1370,27 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     return true
   }
 
+  /**
+   * One call on the client that tries once, under the name and picture the typist posts with. One
+   * Slack refuses throws, so the board lists only the threads that took it. Without such a client,
+   * the adapter shows it itself, as the app.
+   */
+  override async startTyping(thread: string, latest: string | null, status?: string, as?: ProviderSender) {
+    const web = await this.typist?.()
+    if (!web?.assistant) return super.startTyping(thread, latest, status)
+    const adapter = (await this.ready()) as SlackInternals
+    const { channel, threadTs } = adapter.decodeThreadId(this.toChat(thread))
+    const username = as ? slackUsername(as) : null
+    const named = as && username !== null && (await this.mayNameTypist(web)) ? { username, icon: slackIcon(as.avatar) } : null
+    await web.assistant.threads.setStatus({
+      channel_id: channel,
+      thread_ts: threadTs,
+      status: status ?? TYPING,
+      loading_messages: [status ?? TYPING],
+      ...(named ? { username: named.username, ...(named.icon ? { icon_url: named.icon } : {}) } : {}),
+    })
+  }
+
   private async postNamed(target: string, as: ProviderSender, markdown: string): Promise<ProviderDelivery | null> {
     const adapter = (await this.ready()) as SlackInternals
     const web = await this.web()
@@ -1391,6 +1416,24 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     return { thread: this.toNative(`${adapter.name}:${channel}:${threadTs || sent.ts}`), message: sent.ts }
   }
 
+  /**
+   * `canCustomize` for a status, asked once on its own client, which gives up at the first refusal:
+   * that one is kept from no one else, so a post that asks meanwhile still waits Slack out for its name.
+   * Nor does a status wait on a post's ask, which may be retrying: it would land after the reply.
+   */
+  private async mayNameTypist(web: SlackClient): Promise<boolean> {
+    if (!this.granted) {
+      const scopes = await web.auth?.test().then(
+        (said) => said.response_metadata?.scopes ?? [],
+        () => null,
+      )
+      if (!scopes) return false
+      this.granted = scopes
+      this.scopes ??= Promise.resolve(scopes)
+    }
+    return this.granted.includes('chat:write.customize')
+  }
+
   /** Whether the app may set a message's username and icon (`chat:write.customize`). */
   private canCustomize(web: SlackClient): Promise<boolean> {
     return this.hasScope(web, 'chat:write.customize')
@@ -1407,7 +1450,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
 
   /** Whether the app has a scope, from its scopes, asked once. */
   private async hasScope(web: SlackClient, scope: string): Promise<boolean> {
-    this.scopes ??= (async () => (await web.auth?.test())?.response_metadata?.scopes ?? [])().catch((error: unknown) => {
+    this.scopes ??= (async () => (this.granted = (await web.auth?.test())?.response_metadata?.scopes ?? []))().catch((error: unknown) => {
       this.scopes = undefined
       console.warn(`[board] slack: couldn't check the app's scopes (${slackError(error)}); posting as the app`)
       return []

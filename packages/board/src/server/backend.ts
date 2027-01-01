@@ -1,6 +1,7 @@
 import type { SandboxInput, SandboxReach } from './sandbox.ts'
 import type { Protocol } from '../api/protocol.ts'
-import type { MessageView, SourceJoin, SourceRead } from '../api/routes.ts'
+import { forbidden } from './errors.ts'
+import type { ActorView, MessageView, SourceJoin, SourceRead } from '../api/routes.ts'
 import type { ProfileOption } from '../client/client.ts'
 import type { ExternalEvent } from '../contract/external.ts'
 import type { Actor } from '../contract/folds.ts'
@@ -51,6 +52,15 @@ export type SelfCaller = {
 
 /** Who's calling a backend's method: one board() verified, or this deployment's own code. Every method honors what it may do. */
 export type Caller = VerifiedCaller | SelfCaller
+
+/** Whether a call is the deployment's own code, unnarrowed: not a request's, nor a handle's `as(profile, { can })` held to less. */
+export const ownCode = (caller: Caller): boolean => 'self' in caller && caller.can === undefined
+
+/** What a call that says someone else is typing gets, when it isn't the board's own code. */
+export const typesForAnother = () => forbidden("for: only the board's own code can say someone else is typing: leave it out to type as yourself")
+
+/** Who's typing, as `actors` answers them: what a platform names them by. */
+export type TypingBy = ActorView & { id: string }
 
 /** One method per protocol route: the caller, the parsed input, and the request's signal. */
 export type ProtocolMethods = {
@@ -129,9 +139,10 @@ export type BoardBinding = {
   linkOf(key: string, thread: string, message: string): Promise<string | null>
   /**
    * Shows typing in the platform threads a board thread (`messages`, its root first) is synced to,
-   * through board()'s sync: what `typing` answers. Answers the threads that took it.
+   * through board()'s sync: what `typing` answers. `by` is who's typing, which a platform that
+   * can names, or null for no one it knows. Answers the threads that took it.
    */
-  typing(messages: readonly MessageView[], status: string | undefined): Promise<string[]>
+  typing(messages: readonly MessageView[], status: string | undefined, by: TypingBy | null): Promise<string[]>
   /**
    * What a principal the backend stored may do now, under board()'s defaults and the board's grants:
    * a schedule's creator at each send, a registrant at each event and pull. Null once it may do nothing.

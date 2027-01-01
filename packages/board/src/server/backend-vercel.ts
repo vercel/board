@@ -11,7 +11,7 @@ import { actorDirectory, actorsPage, byHandle as inHandleOrder } from './actors-
 import { actorParts, importedHandle, isProfileName, leads, nameOrUnder, platformProfile, profileAbove, PROFILE_MAX, PROFILE_RULE, profileShownName, underPrefix, underPrincipal, type Via } from '../contract/profiles.ts'
 import { VERSION } from '../version.ts'
 import { compileAccess, parseCan, parsePattern, PERMISSIONS, type AccessSummary, type Permission } from './access.ts'
-import { type Backend, type BackendRoute, type BoardBinding, type Caller, type ProtocolMethods } from './backend.ts'
+import { ownCode, typesForAnother, type Backend, type BackendRoute, type BoardBinding, type Caller, type ProtocolMethods, type TypingBy } from './backend.ts'
 import { mediaType } from '../contract/files.ts'
 import { uploadName } from './file-names.ts'
 import { badRequest, duplicateId, HttpError, json, notFound } from './errors.ts'
@@ -3010,6 +3010,22 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   const callerOf = async (who: Who): Promise<ApiActor> => ({ id: await actorOf(who), principal: (await self(who)).actor.principal, ...(who.profile ? { profile: { name: who.profile.name.toLowerCase() } } : {}) })
 
   /**
+   * Who's typing, by ID, as the API names them, or null for someone it doesn't have. A profile that
+   * hasn't written yet, as an agent that types before its first post, is no actor of its own there:
+   * it goes by its name through its principal, as its first post will.
+   */
+  async function typistNow(caller: Caller, id: string, signal: AbortSignal): Promise<TypingBy | null> {
+    const { principal: owner, profile } = actorParts(id)
+    const { actors } = await methods.actors(caller, { id: profile === null ? [id] : [id, owner] }, signal)
+    const found = actors.find((actor) => actor.id === id)
+    const through = actors.find((actor) => actor.id === owner)
+    const principal = principalFrom(id)
+    if (found || !through || !principal || profile === null || !isProfileName(profile)) return found ?? null
+    const named = await nameOf(whoOf(caller), { id, principal, profile: { name: profile } })
+    return through.kind === 'person' ? { ...named, handle: underPrincipal(through.handle, profile), via: { name: through.handle, environment: null } } : named
+  }
+
+  /**
    * Refuses a handle narrowed with `as(profile, { can })` a source: the platform's app reads and
    * joins what it can, not what the caller can, so it's this deployment's sync's job, as on a board
    * of its own.
@@ -5333,9 +5349,10 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     events: (caller, query, signal) => eventsAs(whoOf(caller), query, signal),
     // Vercel's API keeps who's typing, and shows it where the syncs the board runs itself have the thread. A deployment's
     // sync shows it from here too, with its platform's app, which the API doesn't keep.
-    async typing(caller, { id, status, lease }, signal) {
+    async typing(caller, { id, status, lease, for: other }, signal) {
       if (!locate(id)) throw notFound(`message not found: ${id}`, 'message_not_found')
       const who = whoOf(caller)
+      if (other !== undefined && !ownCode(caller)) throw typesForAnother()
       const kept = await api<{ targets: string[] }>(who, 'POST', await onBoard(who, `/messages/${encodeURIComponent(id)}/typing`), {
         body: { ...(status === undefined ? {} : { status }), ...(lease === undefined ? {} : { lease }) },
         signal,
@@ -5343,8 +5360,12 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       if (!binding || binding.sync.length === 0) return { targets: kept.targets }
       // The thread's first message and its newest replies, in one request: where it's synced is the thread's to say, and
       // the newest message that came from a platform is among the newest. Typing reads no thread whole.
-      const { message, replies } = await methods.message(caller, { id, limit: TYPING_REPLIES }, signal)
-      return { targets: [...kept.targets, ...(await binding.typing([message, ...replies], status))] }
+      const [{ message, replies }, by] = await Promise.all([
+        methods.message(caller, { id, limit: TYPING_REPLIES }, signal),
+        // Who a platform names is a nicety: typing shows without it when the API can't say.
+        (async () => typistNow(caller, other ?? (await actorOf(who)), signal))().catch(() => null),
+      ])
+      return { targets: [...kept.targets, ...(await binding.typing([message, ...replies], status, by))] }
     },
     async listTyping(caller, { channel, after, wait }, signal) {
       const who = whoOf(caller)

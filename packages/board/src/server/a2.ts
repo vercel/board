@@ -20,7 +20,7 @@ import { FULL_ACCESS, parseCan, type Access, type Permission } from './access.ts
 import { authenticates, type Granted } from './auth.ts'
 import { avatarAbove, viaOf } from './actors.ts'
 import { actorDirectory, actorsPage, type ActorDirectory } from './actors-page.ts'
-import { SYNC, type Backend, type BackendRoute, type BoardBinding, type Caller, type ProtocolMethods, type SelfCaller, type Trust } from './backend.ts'
+import { ownCode, SYNC, typesForAnother, type Backend, type BackendRoute, type BoardBinding, type Caller, type ProtocolMethods, type SelfCaller, type Trust } from './backend.ts'
 import { BoardError } from '../client/client.ts'
 import { attachmentBody, attachmentNotFound, finishUpload, ownUpload, readUpload, startUpload, writeUpload, type BlobStore, type Uploader } from './blob.ts'
 import { badRequest, duplicateId, forbidden, HttpError, notFound, textTooLong, toErrorResponse } from './errors.ts'
@@ -35,7 +35,7 @@ import { compileWatcher, createWatchers, ID, registrantSession } from './watch.t
 import { ack, pull, pullInbox, type QueueSession } from './registered.ts'
 import { createRegistry, storedPrincipal, type SyncEntrySpec } from './registry.ts'
 import { METHODS } from './routing.ts'
-import { authorizeMessage, authorizeOwn, authorizePost, blindText, CONDITIONAL_TRIES, trusted, writeAttach, writeChannel, writeDelete, writeEdit, writeLabels, writeLinks, writePost, writeReaction, writeRename, writeRoots, landedBatch, deploymentIdentity, landedFor, type Identity, type WriteContext } from './writes.ts'
+import { authorizeMessage, authorizeOwn, authorizePost, blindText, verifiedAs, CONDITIONAL_TRIES, trusted, writeAttach, writeChannel, writeDelete, writeEdit, writeLabels, writeLinks, writePost, writeReaction, writeRename, writeRoots, landedBatch, deploymentIdentity, landedFor, type Identity, type WriteContext } from './writes.ts'
 import { SYNC_ACTOR, type WriteOrigin } from './origin.ts'
 import { derivedId, isKeyIdOf } from '../client/ids.ts'
 import { DroppedError, MIDDLEWARE_ACTOR } from './middleware.ts'
@@ -947,9 +947,11 @@ function build(options: A2Options, binding: BoardBinding) {
       return { events, cursor: ref(cursor) }
     },
 
-    async typing(caller, { id, status, lease }, signal) {
+    async typing(caller, { id, status, lease, for: other }, signal) {
       // Typing is a reply about to come: `post` where the thread is, and the sync that runs here shows it.
-      const { principal, actor } = await identityOf(caller)
+      const identity = await identityOf(caller)
+      const { principal, actor } = identity
+      if (other !== undefined && other !== actor.id && !ownCode(caller)) throw typesForAnother()
       const found = await reads.message(await messageAt(id), signal)
       if (!found || found.deleted || !principal.access.readable(found.channel)) throw notFound(`message not found: #${id}`, 'message_not_found')
       if (!principal.access.can('post', found.channel)) throw forbidden(`this token can't post in ${found.channel}`)
@@ -961,7 +963,11 @@ function build(options: A2Options, binding: BoardBinding) {
       }
       whoTypes.start(typing, lease ?? TYPING_LEASE_S)
       const { message, replies } = await methods.message(caller, { id }, signal)
-      return { targets: await binding.typing([message, ...replies], status) }
+      const by =
+        other === undefined || other === actor.id
+          ? { ...typing.actor, ...(verifiedAs(identity) ? { verified: true as const } : {}) }
+          : ((await methods.actors(caller, { id: [other] }, signal)).actors[0] ?? null)
+      return { targets: await binding.typing([message, ...replies], status, by) }
     },
     async listTyping(caller, { channel, after, wait }, signal) {
       const { principal } = await identityOf(caller)

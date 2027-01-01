@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { Adapter, Author as ChatAuthor, Chat, FileUpload, Message as ChatMessage, ReactionEvent, StateAdapter } from 'chat'
 import type { Actor } from '../contract/folds.ts'
 import { LINKS_PER_MESSAGE_MAX, type ExternalAuthor, type ExternalEvent, type ExternalFile, type ExternalLink } from '../contract/external.ts'
-import { SyncProvider, ResolvedTarget, type Receive, type ReceivedEvent, type ProviderOptions, type ProviderPost, type ProviderFile, type ProviderDelivery, type FileDelivery, type FetchedLink } from './provider.ts'
+import { SyncProvider, ResolvedTarget, type Receive, type ReceivedEvent, type ProviderOptions, type ProviderPost, type ProviderFile, type ProviderSender, type ProviderDelivery, type FileDelivery, type FetchedLink } from './provider.ts'
 import type { ProviderEvent, SyncRoot } from './events.ts'
 import type { SyncFn } from './fn.ts'
 import type { SourceJoin, SourceRead } from '../api/routes.ts'
@@ -348,7 +348,7 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
     if (added) await adapter.addReaction(this.toChat(thread), message, emoji)
     else await adapter.removeReaction(this.toChat(thread), message, emoji)
   }
-  override async startTyping(thread: string, latest: string | null, status?: string) {
+  override async startTyping(thread: string, latest: string | null, status?: string, _as?: ProviderSender) {
     const adapter = await this.ready()
     if (this.transport.startTyping) await this.transport.startTyping(this.toChat(thread), latest, status)
     else await adapter.startTyping(this.toChat(thread), status)

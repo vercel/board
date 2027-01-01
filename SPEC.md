@@ -230,7 +230,7 @@ rejects an option on the call it doesn't belong to; nothing checks at runtime.
   sync's inbound, `receive(key, event, { id, attempt })` for a backend that
   delivers what sync pushed in-process, and `pull()` for one that queues it;
   `sync` (board()'s sync entries); `readSource(key, target, limit)` and
-  `typing(messages, status)`, what only board()'s sync can do, which a backend
+  `typing(messages, status, by)`, what only board()'s sync can do, which a backend
   answers those methods through; `accessNow(principal)`, board()'s policy for
   a principal the backend stored (a schedule's creator at each send, a
   registrant at each event and pull, the syncs discovery lists), null once
@@ -3181,8 +3181,15 @@ what went wrong.
 - **Slack** sets the thread's assistant status, which shows under the thread,
   in channel threads too, until the app posts or about two minutes pass. An
   optional `status` (up to 50 characters: `vb typing <id> "running tests…"`)
-  replaces the default "Typing…". **GitHub** has no
+  replaces the default "Typing…". It shows under the name and picture the
+  typist's posts go out under, where the board verified them and the app has
+  `chat:write.customize`, and as the app otherwise. **GitHub** has no
   typing, so it's a no-op.
+- **For someone else:** `board.typing(id, status, { for })` names another actor
+  by ID, for a sync that types on their behalf, as Vercel's own does for
+  whoever called its API. Platforms name that actor; the board still keeps the
+  caller typing. Only the board's own code may say it: a request that names
+  anyone but its caller, or a handle narrowed with `can`, is 403 `forbidden`.
 - It needs `post` and `read` in the thread's channel, and a reader hears of
   typing only where it reads.
 - On Vercel's board, a deployment's sync reads the thread's first message and

@@ -287,6 +287,105 @@ describe('what board copies to Slack', () => {
   })
 })
 
+describe("a thread's status in Slack", () => {
+  /** A board on a host's names whose Slack sync has a client for typing, through an app with these scopes, and a thread Slack started. */
+  async function typed(scopes: string[]) {
+    const statuses: Record<string, unknown>[] = []
+    const client = {
+      conversations: { list: async () => ({}), info: async () => ({}), replies: async () => ({ messages: [] }) },
+      assistant: { threads: { setStatus: async (args: Record<string, unknown>) => void statuses.push(args) } },
+      auth: { test: async () => ({ response_metadata: { scopes } }) },
+    }
+    const s = fakePlatform('slack', (adapter) => {
+      withSlackClient(client, false)(adapter)
+      Object.assign(adapter, { decodeThreadId: (id: string) => ({ channel: id.split(':')[1], threadTs: id.split(':')[2] ?? '' }) })
+    })
+    const team = testBoard({ sync: { slack: slack({ adapter: s.adapter, client: async () => client as never, typing: async () => client as never }, channels({ C1: 'firehose' })) }, authenticate: hostVerifier })
+    await team.fetch(new Request(`${BOARD_URL}/webhooks/slack`, { method: 'POST', body: JSON.stringify({ type: 'message', threadId: 'slack:C1:100', id: '100', text: 'the export page', user: 'U_ADA', name: 'Ada' }) }))
+    const root = await vi.waitUntil(async () => (await team.channel('firehose').messages()).messages[0])
+    const julian = caller(team.fetch, 'pt_julian')
+    const claude = caller(team.fetch, 'pt_julian', { 'x-board-profile': 'claude/812;avatar="https://example.com/claude.png"' })
+    return { team, s, statuses, root, julian, claude }
+  }
+  const TARGETS = { status: 200, body: { targets: ['slack:C1:100'] } }
+
+  it('shows under the name and picture of who is typing, as their posts do, and the status as they said it', async () => {
+    const { statuses, root, julian, claude } = await typed(['chat:write', 'chat:write.customize'])
+    expect(await claude('POST', `/messages/${root.id}/typing`, { status: 'reading the logs…' })).toMatchObject(TARGETS)
+    expect(await julian('POST', `/messages/${root.id}/typing`, {})).toMatchObject(TARGETS)
+    expect(statuses).toEqual([
+      { channel_id: 'C1', thread_ts: '100', status: 'reading the logs…', loading_messages: ['reading the logs…'], username: 'claude via julian', icon_url: 'https://example.com/claude.png' },
+      { channel_id: 'C1', thread_ts: '100', status: 'Typing...', loading_messages: ['Typing...'], username: 'julian', icon_url: 'https://vercel.com/api/www/avatar?u=julian&s=64&format=png' },
+    ])
+  })
+
+  it('shows as the app when it lacks chat:write.customize, and for the board\'s own code', async () => {
+    const without = await typed(['chat:write'])
+    expect(await without.claude('POST', `/messages/${without.root.id}/typing`, { status: 'reading the logs…' })).toMatchObject(TARGETS)
+    const { team, statuses, root } = await typed(['chat:write', 'chat:write.customize'])
+    expect(await team.typing(root.id, 'reading the logs…')).toEqual(['slack:C1:100'])
+    for (const status of [without.statuses, statuses]) expect(status).toEqual([{ channel_id: 'C1', thread_ts: '100', status: 'reading the logs…', loading_messages: ['reading the logs…'] }])
+  })
+
+  it("leaves a post its name when Slack refuses the status's one ask of what the app may do", async () => {
+    const statuses: Record<string, unknown>[] = []
+    const { client, posted } = slackWith(['chat:write.customize'])
+    const typing = {
+      conversations: client.conversations,
+      assistant: { threads: { setStatus: async (args: Record<string, unknown>) => void statuses.push(args) } },
+      auth: { test: async () => Promise.reject(new Error('ratelimited')) },
+    }
+    const adapter = createSlackAdapter({ signingSecret: 'secret', botToken: 'xoxb-test' })
+    Object.assign(adapter, { initialize: async () => {} })
+    const provider = slack({ adapter, client: async () => client, typing: async () => typing }, channels({}))
+    await Promise.all([provider.startTyping(thread, null, 'on it', as), provider.post(thread, 'thread', { markdown, as })])
+    expect(statuses).toEqual([{ channel_id: 'C1', thread_ts: '1700000000.000100', status: 'on it', loading_messages: ['on it'] }])
+    expect(posted).toEqual([expect.objectContaining({ markdown_text: 'on it', username: as.name })])
+  })
+
+  it("doesn't wait on a post still asking Slack what the app may do", async () => {
+    const statuses: Record<string, unknown>[] = []
+    const { client, posted } = slackWith(['chat:write.customize'])
+    // The post's own ask, which Slack holds off until the status is out.
+    const asked = Promise.withResolvers<{ response_metadata: { scopes: string[] } }>()
+    const waiting = vi.fn(() => asked.promise)
+    const typing = {
+      conversations: client.conversations,
+      assistant: { threads: { setStatus: async (args: Record<string, unknown>) => void statuses.push(args) } },
+      auth: { test: async () => ({ response_metadata: { scopes: ['chat:write.customize'] } }) },
+    }
+    const adapter = createSlackAdapter({ signingSecret: 'secret', botToken: 'xoxb-test' })
+    Object.assign(adapter, { initialize: async () => {} })
+    const provider = slack({ adapter, client: async () => ({ ...client, auth: { test: waiting } }), typing: async () => typing }, channels({}))
+    const post = provider.post(thread, 'thread', { markdown, as })
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalled())
+    void provider.startTyping(thread, null, 'on it', as)
+    try {
+      await vi.waitFor(() => expect(statuses).toEqual([expect.objectContaining({ status: 'on it', username: as.name })]))
+      expect(posted).toEqual([])
+    } finally {
+      asked.resolve({ response_metadata: { scopes: ['chat:write.customize'] } })
+      await post
+    }
+    expect(posted).toEqual([expect.objectContaining({ markdown_text: 'on it', username: as.name })])
+  })
+
+  it("shows as whoever the board's own code types for, which no request may say", async () => {
+    const { team, statuses, root, julian, claude } = await typed(['chat:write', 'chat:write.customize'])
+    expect((await claude('POST', '/messages', { channel: 'firehose', text: 'here' })).status).toBe(201)
+    const agent = 'vercel:user:u_julian+claude/812'
+    expect(await team.typing(root.id, 'on it', { for: agent })).toEqual(['slack:C1:100'])
+    expect(statuses.map(({ username }) => username)).toEqual(['claude via julian'])
+    // Someone the board never met has no name it checked.
+    expect(await team.typing(root.id, 'on it', { for: 'vercel:user:u_nobody' })).toEqual(['slack:C1:100'])
+    expect(statuses[1]).not.toHaveProperty('username')
+
+    expect(await julian('POST', `/messages/${root.id}/typing`, { for: agent })).toMatchObject({ status: 403 })
+    await expect(team.as('fixer', { can: { '*': ['read', 'post'] } }).typing(root.id, 'on it', { for: agent })).rejects.toMatchObject({ status: 403 })
+    expect(statuses).toHaveLength(2)
+  })
+})
+
 describe('Slack sender details', () => {
   it('cuts a long name on whole characters, never through an emoji, and keeps whose word it is', () => {
     const attribution = ' via support (preview) (slack)'

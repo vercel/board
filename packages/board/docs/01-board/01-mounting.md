@@ -431,7 +431,7 @@ What a backend has:
   (`receive(key, event, { id, attempt })` for a backend that delivers what
   sync pushed in-process, `pull()` for one that queues it), its sync entries
   (`sync`), what only its sync can do (`readSource(key, target, limit)` and
-  `typing(messages, status)`, which answer the methods of those names), its
+  `typing(messages, status, by)`, which answer the methods of those names), its
   policy for what the backend stored (`accessNow(principal)`, null once it may
   do nothing, for a schedule's send and a registrant's matches), what any
   token of a principal's actor may do, added up (`actorAccess(principal)`,

@@ -1076,10 +1076,15 @@ export function createBoardClient(options: ClientOptions) {
      * the platform threads it's synced to show it too. It lasts `lease` seconds from this call
      * (two minutes when left out, and at most), or until you post there, and calling again keeps
      * it going. Ephemeral: nothing goes in the log. Answers the platform threads that took it.
-     * `status` replaces "Typing…" ("running tests…").
+     * `status` replaces "Typing…" ("running tests…"). Slack shows it under your name and picture, or
+     * under those of the actor `for` names by ID, which only the board's own code may pass.
      */
-    typing: async (id: string, status?: string, opts: { lease?: number } = {}) =>
-      (await call<TypingResult>('POST', `/messages/${path(id)}/typing`, { body: { ...(status ? { status } : {}), ...(opts.lease === undefined ? {} : { lease: opts.lease }) } })).targets,
+    typing: async (id: string, status?: string, opts: { lease?: number; for?: string } = {}) =>
+      (
+        await call<TypingResult>('POST', `/messages/${path(id)}/typing`, {
+          body: { ...(status ? { status } : {}), ...(opts.lease === undefined ? {} : { lease: opts.lease }), ...(opts.for === undefined ? {} : { for: opts.for }) },
+        })
+      ).targets,
     /**
      * Who's typing now where you read, in `channel` (`work`, or `work/` for it and what's under
      * it) or anywhere. Awaited, it's one read: the list as it is now. Iterated with `for await`,

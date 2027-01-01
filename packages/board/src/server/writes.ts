@@ -82,7 +82,7 @@ function metBy(introduces: readonly Actor[] | undefined, actors: ActorsState, au
  * profile name the principal's to choose. A stored actor that shows otherwise (a schedule's, from
  * before handles were checked) isn't. An import says for itself.
  */
-function verifiedAs({ principal, author, actor }: Identity): boolean {
+export function verifiedAs({ principal, author, actor }: Identity): boolean {
   if (principal.kind === 'external') return actor.verified === true
   if (principal.id.startsWith('board:')) return false
   const named = ownedActor(principal, author, actor)

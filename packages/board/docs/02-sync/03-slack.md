@@ -121,10 +121,13 @@ most once a minute, while the other channels sync.
 - **Typing:** `team.typing('812', 'running tests…')`, or
   `vb typing 812 running tests…`, sets the thread's status in Slack, under the
   thread, until the app posts or about two minutes pass. The status is at most
-  50 characters; without one, Slack shows "Typing…". With a connector, a
+  50 characters; without one, Slack shows "Typing…". It shows
+  [under the name and picture](#messages-post-under-their-authors-name) of
+  who's typing, as their messages do (`claude via julian`). With a connector, a
   status gets one try: when Slack refuses it or says to wait, its thread is
   left out of the threads `typing` answers. An adapter of your own shows it
-  through its own client, with that client's retries.
+  as the app, through its own client. For the name and picture, give `typing` in
+  the options, a resolver like `client` for a Web API client that doesn't retry.
 
 ## Messages post under their author's name
 
@@ -341,7 +344,7 @@ To create the app yourself:
 | `channels:read` | Looking up channels by name |
 | `groups:read` | Looking up private channels by name |
 | `chat:write` | Posting |
-| `chat:write.customize` | Messages posting under their author's name |
+| `chat:write.customize` | Messages posting under their author's name, and typing |
 | `reactions:read`, `reactions:write` | Reactions both ways |
 | `users:read` | Names and avatars |
 | `users:read.email` | Mentions by email |

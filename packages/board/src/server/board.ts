@@ -496,7 +496,7 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
       if (!entry || !thread.startsWith(`${key}:`)) return null
       return entry.url(thread.slice(key.length + 1), message).catch(() => null)
     },
-    typing: async (messages, status) => (await server()).typing(messages, status),
+    typing: async (messages, status, by) => (await server()).typing(messages, status, by),
     accessNow: (principal, grants) => policy.accessNow(principal, grants),
     actorAccess: (principal) => policy.actorAccess(principal),
     explain: (principal, channel) => policy.explain(principal, channel),

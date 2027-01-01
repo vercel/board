@@ -65,7 +65,7 @@ describe('a Vercel Connect connector as the adapter', () => {
         asked.push({ method, args: new URLSearchParams(body) })
         // Whatever else the adapter asks to start up is answered: only the status is in question.
         const answer = method === 'assistant.threads.setStatus' ? status : { code: 200, body: '{"ok":true,"user_id":"U_BOT","team_id":"T1"}' }
-        response.writeHead(answer.code, { 'content-type': 'application/json', ...answer.headers }).end(answer.body)
+        response.writeHead(answer.code, { 'content-type': 'application/json', 'x-oauth-scopes': 'chat:write,chat:write.customize', ...answer.headers }).end(answer.body)
       })
     })
     await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve))
@@ -74,8 +74,8 @@ describe('a Vercel Connect connector as the adapter', () => {
     const statuses = () => asked.filter((one) => one.method === 'assistant.threads.setStatus')
     try {
       const provider = slack('slack/acme', channels({ C1: 'firehose' }))
-      await provider.startTyping('C1:1700000000.000100', null, 'running tests…')
-      expect(statuses().map((one) => Object.fromEntries(one.args))).toEqual([expect.objectContaining({ channel_id: 'C1', thread_ts: '1700000000.000100', status: 'running tests…' })])
+      await provider.startTyping('C1:1700000000.000100', null, 'running tests…', { name: 'claude via julian', avatar: 'https://example.com/claude.png' })
+      expect(statuses().map((one) => Object.fromEntries(one.args))).toEqual([expect.objectContaining({ channel_id: 'C1', thread_ts: '1700000000.000100', status: 'running tests…', username: 'claude via julian', icon_url: 'https://example.com/claude.png' })])
 
       // Slack says to wait half a minute: every other call of the sync waits and tries again, typing doesn't.
       status = { code: 429, headers: { 'retry-after': '30' }, body: '{"ok":false,"error":"ratelimited"}' }

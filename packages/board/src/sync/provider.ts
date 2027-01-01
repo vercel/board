@@ -195,7 +195,8 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
   async edit(_thread: string, _message: string, _body: ProviderPost): Promise<void> {}
   async delete(_thread: string, _message: string): Promise<void> {}
   async react(_thread: string, _message: string, _emoji: string, _added: boolean): Promise<void> {}
-  async startTyping(_thread: string, _latest: string | null, _status?: string): Promise<void> {}
+  /** Shows that someone is typing in a thread. `as` is who, for a platform that can name them: only someone the board verified. */
+  async startTyping(_thread: string, _latest: string | null, _status?: string, _as?: ProviderSender): Promise<void> {}
   /**
    * The channel whose inbox a thread's events land in (`slack:C0123ABC` for `slack:C0123ABC:1727.1234`),
    * worked out without calling the platform. Null when the provider can't tell: a key's inbox then

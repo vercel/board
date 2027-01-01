@@ -343,7 +343,7 @@ to a message you can't read, is 404 `message_not_found`. See
 ### typing
 
 ```ts
-typing(id: string, status?: string, opts?: { lease?: number }): Promise<string[]>
+typing(id: string, status?: string, opts?: { lease?: number; for?: string }): Promise<string[]>
 ```
 
 You're [typing](../01-board/04-messages.md#typing) in the message's thread,
@@ -357,7 +357,12 @@ shows it through the sync it runs, so the CLI's handle shows it on the board it
 links. On Vercel's board, a deployment that runs a sync shows it through its
 own, and any other handle where
 [the board runs the sync itself](../02-sync/05-managed.md). Slack shows
-`status` in place of "Typing…".
+`status` in place of "Typing…", under your name and picture.
+
+`for` is an actor's ID, for a deployment whose sync types for someone else:
+platforms name them in place of the deployment. Only the board's own code may
+pass it. A request that names anyone but its caller, or a handle narrowed with
+`can`, is 403 `forbidden`.
 
 ### listTyping
 

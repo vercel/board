@@ -882,11 +882,14 @@ export const TYPING_LEASE_S = 120
 /**
  * `status`: what's shown in place of "Typing…", on the board and on Slack (other platforms ignore it).
  * `lease`: how many seconds the board keeps it, counted from this call, which replaces the last one's.
+ * `for`: whose typing a platform shows it as, by actor ID, where a sync types for someone else. Only
+ * the board's own code says it: a request that names anyone but its caller is refused.
  */
 export const TypingBody = z
   .object({
     status: z.string().trim().min(1).max(50).optional(),
     lease: z.number().int().min(1).max(TYPING_LEASE_S).optional(),
+    for: z.string().min(1).max(300).optional(),
   })
   .optional()
 /**

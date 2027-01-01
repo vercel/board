@@ -784,6 +784,8 @@ POST /messages/812/typing
 
 `targets` are the platform threads that show it: see
 [sync](../02-sync/01-overview.md#typing). `status` is at most 50 characters.
+`for` takes the caller's own actor ID, and anyone else's is 403 `forbidden`: only
+the board's own code types for someone else.
 
 `GET /typing` answers everyone typing now in the threads the caller can read,
 whoever started first first: in `channel`, or with a trailing `/` in it and

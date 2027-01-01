@@ -9,7 +9,7 @@ import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, ME
 import { ACTORS_BY_ID_MAX, ACTORS_LIMIT_MAX, type BoardEventView, type LeasedSourceEvent, type LinkView, type MessageView, type SyncThreadView } from '../api/routes.ts'
 import type { Method, Protocol } from '../api/protocol.ts'
 import { afterRetry } from '../server/attempts.ts'
-import type { Caller, InboxDelivery, ProtocolMethods } from '../server/backend.ts'
+import type { Caller, InboxDelivery, ProtocolMethods, TypingBy } from '../server/backend.ts'
 import { badRequest, HttpError, notFound } from '../server/errors.ts'
 import type { SyncTarget } from '../server/targets.ts'
 import { channelOf } from '../contract/external.ts'
@@ -969,11 +969,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     // sync key an import came through, which may be another board's. A deployment writing as itself
     // names its environment in its own name, which is whose word it is too: `www (preview)`, as
     // project names have no spaces or parentheses (`www@preview` on what a local board stored before).
-    const own = actor?.name ?? message.by.actor
-    const after = `${actor?.via ? ` ${viaText(actor.via)}` : ''}${message.from ? ` (${actor?.platform ?? entries[message.from]?.platform ?? message.from})` : ''}`
-    const environment = actor?.kind === 'deployment' && !actor.via ? (/(?:@[^@/]+| \([^()]+\))$/.exec(own)?.[0] ?? '') : ''
-    const name = `${own}${after}`
-    const attribution = `${environment}${after}`
+    const { name, attribution } = nameOf(actor ?? null, message.by.actor, message.from ? ` (${actor?.platform ?? entries[message.from]?.platform ?? message.from})` : '')
     const platform = platformOf(key)
     const bot = byVercelBot(message, actor)
     const body = (renderer ?? ((input) => platform.render(input)))(immutable({
@@ -991,19 +987,27 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     // name is what they sent, so it stays a label in the text, under the app.
     // Vercel's deployment comment goes with its deployments, for a platform that lays them out itself.
     const deployments = bot ? vercelDeployments(message.text) : null
-    return { markdown, ...(actor?.verified ? { as: { name, avatar: senderAvatar(message, actor), attribution } } : {}), ...(deployments ? { deployments } : {}) }
+    return { markdown, ...(actor?.verified ? { as: { name, avatar: senderAvatar(actor, message.by.principal), attribution } } : {}), ...(deployments ? { deployments } : {}) }
   }
 
-  /** An author's own picture, or for one with none or the board's built-in one, its person's Vercel avatar: `claude via julian` shows Julian. */
-  function senderAvatar(message: MessageView, actor: Actor | undefined): string | null {
+  /** What a platform calls an actor (`claude via julian`), and the end of it that says whose word it is, `source` last. */
+  function nameOf(actor: Pick<Actor, 'kind' | 'name' | 'via'> | null, id: string, source = ''): { name: string; attribution: string } {
+    const own = actor?.name ?? id
+    const after = `${actor?.via ? ` ${viaText(actor.via)}` : ''}${source}`
+    const environment = actor?.kind === 'deployment' && !actor.via ? (/(?:@[^@/]+| \([^()]+\))$/.exec(own)?.[0] ?? '') : ''
+    return { name: `${own}${after}`, attribution: `${environment}${after}` }
+  }
+
+  /** An actor's own picture, or for one with none or the board's built-in one, its person's Vercel avatar: `claude via julian` shows Julian. */
+  function senderAvatar(actor: Pick<Actor, 'avatar' | 'handle'>, principal: string): string | null {
     const builtIn = (avatar: string | null | undefined) => !avatar || /\/avatars\/[a-z0-9-]+$/.test(avatar)
-    const own = actor?.avatar ?? null
+    const own = actor.avatar ?? null
     if (!builtIn(own)) return own
     // Otherwise their handle, which a host's verifier may have named them by: their Vercel username. One
     // that's their user ID, all a Vercel login says, or one the board made up from it before, isn't.
-    const username = actor?.handle.split('/')[0] ?? ''
-    const id = message.by.principal.slice('vercel:user:'.length)
-    if (!message.by.principal.startsWith('vercel:user:') || !username || /^user-/.test(username) || username.toLowerCase() === id.toLowerCase()) return own
+    const username = actor.handle.split('/')[0] ?? ''
+    const id = principal.slice('vercel:user:'.length)
+    if (!principal.startsWith('vercel:user:') || !username || /^user-/.test(username) || username.toLowerCase() === id.toLowerCase()) return own
     return `https://vercel.com/api/www/avatar?u=${encodeURIComponent(username)}&s=64&format=png`
   }
 
@@ -1402,9 +1406,11 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
    * Shows typing in every platform thread a board thread is synced to. It's
    * ephemeral and best-effort: nothing goes in the log, and a platform that
    * fails is skipped. Answers the external threads that took it. `status`
-   * replaces "Typing…" where the platform shows text (Slack).
+   * replaces "Typing…" where the platform shows text (Slack), under the name and picture `by`
+   * posts with there, when the board verified them.
    */
-  async function typing(messages: readonly MessageView[], status?: string): Promise<string[]> {
+  async function typing(messages: readonly MessageView[], status?: string, by: TypingBy | null = null): Promise<string[]> {
+    const as: ProviderSender | undefined = by?.verified ? { ...nameOf(by, by.id), avatar: senderAvatar(by, actorParts(by.id).principal) } : undefined
     const synced = messages[0] ? await syncOf(messages[0].thread) : null
     if (!synced) return []
     const externals: string[] = []
@@ -1419,7 +1425,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
             const origin = messages[i]!
             if (!origin.deleted && origin.origin?.thread === external) latest = origin.origin.message
           }
-          await platform.startTyping(native(external), latest, status)
+          await platform.startTyping(native(external), latest, status, as)
           return external
         } catch (error) {
           console.warn(`[board] skipped typing on ${external}:`, describe(error))

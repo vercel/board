@@ -5273,6 +5273,52 @@ describe('vercel()', () => {
     expect(await pong.typing(root!.id, 'on it')).toEqual([expect.stringMatching(/^slack-T0ACME:[^:]+:thr_/), 'slack:C1:300'])
   })
 
+  it("names who's typing on Slack as the API names them: itself, or whoever its own code types for", async () => {
+    const api = fakeMessageboard()
+    const statuses: Record<string, unknown>[] = []
+    const client = {
+      conversations: { list: async () => ({}), info: async () => ({}), replies: async () => ({ messages: [] }) },
+      assistant: { threads: { setStatus: async (args: Record<string, unknown>) => void statuses.push(args) } },
+      auth: { test: async () => ({ response_metadata: { scopes: ['chat:write.customize'] } }) },
+      users: { info: async () => ({}) },
+    }
+    const s = fakePlatform('slack', (adapter) => {
+      withSlackClient(client, false)(adapter)
+      Object.assign(adapter, { decodeThreadId: (id: string) => ({ channel: id.split(':')[1], threadTs: id.split(':')[2] ?? '' }) })
+    })
+    const pong = board({
+      backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_pong:production'), files: api.files }),
+      url: PONG_URL,
+      basePath: '/api/board',
+      sync: { slack: slack({ adapter: s.adapter, client: async () => client as never, typing: async () => client as never }, channels({ C1: 'general' })) },
+    })
+    await pong.fetch(
+      new Request(`${PONG_URL}/webhooks/slack`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'message', threadId: 'slack:C1:300', id: '300', text: 'the export page', user: 'U_ADA' }),
+      }),
+    )
+    const root = await vi.waitUntil(async () => (await handleOn(api).channel('general').messages()).messages[0])
+    // Everyone the board has met. Her agent's session, a profile under another, is on no page of the API's actors: it's asked for by ID.
+    for (const handle of [handleOn(api), handleOn(api).as('fixer/812'), handleOn(api, 'project:prj_pong:production')]) await handle.post('general', { text: 'here' })
+    expect(await pong.typing(root.id, 'on it', { for: 'vercel:user:u_jb+fixer/812' })).toEqual(['slack:C1:300'])
+    expect(await pong.typing(root.id, 'on it', { for: 'vercel:user:u_jb' })).toEqual(['slack:C1:300'])
+    expect(await pong.typing(root.id, 'on it')).toEqual(['slack:C1:300'])
+    // Agents that type before they've ever posted, a person's and the project's own, and someone the board never met.
+    for (const actor of ['vercel:user:u_jb+scout/9', 'vercel:project:prj_pong:production+scout', 'vercel:user:u_nobody', 'vercel:user:u_nobody+scout'])
+      expect(await pong.typing(root.id, 'on it', { for: actor })).toEqual(['slack:C1:300'])
+    expect(statuses.map(({ username, icon_url }) => [username, icon_url])).toEqual([
+      ['fixer via julian', 'https://vercel.com/api/www/avatar?u=julian&s=64&format=png'],
+      ['Ada Lovelace', 'https://vercel.com/api/www/avatar?u=julian&s=64&format=png'],
+      ['pong', undefined],
+      ['scout via julian', 'https://vercel.com/api/www/avatar?u=julian&s=64&format=png'],
+      ['scout via pong', undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+    ])
+  })
+
   it('reads the first message and the newest replies of a thread to show typing in it, in one request however long the thread is', async () => {
     const api = fakeMessageboard({ threadRanges: true, inlineActors: true })
     const s = fakePlatform('slack')
@@ -5299,12 +5345,15 @@ describe('vercel()', () => {
     const asked = api.requests.length
     expect(await pong.typing(last, 'reading the logs…')).toEqual(['slack:C1:300'])
     expect(s.typing).toEqual(['slack:C1:300'])
-    // Three requests in all: the API is told, then one page of the thread's 131 messages, which names their authors, and where its sync has the thread.
-    expect(api.requests.slice(asked)).toEqual([
-      expect.stringMatching(/^POST \/boards\/[^/]+\/messages\/[^/]+\/typing$/),
-      expect.stringMatching(/^GET \/boards\/[^/]+\/threads\/thr_[^/]+\/messages$/),
-      expect.stringMatching(/^GET \/boards\/[^/]+\/sync\/threads\/thr_[^/]+$/),
-    ])
+    // The API is told, then one page of the thread's 131 messages, which names their authors, who's typing, and where its sync has the thread.
+    const told = expect.stringMatching(/^POST \/boards\/[^/]+\/messages\/[^/]+\/typing$/)
+    const page = expect.stringMatching(/^GET \/boards\/[^/]+\/threads\/thr_[^/]+\/messages$/)
+    const where = expect.stringMatching(/^GET \/boards\/[^/]+\/sync\/threads\/thr_[^/]+$/)
+    expect(api.requests.slice(asked)).toEqual([told, page, expect.stringMatching(/^GET \/boards\/[^/]+\/actors$/), where])
+    // Said again, as it is while it goes on: who's typing is known by now.
+    const again = api.requests.length
+    expect(await pong.typing(last, 'reading the logs…')).toEqual(['slack:C1:300'])
+    expect(api.requests.slice(again)).toEqual([told, page, where])
   })
 
   it("edits a Slack copy when a label its renderer shows changes, a label taken off included", async () => {
