@@ -126,6 +126,24 @@ describe('the inspector store', () => {
     expect(state.cursor).toBe('3')
   })
 
+  it('keeps a message in its renamed channel when a snapshot from before the rename lands after it', () => {
+    let state = store.applyEvent(start, postedEvent(message(1, { version: 1, channel: 'ada/notes', text: 'note' })))
+    const before = state.messages['1']!
+    state = store.applyEvent(state, {
+      cursor: '2',
+      type: 'channel.renamed',
+      createdAt: '',
+      payload: { from: 'ada/notes', to: 'channels/notes', by: { actor: ME, principal: ME, profile: null } },
+    })
+    state = store.merge(state, [before])
+    expect(state.messages['1']!.channel).toBe('channels/notes')
+    expect(store.channelThreads(state, 'channels/notes').threads).toHaveLength(1)
+    expect(store.channelThreads(state, 'ada/notes').threads).toHaveLength(0)
+    // A newer view from before the rename keeps its word, in the renamed channel.
+    state = store.merge(state, [message(1, { version: 2, channel: 'ada/notes', text: 'edited' })])
+    expect(state.messages['1']).toMatchObject({ channel: 'channels/notes', text: 'edited', version: 2 })
+  })
+
   it('shows your changes at once, until the board confirms them', () => {
     let state = store.merge(start, [message(1)])
     state = store.addOp(state, '1', 'a', { kind: 'react', emoji: '+1', remove: false })
@@ -141,12 +159,52 @@ describe('the inspector store', () => {
     expect(store.shown(state, '1')!.labels).toEqual({})
   })
 
+  it('settles a superseded edit once the board confirms the later one', () => {
+    let state = store.merge(start, [message(1, { version: 1, text: 'original' })])
+    state = store.addOp(state, '1', 'a', { kind: 'edit', text: 'first' })
+    state = store.addOp(state, '1', 'b', { kind: 'edit', text: 'second' })
+    state = store.merge(state, [message(1, { version: 2, text: 'second' })])
+    expect(state.ops['1']).toBeUndefined()
+    expect(store.shown(state, '1')!.text).toBe('second')
+  })
+
+  it('settles a reaction taken back and a label put back once the board confirms the later change', () => {
+    let state = store.merge(start, [message(1, { version: 1, labels: { s: 'on' } })])
+    state = store.addOp(state, '1', 'a', { kind: 'react', emoji: 'eyes', remove: false })
+    state = store.addOp(state, '1', 'b', { kind: 'react', emoji: 'eyes', remove: true })
+    state = store.addOp(state, '1', 'c', { kind: 'label', set: {}, unset: ['s'] })
+    state = store.addOp(state, '1', 'd', { kind: 'label', set: { s: 'on' }, unset: [] })
+    state = store.merge(state, [message(1, { version: 2, reactions: {}, labels: { s: 'on' } })])
+    expect(state.ops['1']).toBeUndefined()
+    expect(store.shown(state, '1')).toMatchObject({ reactions: {}, labels: { s: 'on' } })
+  })
+
+  it('settles an op the view leaves as it was when a later op in its place already holds', () => {
+    let state = store.merge(start, [message(1, { version: 1 })])
+    state = store.addOp(state, '1', 'a', { kind: 'react', emoji: 'eyes', remove: true })
+    state = store.addOp(state, '1', 'b', { kind: 'react', emoji: 'eyes', remove: false })
+    state = store.merge(state, [message(1, { version: 2, reactions: { eyes: [ME] } })])
+    expect(state.ops['1']).toBeUndefined()
+    expect(store.shown(state, '1')!.reactions).toEqual({ eyes: [ME] })
+  })
+
   it('removes a reaction you take back, and tombstones a delete', () => {
     let state = store.merge(start, [message(1, { reactions: { eyes: [ME, 'slack:user:U1'] } })])
     state = store.addOp(state, '1', 'a', { kind: 'react', emoji: 'eyes', remove: true })
     expect(store.shown(state, '1')!.reactions).toEqual({ eyes: ['slack:user:U1'] })
     state = store.addOp(state, '1', 'b', { kind: 'delete' })
     expect(store.shown(state, '1')).toMatchObject({ deleted: true, text: '', reactions: {} })
+  })
+
+  it('clears labels, attachments, and links when a delete shows, as the board does', () => {
+    const rich = message(1, {
+      labels: { s: 'on' },
+      reactions: { eyes: [ME] },
+      attachments: [{ id: 'a1', name: 'a.txt', type: 'text/plain', size: 1 }],
+      links: [{ url: 'https://example.com', message: null, snapshot: null, unavailable: null }],
+      undelivered: { slack: 'nope' },
+    })
+    expect(store.apply(rich, { kind: 'delete' }, ME, '')).toMatchObject({ deleted: true, text: '', reactions: {}, labels: {}, attachments: [], links: [], undelivered: { slack: 'nope' } })
   })
 
   it("keeps how much of each file of a post on its way has left, and nothing for a post that's gone", () => {
@@ -308,6 +366,18 @@ describe('the inspector store', () => {
     const late = store.claimed(store.merge(start, [taken]), mine, claim)
     expect(late.claims['1']).toBeUndefined()
     expect(store.unclaimed(store.claimed(start, mine, claim), '1').claims).toEqual({})
+  })
+
+  it('keeps a claim token out of the page: a view carries only who holds the task and until when', () => {
+    const secret = 'S3NT1NEL_CLAIM_SECRET'
+    const view = message(1, { channel: 'work', task: { ...task(1).task, claim: { actor: ME, until: at(15), token: secret } } as unknown as TaskView })
+    const state = store.merge(start, [view])
+    expect(state.messages['1']!.task!.claim).toEqual({ actor: ME, until: at(15) })
+    expect(Object.keys(state.messages['1']!.task!.claim!)).toEqual(['actor', 'until'])
+    expect(JSON.stringify(state)).not.toContain(secret)
+    const held = store.claimed(start, task(1, claimedBy(ME, at(15)), { version: 2 }), { epoch: 1, token: secret } as unknown as store.Claim)
+    expect(held.claims['1']).toEqual({ epoch: 1 })
+    expect(JSON.stringify(held)).not.toContain(secret)
   })
 
   it('offers what the viewer can do to a task now, and nothing else', () => {

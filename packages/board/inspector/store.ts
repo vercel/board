@@ -76,6 +76,8 @@ export type State = {
   channels: Record<string, ChannelView>
   /** Messages as the board last showed them, by ID. Of two views of one, the higher `version` wins. */
   messages: Record<string, MessageView>
+  /** Channel renames this page saw, each old path to the path it became: a stale view keeps its message in the new channel. */
+  channelRenames?: Record<string, string>
   ops: Record<string, { id: string; op: Op }[]>
   pending: Pending[]
   actors: Record<string, ActorView>
@@ -114,6 +116,7 @@ export const initialState: State = {
   discovery: null,
   channels: {},
   messages: {},
+  channelRenames: {},
   ops: {},
   pending: [],
   actors: {},
@@ -190,7 +193,7 @@ export function apply(message: MessageView, op: Op, me: string, now: string): Me
     case 'edit':
       return { ...message, text: op.text, editedAt: now }
     case 'delete':
-      return { ...message, deleted: true, text: '', reactions: {} }
+      return { ...message, deleted: true, text: '', reactions: {}, labels: {}, attachments: [], links: [] }
     case 'label': {
       const labels = { ...message.labels, ...op.set }
       for (const key of op.unset) delete labels[key]
@@ -216,13 +219,98 @@ export function newest(known: Record<string, MessageView>, views: MessageView[])
 }
 // #endregion
 
+/** A view as it may enter the page: its task's claim carries only who holds it and until when. */
+function cleanView(view: MessageView): MessageView {
+  const claim = view.task?.claim
+  if (!claim || (Object.keys(claim).length === 2 && Object.hasOwn(claim, 'actor') && Object.hasOwn(claim, 'until'))) return view
+  return { ...view, task: { ...view.task!, claim: { actor: claim.actor, until: claim.until } } }
+}
+
+/** The channel `path` became after the renames this page saw. */
+function renameTarget(renames: Record<string, string>, path: string): string {
+  let at = path
+  for (let left = Object.keys(renames).length; left > 0 && Object.hasOwn(renames, at); left--) {
+    const next = renames[at]!
+    if (next === at) break
+    at = next
+  }
+  return at
+}
+
+/** A view in the channel its message is in now, when a rename this page saw moved that message past the view. */
+function placed(state: State, view: MessageView, known: MessageView | undefined): MessageView {
+  if (!known || view.channel === known.channel) return view
+  if (state.channelRenames && renameTarget(state.channelRenames, view.channel) === known.channel) return { ...view, channel: known.channel }
+  // A path that is no channel this page knows, against the channel its message is in, is a view from before a rename.
+  if (known.version === view.version && Object.hasOwn(state.channels, known.channel) && !Object.hasOwn(state.channels, view.channel)) return { ...view, channel: known.channel }
+  return view
+}
+
+/**
+ * The pending ops that still stand after `view`: an op a later one in the same place confirmed is
+ * settled with it, so a view that skips an intermediate answer never leaves an earlier change applied over it.
+ */
+function settleOps(waiting: { id: string; op: Op }[], view: MessageView, me: string): { id: string; op: Op }[] {
+  if (view.deleted) return []
+  // The last op the view confirms of each change: an edit, a reaction per emoji, a label per key.
+  const last = new Map<string, number>()
+  const lastLabel = new Map<string, number>()
+  const mark = (seen: Map<string, number>, key: string, i: number) => {
+    if (i > (seen.get(key) ?? -1)) seen.set(key, i)
+  }
+  for (let i = 0; i < waiting.length; i++) {
+    const { op } = waiting[i]!
+    if (op.kind === 'edit') {
+      if (view.text === op.text) mark(last, 'edit', i)
+    } else if (op.kind === 'react') {
+      const emoji = canonicalEmoji(op.emoji)
+      if ((view.reactions[emoji] ?? []).includes(me) !== op.remove) mark(last, `react:${emoji}`, i)
+    } else if (op.kind === 'label') {
+      for (const key of new Set([...Object.keys(op.set), ...op.unset])) {
+        const expected = op.unset.includes(key) ? !(key in view.labels) : view.labels[key] === op.set[key]
+        if (expected) mark(lastLabel, key, i)
+      }
+    }
+  }
+  const settled = (seen: Map<string, number>, key: string, i: number) => (seen.get(key) ?? -1) >= i
+  let out: typeof waiting | null = null
+  for (let i = 0; i < waiting.length; i++) {
+    const entry = waiting[i]!
+    const { op } = entry
+    if (op.kind === 'edit') {
+      if (settled(last, 'edit', i)) out ??= waiting.slice(0, i)
+      else out?.push(entry)
+    } else if (op.kind === 'react') {
+      if (settled(last, `react:${canonicalEmoji(op.emoji)}`, i)) out ??= waiting.slice(0, i)
+      else out?.push(entry)
+    } else if (op.kind === 'label') {
+      const set: Record<string, string> = {}
+      const unset: string[] = []
+      for (const [key, value] of Object.entries(op.set)) if (!op.unset.includes(key) && !settled(lastLabel, key, i)) set[key] = value
+      for (const key of op.unset) if (!settled(lastLabel, key, i)) unset.push(key)
+      if (Object.keys(set).length === 0 && unset.length === 0) out ??= waiting.slice(0, i)
+      else if (Object.keys(set).length === Object.keys(op.set).length && unset.length === op.unset.length) out?.push(entry)
+      else {
+        out ??= waiting.slice(0, i)
+        out.push({ id: entry.id, op: { kind: 'label', set, unset } })
+      }
+    } else {
+      // A delete stands until the board shows the message deleted.
+      out?.push(entry)
+    }
+  }
+  return out ?? waiting
+}
+
 /** Takes in message views, the newer of each, with what a newer view settles: your changes it confirms, and a claim it ends. */
 export function merge(state: State, views: MessageView[]): State {
-  const messages = newest(state.messages, views)
+  const incoming = views.map((view) => placed(state, cleanView(view), state.messages[view.id]))
+  const messages = newest(state.messages, incoming)
   if (messages === state.messages) return state
   let ops = state.ops
   let claims = state.claims
-  for (const view of views) {
+  const me = state.me?.actor
+  for (const view of incoming) {
     // An older view changed nothing.
     if (messages[view.id] !== view) continue
     // A claim is over once the board shows the task released, settled, held, or claimed again.
@@ -232,9 +320,9 @@ export function merge(state: State, views: MessageView[]): State {
       delete claims[view.id]
     }
     const waiting = ops[view.id]
-    if (waiting && state.me) {
-      const left = waiting.filter(({ op }) => !confirms(view, op, state.me!.actor))
-      if (left.length !== waiting.length) {
+    if (waiting && me) {
+      const left = settleOps(waiting, view, me)
+      if (left !== waiting) {
         ops = { ...ops }
         if (left.length > 0) ops[view.id] = left
         else delete ops[view.id]
@@ -352,7 +440,9 @@ function renamed(state: State, from: string, to: string): State {
     delete listings[from]
   }
   const messages = Object.fromEntries(Object.entries(state.messages).map(([id, message]) => [id, message.channel === from ? { ...message, channel: to } : message]))
-  return { ...state, channels, listings, messages }
+  const renames = state.channelRenames ?? {}
+  const channelRenames = from === to ? renames : { ...renames, [from]: to }
+  return { ...state, channels, listings, messages, channelRenames }
 }
 
 /** Folds one live event in: the message it concerns, channel counts, listed threads, and actor details. */
@@ -765,7 +855,7 @@ export function profilesOf(state: State, principal: string): string[] {
 
 /** Takes in a claim this tab made: the task as the claim left it, and what its writes carry. */
 export function claimed(state: State, view: MessageView, claim: Claim): State {
-  const next = merge({ ...state, claims: { ...state.claims, [view.id]: claim } }, [view])
+  const next = merge({ ...state, claims: { ...state.claims, [view.id]: { epoch: claim.epoch } } }, [view])
   // The feed can be ahead of the claim's answer: a task that has moved on since isn't held.
   const now = next.messages[view.id]?.task
   return now?.state === 'claimed' && now.epoch === claim.epoch ? next : unclaimed(next, view.id)
