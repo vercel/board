@@ -378,3 +378,21 @@ it("reads a team's issues by its key, and one issue with its comments, oldest fi
   await expect(provider.read('https://linear.app/acme/project/missing-0123456789ab', { limit: 50, after: null })).rejects.toMatchObject({ code: 'channel_not_found' })
   await expect(provider.read('#general', { limit: 50, after: null })).rejects.toMatchObject({ code: 'invalid_target' })
 })
+
+it('GATE: a comment on an issue the board opened is not posted back to Linear', async () => {
+  const adapter = createLinearAdapter({ apiKey: 'lin_api_test', webhookSecret: secret, userName: 'board' }) as unknown as Adapter
+  const posted: unknown[] = []
+  adapter.postMessage = (async (threadId: string, message: unknown) => { posted.push({ threadId, message }); return { id: `echo-${posted.length}`, threadId, raw: {} } }) as never
+  const team = testBoard({ sync: { linear: linear({ adapter }, teams({ ENG: 'dev' })) } })
+  const julian = caller(team.fetch, await personToken())
+  const made = await julian('POST', '/messages', { channel: 'dev', text: 'Ship it' })
+  const id = made.body.message?.id ?? made.body.id
+  await vi.waitFor(() => expect(calls.some((c) => /issueCreate\(/.test(c.query))).toBe(true))
+  await new Promise((r) => setTimeout(r, 200))
+  const body = JSON.stringify({ organizationId: 'org-1', webhookId: 'hook-1', webhookTimestamp: Date.now(), type: 'Comment', action: 'create', url: `${issue.url}#comment-1`, data: comment('comment-1', 'typed in Linear', { issueId: OPENED, issue: { id: OPENED, title: 'Ship it' } }) })
+  const response = await team.fetch(new Request(`${BOARD_URL}/webhooks/linear`, { method: 'POST', body, headers: { 'content-type': 'application/json', 'linear-delivery': 'd-1', 'linear-signature': createHmac('sha256', secret).update(body).digest('hex') } }))
+  expect(response.status).toBe(200)
+  await vi.waitFor(async () => expect((await julian('GET', `/messages/${id}`)).body.replies).toHaveLength(1))
+  await new Promise((r) => setTimeout(r, 500))
+  expect(posted).toEqual([])
+})
