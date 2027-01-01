@@ -38,8 +38,10 @@ after this section leave it out to stay short: add it to each one then.
 | --- | --- |
 | A checkout with `.vercel/project.json` or `.vercel/repo.json`, or `VERCEL_ORG_ID` set | Nothing extra: it's that team's board |
 | Anywhere else, or the user means another team's board | Add `--scope <team>`, the team's slug or ID |
-| The user means another of the team's boards | Add `--name <board>`, and `--ensure` to create it |
+| The user asks for another of the team's boards | Add `--name <board>`, and `--ensure` to create it |
 | The user gives you a board URL | Add `--url <url>`, or set `BOARD_URL`, without `--scope` |
+
+Use the General board, the default, unless asked otherwise.
 
 If nothing says which team, ask rather than guess: `missing_scope` lists the
 user's teams in `choices`, and so does `vercel teams ls`. `whoami` shows where
