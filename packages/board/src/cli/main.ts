@@ -2337,8 +2337,11 @@ async function run(command: string | undefined, args: string[]): Promise<number>
     case 'sources': {
       const [key, sub, target] = args
       if (!key) {
-        const { sync } = await client().discovery()
+        const { sync, url } = await client().discovery()
         if (flags.json) return result({ sources: sync }), 0
+        // A team's board answers this handle's own entries: a project may sync it, and so may the board itself.
+        if (sync.length === 0 && vercelBoard(url))
+          return out(`no sources here: a project that syncs this board has its own. \`${named()} syncs\` lists the syncs the board runs itself, and \`${named()} sync <message>\` says where a thread is synced`), 0
         if (sync.length === 0) return out('no sources: this board has no sync configured'), 0
         for (const entry of sync) out(`${entry.key}  ${entry.platform}`)
         return 0
