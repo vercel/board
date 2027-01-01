@@ -645,15 +645,24 @@ function build(options: A2Options, binding: BoardBinding) {
       const { principal, actor } = (await identityOf(caller))
       const { state: actors } = await session.state(actorsReducer)
       const { filter, through } = await readable(toMessageFilter(query, { me: { id: actor.id, handle: actor.handle }, actors, access: principal.access }), principal.access)
+      const limit = query.limit ?? 50
       const { threads, position, older } = await reads.threads(filter, {
         ...(query.after !== undefined ? { after: cursorAt(query.after) } : {}),
         ...(query.before !== undefined ? { before: olderAt(query.before) } : {}),
-        limit: query.limit ?? 50,
+        limit,
       })
       const reader = await reads.reader(principal.access, threads.flatMap((t) => (t.last ? [t.root, t.last] : [t.root])))
+      const last = threads.at(-1)
+      // Forward paging after a cursor continues from the last thread returned, so threads between it and the
+      // log snapshot are not skipped. A full page says `more` to an in-process caller; over HTTP the page
+      // carries the same cursor and leaves `more` out, because an older CLI peeks one thread past its limit
+      // and slices the page itself, taking `more`'s cursor as if it ended the page it shows.
+      const cut = query.after !== undefined && threads.length === limit
+      const cursor = Math.min(cut && last ? (last.last?.id ?? last.root.id) : position, through)
       return {
         threads: threads.map((t) => ({ message: view(t.root, actors, reader), replies: t.replies, last: t.last && view(t.last, actors, reader) })),
-        cursor: ref(Math.min(position, through)),
+        cursor: ref(cursor),
+        ...(cut && !fromRequest(caller) ? { more: true as const } : {}),
         ...(older !== undefined ? { older: older && olderRef(older) } : {}),
       }
     },
