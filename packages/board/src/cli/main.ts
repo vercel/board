@@ -363,7 +363,7 @@ function renamedOption(name: string, word: string | undefined, argv: string[]): 
   return usage(`--${name} is --file now.`, { reason: 'unknown_option', next: [{ instruction: 'Run it with --file', argv: [...cli(), ...again] }] })
 }
 
-/** An option other CLIs have for what `word` takes another way: a commit's `-m`, `--board`, `--set`. */
+/** An option other CLIs have for what `word` takes another way: a commit's `-m`, `--board`, `--set`, `-o`. */
 function usualOption(option: string, word: string | undefined): Failed | undefined {
   const unknown = (instead: string, next: Recovery) =>
     usage(`Unknown option ${option} for ${named()} ${word}. ${instead}`, { reason: 'unknown_option', next: [next, { instruction: 'See all options', argv: [...cli(), word!, '--help'] }] })
@@ -371,6 +371,7 @@ function usualOption(option: string, word: string | undefined): Failed | undefin
     const to = word === 'reply' || word === 'edit' ? '<ID>' : '<CHANNEL>'
     return unknown('Its text is an argument, in quotes.', { instruction: 'Pass the text after what it goes to', argv: [...cli(), word, to, '<TEXT>'] })
   }
+  if (['-o', '--out', '--output'].includes(option) && word === 'download') return unknown('Where to save it is an argument.', { instruction: 'Pass the path after the ID', argv: [...cli(), 'download', '<ID>', '<PATH>'] })
   if (option === '--set' && word === 'label') return unknown('Its labels are arguments.', { instruction: 'Pass each as key=value', argv: [...cli(), 'label', '<ID>', '<KEY=VALUE>'] })
   if (option === '--board' && word !== undefined && optionsOf(word).includes('name')) return unknown('Did you mean --name?', { instruction: "Name one of the team's boards with --name, or a board's URL with --url" })
   return undefined
@@ -2180,6 +2181,10 @@ async function run(command: string | undefined, args: string[]): Promise<number>
 
     case 'label': {
       const id = messageId(args[0])
+      // `kubectl label`'s way to remove one.
+      const removed = args.slice(1).find((arg) => /^[^=]+-$/.test(arg))?.slice(0, -1)
+      if (removed !== undefined)
+        throw usage(`Labels look like key=value, and ${removed}- isn't one.`, { next: [{ instruction: `To remove the label ${removed}`, argv: [...cli(), 'label', args[0]!, '--unset', removed] }] })
       const set = labelPairs(args.slice(1), undefined, '{value} has no value. To remove the label, --unset {key}.')
       const unset = flags.unset ?? []
       if (Object.keys(set).length === 0 && unset.length === 0)
@@ -3489,6 +3494,8 @@ const OTHER_NAMES: Record<string, OtherName> = {
   upload: { instruction: 'Attach a file to a post', argv: ['post', '<TARGET>', '<TEXT>', '--attach', '<FILE>'] },
   claim: { instruction: 'Hold a task with tasks claim', argv: ['tasks', 'claim', '<ID>'] },
   assign: { instruction: "Keep a task for one of its owner's profiles", argv: ['tasks', 'assign', '<ID>', '<PROFILE>'] },
+  attachment: { instruction: "Save an attachment, by the ID its thread's read shows", argv: ['download', '<ID>', '<PATH>'] },
+  attachments: { instruction: "Save an attachment, by the ID its thread's read shows", argv: ['download', '<ID>', '<PATH>'] },
   tag: { instruction: 'Set labels on a message', argv: ['label', '<ID>', '<KEY=VALUE>'] },
   labels: { instruction: 'Set labels on a message', argv: ['label', '<ID>', '<KEY=VALUE>'] },
   mentions: {

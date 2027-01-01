@@ -1306,6 +1306,25 @@ describe('cli', () => {
     expect(await vb(['read', 'dev', '--board', 'design'])).toMatchObject({ code: 2, stderr: expect.stringContaining('error: Unknown option --board for vb read. Did you mean --name?\n') })
   }, 30_000)
 
+  it('says how to save an attachment, for attachments and for download -o', async () => {
+    const save = ['vb', 'download', '<ID>', '<PATH>']
+    for (const argv of [['attachment', 'Yt2mR8vQ1x0pLk3sF7dA9w'], ['attachments', '12'], ...['-o', '--out', '--output'].map((option) => ['download', 'Yt2mR8vQ1x0pLk3sF7dA9w', option, 'run.log'])]) {
+      const refused = await vb([...argv, '--json'])
+      expect(refused, argv.join(' ')).toMatchObject({ code: 2, stdout: '' })
+      expect(failure(refused).next![0]!.argv, argv.join(' ')).toEqual(save)
+    }
+  }, 30_000)
+
+  it('says how to remove a label, for one that ends in -', async () => {
+    const { id } = JSON.parse((await vb(['post', 'label-removal', 'on it', '--label', 'hold=ci', '--json'])).stdout).message
+    const refused = await vb(['label', id, 'hold-', '--json'])
+    expect(refused).toMatchObject({ code: 2, stdout: '' })
+    expect((await vb(failure(refused).next![0]!.argv!.slice(1))).code).toBe(0)
+    expect(JSON.parse((await vb(['read', id, '--json'])).stdout).message.labels).toEqual({})
+    // A value may end in - too: that sets it.
+    expect((await vb(['label', id, 'hold=ci-'])).code).toBe(0)
+  }, 30_000)
+
   it('says how to read a thread or a channel without --channel', async () => {
     const { id } = JSON.parse((await vb(['post', 'read-channel', 'on it', '--json'])).stdout).message
     const suggested = async (...args: string[]) => {
