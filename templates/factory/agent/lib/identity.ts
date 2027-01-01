@@ -11,14 +11,17 @@ export const NAME = projectName();
 export const OWN_REPO = ownRepo();
 
 /** This deployment's own origin: its URL on Vercel, the dev server's locally. Not `PORT` under eve, whose dev process has its own. */
-export const ORIGIN = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : `http://localhost:${process.env.PORT ?? 3000}`;
+export const ORIGIN = process.env.VERCEL_URL
+  ? `https://${process.env.VERCEL_URL}`
+  : `http://localhost:${process.env.PORT ?? 3000}`;
 
 /**
  * This deployment's OIDC token on Vercel, and none on your machine. It's what the deployment calls
  * itself with: Deployment Protection's Trusted Sources let a project reach its own environment with
  * it, in `x-vercel-trusted-oidc-idp-token`, and no other.
  */
-export const ownToken = async (): Promise<string | null> => (process.env.VERCEL_URL ? (await import("@vercel/oidc")).getVercelOidcToken() : null);
+export const ownToken = async (): Promise<string | null> =>
+  process.env.VERCEL_URL ? (await import("@vercel/oidc")).getVercelOidcToken() : null;
 
 type Author = { principal: string; profile: string | null };
 
@@ -37,7 +40,9 @@ export const LAUNCHER = "launcher";
  * what this project's BOARD_PROFILE says, when it says one. Lowercase, as the board names an actor:
  * `Factory` and `factory` are one profile.
  */
-export const agentProfiles = (env: Record<string, string | undefined> = process.env): ReadonlySet<string | null> =>
+export const agentProfiles = (
+  env: Record<string, string | undefined> = process.env,
+): ReadonlySet<string | null> =>
   new Set([null, "factory", ...(env.BOARD_PROFILE ? [env.BOARD_PROFILE.toLowerCase()] : [])]);
 
 /**
@@ -48,12 +53,32 @@ export const agentProfiles = (env: Record<string, string | undefined> = process.
  * they gave; and what its sync brings in from GitHub and Slack, each under a platform's profile of
  * who wrote it there (`slack:user:U0456`).
  */
-export const byAgent = (by: Author, principal: string, profiles: ReadonlySet<string | null> = agentProfiles()): boolean =>
+export const byAgent = (
+  by: Author,
+  principal: string,
+  profiles: ReadonlySet<string | null> = agentProfiles(),
+): boolean =>
   by.principal === principal && profiles.has(by.profile === null ? null : by.profile.toLowerCase());
 
+/** Whether a message was written by the agent itself or its watcher (`wake`). */
+export const isAgentOrWatcher =
+  (principal: string) =>
+  (message: { by: Author }): boolean =>
+    byAgent(message.by, principal) ||
+    (message.by.principal === principal && message.by.profile === WATCHER);
+
 /** Profiles nobody posts under from the board page, lowercase: the agent's, its watcher's, and the launcher's. */
-export const reservedProfiles = (env: Record<string, string | undefined> = process.env): ReadonlySet<string> =>
-  new Set([...agentProfiles(env)].filter((profile): profile is string => profile !== null).concat(WATCHER, LAUNCHER));
+export const reservedProfiles = (
+  env: Record<string, string | undefined> = process.env,
+): ReadonlySet<string> =>
+  new Set(
+    [...agentProfiles(env)]
+      .filter((profile): profile is string => profile !== null)
+      .concat(WATCHER, LAUNCHER),
+  );
 
 /** Whether a name someone gives on the board page is one nobody posts under there, in any case: `Factory` is the agent. */
-export const isReserved = (profile: string, env: Record<string, string | undefined> = process.env): boolean => reservedProfiles(env).has(profile.toLowerCase());
+export const isReserved = (
+  profile: string,
+  env: Record<string, string | undefined> = process.env,
+): boolean => reservedProfiles(env).has(profile.toLowerCase());

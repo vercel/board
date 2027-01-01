@@ -16,7 +16,13 @@ export type Overview = {
    * the agent answered, and how long a thread waited for its first answer, as the median. `more`
    * says the board had more than one read brings, so the week may hold more than this counts.
    */
-  week: { threads: number; messages: number; answered: number; firstReplyMs: number | null; more: boolean };
+  week: {
+    threads: number;
+    messages: number;
+    answered: number;
+    firstReplyMs: number | null;
+    more: boolean;
+  };
   /** When the agent last wrote, in what was read. */
   lastReplyAt: string | null;
   /** The pull requests the factory itself opened in its repos, or null when GitHub didn't say. */
@@ -29,7 +35,9 @@ const median = (values: number[]): number | null => {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[middle]! : Math.round((sorted[middle - 1]! + sorted[middle]!) / 2);
+  return sorted.length % 2
+    ? sorted[middle]!
+    : Math.round((sorted[middle - 1]! + sorted[middle]!) / 2);
 };
 
 /**
@@ -37,7 +45,13 @@ const median = (values: number[]): number | null => {
  * the factory's own pull requests as GitHub counts them; `principal`, who this deployment is on
  * the board, which tells the agent's messages from the rest.
  */
-export function overview(recent: MessageView[], pulls: Pulls | null, principal: string, now: Date, limit: number): Overview {
+export function overview(
+  recent: MessageView[],
+  pulls: Pulls | null,
+  principal: string,
+  now: Date,
+  limit: number,
+): Overview {
   const at = (message: MessageView) => Date.parse(message.createdAt);
   const agent = (message: MessageView) => byAgent(message.by, principal);
   const threads = new Map<string, MessageView[]>();
@@ -46,11 +60,14 @@ export function overview(recent: MessageView[], pulls: Pulls | null, principal: 
     threads.set(thread, [...(threads.get(thread) ?? []), message]);
   }
   const since = now.getTime() - WEEK_MS;
-  const week = [...threads.values()].filter((messages) => messages.some((message) => at(message) >= since));
+  const week = [...threads.values()].filter((messages) =>
+    messages.some((message) => at(message) >= since),
+  );
   // A thread's wait: from the first message that isn't the agent's to the agent's first one after it.
   const waits = week.flatMap((messages) => {
     const asked = messages.find((message) => !agent(message));
-    const answered = asked && messages.find((message) => agent(message) && at(message) >= at(asked));
+    const answered =
+      asked && messages.find((message) => agent(message) && at(message) >= at(asked));
     return asked && answered ? [at(answered) - at(asked)] : [];
   });
   const replies = recent.filter(agent).map(at);

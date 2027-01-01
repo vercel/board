@@ -21,7 +21,10 @@ test("starting it opens one thread where the factory changes itself, written by 
   const page = pageBoard(team);
   const root = await startFirstTask(page, "project-factory/rsi");
   const { messages } = await team.channel("project-factory/rsi").messages();
-  assert.deepEqual(messages.map((message) => [message.id, message.channel, message.re]), [[root.id, "project-factory/rsi", null]]);
+  assert.deepEqual(
+    messages.map((message) => [message.id, message.channel, message.re]),
+    [[root.id, "project-factory/rsi", null]],
+  );
   // It says what to do, so the agent that reads it needs nothing else.
   assert.match(messages[0]!.text, /README/);
   // Whoever reads the thread sees the page asked, not the agent asking itself: the board's own
@@ -46,22 +49,31 @@ test("a team's factories share a board, and each starts its own first task there
   const a = await startFirstTask(team, "project-web/rsi");
   const b = await startFirstTask(team, "project-api/rsi");
   assert.notEqual(a.id, b.id);
-  assert.deepEqual((await team.channel("project-api/rsi").messages()).messages.map((message) => message.id), [b.id]);
+  assert.deepEqual(
+    (await team.channel("project-api/rsi").messages()).messages.map((message) => message.id),
+    [b.id],
+  );
 });
 
 test("the page's handle opens threads where the factory changes itself, and writes nowhere else", async () => {
   const team = board({ backend: local({ memory: true }) });
   const page = pageBoard(team);
   const elsewhere = await team.post("project-factory/web", "a thread about a repo");
-  await assert.rejects(page.post("project-factory/web", "onboard something"), { code: "forbidden" });
+  await assert.rejects(page.post("project-factory/web", "onboard something"), {
+    code: "forbidden",
+  });
   await assert.rejects(page.post("project-factory", "hello"), { code: "forbidden" });
   await assert.rejects(page.post("another-team", "hello"), { code: "forbidden" });
   // A thread it can't read isn't there for it at all.
   await assert.rejects(page.reply(elsewhere.id, "and this"));
   await assert.rejects(page.react(elsewhere.id, "eyes"));
   const { messages } = await team.channel("project-factory/web").messages();
-  assert.deepEqual(messages.map((message) => [message.text, Object.keys(message.reactions ?? {})]), [["a thread about a repo", []]]);
-  for (const channel of ["project-factory", "another-team"]) assert.deepEqual((await team.channel(channel).messages()).messages, [], channel);
+  assert.deepEqual(
+    messages.map((message) => [message.text, Object.keys(message.reactions ?? {})]),
+    [["a thread about a repo", []]],
+  );
+  for (const channel of ["project-factory", "another-team"])
+    assert.deepEqual((await team.channel(channel).messages()).messages, [], channel);
 });
 
 test("the first task is on offer while the README is the template's and nothing started it, and gone once the README is the team's", async () => {

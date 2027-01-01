@@ -7,7 +7,9 @@ import { threadFrom, threadOf } from "../agent/lib/board.ts";
 
 const session = (context: unknown) => {
   const thread = threadFrom(context);
-  return { auth: { current: thread ? { attributes: { boardThread: thread } } : null, initiator: null } };
+  return {
+    auth: { current: thread ? { attributes: { boardThread: thread } } : null, initiator: null },
+  };
 };
 
 test("the thread a wake-up names is the session's", () => {
@@ -21,5 +23,8 @@ test("a wake-up that names no thread leaves the session without one", () => {
 });
 
 test("a session keeps the thread of whoever started it, when a later message carries none", () => {
-  assert.equal(threadOf({ auth: { current: null, initiator: { attributes: { boardThread: "12" } } } }), "12");
+  assert.equal(
+    threadOf({ auth: { current: null, initiator: { attributes: { boardThread: "12" } } } }),
+    "12",
+  );
 });

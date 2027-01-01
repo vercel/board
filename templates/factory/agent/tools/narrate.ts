@@ -22,13 +22,24 @@ export default defineTool({
     if (!sandbox) throw new Error("narrate needs the sandbox the recording runs in");
     let voice = "";
     try {
-      const { audio } = await generateSpeech({ model: gateway.speechModel(VOICE_MODEL), text: line, voice: VOICE, outputFormat: "mp3", abortSignal: ctx.abortSignal });
+      const { audio } = await generateSpeech({
+        model: gateway.speechModel(VOICE_MODEL),
+        text: line,
+        voice: VOICE,
+        outputFormat: "mp3",
+        abortSignal: ctx.abortSignal,
+      });
       await sandbox.writeBinaryFile({ path: CLIP, content: audio.uint8Array });
       voice = ` --voice ${CLIP}`;
     } catch (error) {
-      console.warn("[factory] couldn't make the narration's voice, so this line is captioned only:", error);
+      console.warn(
+        "[factory] couldn't make the narration's voice, so this line is captioned only:",
+        error,
+      );
     }
-    const step = await sandbox.run({ command: `"$HOME/.agents/skills/ui-demo/scripts/ui-demo" step ${quoted(line)}${voice}` });
+    const step = await sandbox.run({
+      command: `"$HOME/.agents/skills/ui-demo/scripts/ui-demo" step ${quoted(line)}${voice}`,
+    });
     if (step.exitCode !== 0) return `not narrated: ${(step.stderr || step.stdout).trim()}`;
     return voice ? "said and captioned" : "captioned only: the voice couldn't be made";
   },

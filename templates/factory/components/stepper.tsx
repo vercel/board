@@ -12,7 +12,9 @@ function TaskItem({ task }: { task: Task }): ReactNode {
     <li className="task" data-done={task.done ? "" : undefined}>
       {task.done ? <Check {...icon} aria-label="Done" /> : <Circle {...icon} aria-label="To do" />}
       <div>
-        <p>{task.label.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</p>
+        <p>
+          {task.label.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}
+        </p>
         {task.hint || task.link ? (
           <p className="hint">
             {task.hint}
@@ -56,7 +58,9 @@ export function Stepper({ steps }: { steps: Step[] }): ReactNode {
         const done = isDone(step);
         return (
           <li key={step.id} className="step" data-done={done ? "" : undefined}>
-            <span className="marker">{done ? <Check size={14} strokeWidth={2.5} aria-hidden /> : <span>{i + 1}</span>}</span>
+            <span className="marker">
+              {done ? <Check size={14} strokeWidth={2.5} aria-hidden /> : <span>{i + 1}</span>}
+            </span>
             <div className="step-body">
               <div className="step-head">
                 <h2>{step.title}</h2>

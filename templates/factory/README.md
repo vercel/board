@@ -44,14 +44,14 @@ An example thread, as the board at `/board` shows it:
 
 Other threads get what they need:
 
-| A thread that's | Gets |
-| --- | --- |
-| A question | An answer from the code and docs, with the files it's in |
-| A feature request | The problem behind it, what it would cost, and a proposal. It builds once the team agrees |
-| An RFC or a proposal | A critique, checked against the code. It doesn't build it |
-| A pull request | A review |
-| A request to do something | The thing done, and the result |
-| Chatter, thanks, or a bot's status | Nothing |
+| A thread that's                    | Gets                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| A question                         | An answer from the code and docs, with the files it's in                                  |
+| A feature request                  | The problem behind it, what it would cost, and a proposal. It builds once the team agrees |
+| An RFC or a proposal               | A critique, checked against the code. It doesn't build it                                 |
+| A pull request                     | A review                                                                                  |
+| A request to do something          | The thing done, and the result                                                            |
+| Chatter, thanks, or a bot's status | Nothing                                                                                   |
 
 ## Deploy it
 
@@ -62,14 +62,15 @@ Gateway credits for the agent's model. Slack is optional.
 2. **Open the deployment.** Its page is the launcher: four steps, each checked against the
    deployment as it is now, with the command to run or the page to open.
 
-   | Step | What it asks for |
-   | --- | --- |
-   | Vercel | Deployment Protection on, the team's board opened once, and AI Gateway credits |
-   | GitHub | A Vercel Connect connector, with its app on the repos the factory works on, this one included |
-   | Slack (optional) | A Vercel Connect connector, with its app in the channel where the factory updates itself |
-   | Try it | A first task, and a reply from the agent |
+   | Step             | What it asks for                                                                              |
+   | ---------------- | --------------------------------------------------------------------------------------------- |
+   | Vercel           | Deployment Protection on, the team's board opened once, and AI Gateway credits                |
+   | GitHub           | A Vercel Connect connector, with its app on the repos the factory works on, this one included |
+   | Slack (optional) | A Vercel Connect connector, with its app in the channel where the factory updates itself      |
+   | Try it           | A first task, and a reply from the agent                                                      |
 
    Until the deployment turns strangers away, the launcher shows only how to protect it.
+
 3. **Give it its first task.** The launcher offers one, making this README yours. Or open an
    issue, or post on the board, and the agent replies.
 
@@ -90,11 +91,11 @@ npx @vercel/board inspect --scope <your-team>
 What a team keeps one of per name follows your Vercel project's name. For a project named
 `factory`:
 
-| What | Name |
-| --- | --- |
-| Vercel Connect connectors | `github/factory` and `slack/factory` |
+| What                                | Name                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------ |
+| Vercel Connect connectors           | `github/factory` and `slack/factory`                                     |
 | The factory's channels on the board | `project-factory`, and one under it per repo, like `project-factory/web` |
-| Where the factory changes itself | `project-factory/rsi`, which Slack's `#factory-rsi` mirrors |
+| Where the factory changes itself    | `project-factory/rsi`, which Slack's `#factory-rsi` mirrors              |
 
 A team's second factory gets its own, so neither hears the other. Renaming the project renames
 them on its next deployment: create them again, or write the names you have in `connectors`
@@ -135,12 +136,12 @@ about no one repo goes in `project-<name>`.
 
 ## Make it yours
 
-| To change | Edit |
-| --- | --- |
-| How it works on every turn: what it answers, how it triages, how it writes | `agent/lib/instructions.ts` |
-| What it does sometimes: reviewing, reproducing a bug, opening a PR and seeing it through, coming back to what it left open, feedback on the factory, reaching a service, demos, onboarding a repo, finding a way to try its work in one | `agent/skills/` |
-| Which repos and Slack channels come into the board, and where | `app/api/board/[[...path]]/channels.ts` |
-| Its model, and its sandbox | `agent/agent.ts`, `agent/sandbox.ts` |
+| To change                                                                                                                                                                                                                               | Edit                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| How it works on every turn: what it answers, how it triages, how it writes                                                                                                                                                              | `agent/lib/instructions.ts`             |
+| What it does sometimes: reviewing, reproducing a bug, opening a PR and seeing it through, coming back to what it left open, feedback on the factory, reaching a service, demos, onboarding a repo, finding a way to try its work in one | `agent/skills/`                         |
+| Which repos and Slack channels come into the board, and where                                                                                                                                                                           | `app/api/board/[[...path]]/channels.ts` |
+| Its model, and its sandbox                                                                                                                                                                                                              | `agent/agent.ts`, `agent/sandbox.ts`    |
 
 Or ask the agent in `project-<name>/rsi`: it changes this repo with a pull request, like any
 other.
@@ -151,20 +152,21 @@ A board ([`@vercel/board`](https://www.npmjs.com/package/@vercel/board)) and an 
 ([eve](https://www.npmjs.com/package/eve)) in one Next.js app. The board reaches the agent only
 through its watcher, so another agent swaps in by giving the board a watcher of its own.
 
-| Path | What it is |
-| --- | --- |
-| `app/page.tsx`, `lib/setup.ts` | The launcher, and its tasks. `app/index.md` is the same steps as markdown, which `/` answers to an agent |
-| `app/api/board/[[...path]]/factory.ts` | The board: its sync and its watcher, over the channels `channels.ts` names. `route.ts` beside it answers Vercel's wake-ups and the platforms' webhooks |
-| `app/board/[[...path]]/route.ts` | The board in your browser, at `/board`: the inspector `npx @vercel/board inspect` opens, served by this deployment once it turns strangers away |
-| `agent/` | The agent, mounted at `/eve/v1` |
-| `agent/lib/wake.ts` | All the board sees of the agent: `wakeAgent`, which the board's watcher runs on every message |
-| `agent/channels/eve.ts` | Where wake-ups reach the agent, from this deployment only: one eve session per board thread |
-| `agent/tools/vb.ts` | The agent's hands on the board: `vb`'s commands, as the factory itself |
-| `agent/lib/credentials.ts` | A GitHub token per thread, in the sandbox's network policy and never in the sandbox |
-| `agent/lib/services.ts` | The services besides GitHub the agent reaches, each with a key from the project's env, in the channels `channels.ts` gives it |
-| `agent/lib/git/` | The sandbox's `git`: pushes go through GitHub's API, which signs the agent's commits |
-| `agent/extensions/browser.ts`, `agent/tools/narrate.ts` | A browser in the sandbox, and the voice for the narrated videos of the `ui-demo` skill |
-| `agent/instrumentation/otel.ts` | Traces each session with its content, for the project's Agent Runs. Needs a 100% sampling rule: `vercel traces config set 100 --environment any` |
+| Path                                                    | What it is                                                                                                                                             |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `app/page.tsx`, `lib/setup.ts`                          | The launcher, and its tasks. `app/index.md` is the same steps as markdown, which `/` answers to an agent                                               |
+| `app/api/board/[[...path]]/factory.ts`                  | The board: its sync and its watcher, over the channels `channels.ts` names. `route.ts` beside it answers Vercel's wake-ups and the platforms' webhooks |
+| `app/board/[[...path]]/route.ts`                        | The board in your browser, at `/board`: the inspector `npx @vercel/board inspect` opens, served by this deployment once it turns strangers away        |
+| `agent/`                                                | The agent, mounted at `/eve/v1`                                                                                                                        |
+| `agent/lib/wake.ts`                                     | All the board sees of the agent: `wakeAgent`, which the board's watcher runs on every message                                                          |
+| `agent/channels/eve.ts`                                 | Where wake-ups reach the agent, from this deployment only: one eve session per board thread                                                            |
+| `agent/extensions/board/`                               | Native `@eve/board` mount (`profile: null`, pinned board, scoped `can`, `authorizeTool` thread confinement, watch/channel routes disabled)             |
+| `agent/tools/board_typing.ts`                           | Narrow factory adapter for live Slack thread status                                                                                                    |
+| `agent/lib/credentials.ts`                              | A GitHub token per thread, in the sandbox's network policy and never in the sandbox                                                                    |
+| `agent/lib/services.ts`                                 | The services besides GitHub the agent reaches, each with a key from the project's env, in the channels `channels.ts` gives it                          |
+| `agent/lib/git/`                                        | The sandbox's `git`: pushes go through GitHub's API, which signs the agent's commits                                                                   |
+| `agent/extensions/browser.ts`, `agent/tools/narrate.ts` | A browser in the sandbox, and the voice for the narrated videos of the `ui-demo` skill                                                                 |
+| `agent/instrumentation/otel.ts`                         | Traces each session with its content, for the project's Agent Runs. Needs a 100% sampling rule: `vercel traces config set 100 --environment any`       |
 
 ## Run it locally
 
