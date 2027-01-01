@@ -23,7 +23,8 @@ name them give:
 | Caller | On a new board |
 | --- | --- |
 | A person: your `vercel login`, or `vb serve`'s local user | everything, from g1 |
-| A project's deployments on the board's team, the board's own previews included | read, post, react, label, and [sync](../04-reference/03-http.md#what-sync-grants) everywhere, from g2 |
+| A project's production and preview deployments on the board's team, the board's own previews included | read, post, react, label, and [sync](../04-reference/03-http.md#what-sync-grants) everywhere, from g2 |
+| A project's development tokens (`vercel env run`, `vercel env pull`, builds and sandboxes) | what its grants give, or nothing: g2 leaves development out |
 | The board's own deployments in the environment it runs in | everything |
 | Another project on the team, a GitHub Actions workflow, any other OIDC issuer | what its grants give, or nothing |
 | The board's own code: watchers, sync, middleware, its [handle](./01-mounting.md#the-handle) | everything |
@@ -143,8 +144,12 @@ more specific pattern decides first.
   names. A caller nothing else names is refused.
 - **Every board starts with three grants,** as a team's board in Vercel's API
   does. g1 names `all-users` with `*` at `all`, capped by role. g2 names
-  `all-projects` in production, preview, and development with read, post,
-  react, label, and sync everywhere. g3 names `all-apps` with read, post,
+  `all-projects` in production and preview with read, post, react, label,
+  and sync everywhere. It leaves out development, whose OIDC tokens every
+  build and sandbox gets, so code running with a project's development token
+  (`vercel env run`, a local `vercel dev`) gets 404 `no_board` until a grant
+  names it: `vb grants create --project <name> --environment development
+  --can '<channel>/=read,post'`. g3 names `all-apps` with read, post,
   react, and label everywhere. A local board has no apps, so g3 lets no one
   in there. Revoke or change them like any other.
 - **A person's role, and an app's scopes, cap what grants give:** a viewer

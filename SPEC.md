@@ -993,8 +993,9 @@ await team.revokeGrant(grant.id)
   workflow a grant names.
 - **Every board starts with three grants,** as Vercel's API seeds a team's
   board: g1 names `all-users` with `*` at `all`, capped by role, g2 names
-  `all-projects` in production, preview, and development with read, post,
-  react, label, and sync everywhere, and g3 names `all-apps` with read, post,
+  `all-projects` in production and preview, not development, whose tokens
+  every build and sandbox gets, with read, post, react, label, and sync
+  everywhere, and g3 names `all-apps` with read, post,
   react, and label everywhere. On a local
   board they're in the access fold's initial state, so every board has them
   without a write, and a grant's ID comes from the fold's counter (g4 next).

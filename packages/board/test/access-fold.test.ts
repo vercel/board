@@ -28,7 +28,7 @@ describe("the access session's fold", () => {
     at(T0 + 2, 'grant.created', { principals: [{ kind: 'everyone' }], can: { 'security/': [] }, by: minter.id })
     expect(Object.values(state.grants).map((grant) => [grant.id, grant.principals])).toEqual([
       [1, [{ kind: 'all-users' }]],
-      [2, [{ kind: 'all-projects', environments: ['production', 'preview', 'development'] }]],
+      [2, [{ kind: 'all-projects', environments: ['production', 'preview'] }]],
       [3, [{ kind: 'all-apps' }]],
       [4, [{ kind: 'everyone' }]],
     ])
