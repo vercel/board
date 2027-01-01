@@ -55,6 +55,19 @@ function unwritable(error: unknown): string {
 }
 
 /**
+ * Runs `call` and keeps the process up until it settles. While another process applies the log, A2
+ * waits for it on timers that don't: a script whose last work was that call would exit in the middle of it.
+ */
+async function keepAlive<T>(call: () => Promise<T>): Promise<T> {
+  const timer = setInterval(() => {}, 60_000)
+  try {
+    return await call()
+  } finally {
+    clearInterval(timer)
+  }
+}
+
+/**
  * A board kept in this process: in SQLite under `.board/` (or `dir`), one file per board's name
  * (whatever `board({ team })` says: there's one team here),
  * its attachments next to it, and a scheduler whose timers run here, so schedules send, and
@@ -96,7 +109,7 @@ export function local(options: LocalOptions = {}): LocalBackend {
   }
 
   const methods = Object.fromEntries(
-    METHODS.map((name) => [name, async (caller: Caller, input: never, signal: AbortSignal) => ((await open()).backend[name] as (...args: unknown[]) => unknown)(caller, input, signal)]),
+    METHODS.map((name) => [name, (caller: Caller, input: never, signal: AbortSignal) => keepAlive(async () => ((await open()).backend[name] as (...args: unknown[]) => unknown)(caller, input, signal))]),
   ) as unknown as ProtocolMethods
 
   return {

@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process'
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { board } from '../src/server/index.ts'
 import { http } from '../src/backend-http/index.ts'
@@ -68,6 +70,23 @@ describe('local()', () => {
     expect(await (await again.team.download(posted.attachments[0]!.id)).text()).toBe('pixels')
     await again.backend.close()
   })
+
+  it('finishes every call of a script that shares the board with others', async () => {
+    const dir = await scratch()
+    const src = (path: string) => JSON.stringify(new URL(`../src/${path}`, import.meta.url).href)
+    // Nothing but its calls keeps this script up: one that doesn't settle ends it early, with exit code 13.
+    const script = `
+      import { board } from ${src('server/index.ts')}
+      import { local } from ${src('backend-local/index.ts')}
+      const team = board({ backend: local({ dir: ${JSON.stringify(dir)} }) })
+      for (let i = 0; i < 20; i++) await team.post('dev', process.argv[1] + i)`
+    const writers = ['a', 'b', 'c', 'd']
+    await Promise.all(writers.map((name) => promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, name])))
+    const backend = local({ dir })
+    const { messages } = await board({ backend }).channel('dev').messages({ limit: 100 })
+    expect(messages.map((m) => m.text).sort()).toEqual(writers.flatMap((name) => Array.from({ length: 20 }, (_, i) => `${name}${i}`)).sort())
+    await backend.close()
+  }, 30_000)
 
   it("names a file for any other name so that none is another's or the default board's", async () => {
     const dir = await scratch()
