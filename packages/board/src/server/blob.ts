@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { closeSync, constants, fchmodSync, fstatSync, openSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Attachment, ATTACHMENT_BYTES_MAX, DIRECT_UPLOAD_BYTES_MAX, type Attachment as AttachmentType } from '../contract/schemas.ts'
@@ -34,14 +35,49 @@ export function memoryBlob(): BlobStore {
   }
 }
 
-/** Files on disk, under `dir`: a local board's, next to its database. */
+/**
+ * Keeps the folder at `dir` for its owner alone, when there's one: files already under it are
+ * reached through it alone.
+ *
+ * It follows no link: an account that can write the directory `dir` is in could leave one there
+ * to a folder of whoever opens the board. So a link in its place is an error, and nothing is set.
+ */
+function ownerOnly(dir: string) {
+  // Windows has no modes to set, and no O_NOFOLLOW.
+  if (process.platform === 'win32') return
+  let fd: number
+  try {
+    // O_NONBLOCK, since opening a FIFO left there would wait for its other end.
+    fd = openSync(dir, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    // No file kept yet, or another account's folder.
+    if (code === 'ENOENT' || code === 'EACCES') return
+    throw code === 'ELOOP' ? new Error(`${dir} is a symbolic link`) : error
+  }
+  try {
+    if (fstatSync(fd).isDirectory()) fchmodSync(fd, 0o700)
+  } catch (error) {
+    // Another account's folder keeps its mode.
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * Files on disk, under `dir`: a local board's, next to its database. `dir`, the folders under it,
+ * and the files in them are their owner's alone to read and write. It throws when `dir` is a
+ * symbolic link.
+ */
 export function fsBlob(dir: string): BlobStore {
   const path = (key: string) => join(dir, ...key.split('/'))
+  ownerOnly(dir)
   return {
     async put(key, data, contentType) {
-      await mkdir(dirname(path(key)), { recursive: true })
-      await writeFile(path(key), data)
-      await writeFile(`${path(key)}.type`, contentType)
+      await mkdir(dirname(path(key)), { recursive: true, mode: 0o700 })
+      await writeFile(path(key), data, { mode: 0o600 })
+      await writeFile(`${path(key)}.type`, contentType, { mode: 0o600 })
     },
     async get(key) {
       try {

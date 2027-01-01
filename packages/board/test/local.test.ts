@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -67,6 +67,50 @@ describe('local()', () => {
     expect((await again.team.channel('dev').messages()).messages.map((m) => m.text)).toEqual(['rotate the keys'])
     expect(await (await again.team.download(posted.attachments[0]!.id)).text()).toBe('pixels')
     await again.backend.close()
+  })
+
+  it.skipIf(process.platform === 'win32')("keeps a board's attachments, and the folders they're in, for their owner alone", async () => {
+    const dir = await scratch()
+    const files = join(dir, 'local')
+    const modes = async () => {
+      const seen = { folders: new Set<string>(), files: new Set<string>() }
+      for (const name of ['.', ...(await readdir(files, { recursive: true }))]) {
+        const found = await stat(join(files, name))
+        ;(found.isDirectory() ? seen.folders : seen.files).add((found.mode & 0o777).toString(8))
+      }
+      return { folders: [...seen.folders], files: [...seen.files] }
+    }
+    const first = local({ dir })
+    const team = board({ backend: first })
+    const shot = await team.upload({ data: new TextEncoder().encode('pixels'), name: 'shot.txt' })
+    const posted = await team.post('dev', { text: 'rotate the keys', attachments: [shot] })
+    expect(await modes()).toEqual({ folders: ['700'], files: ['600'] })
+
+    // A board whose files anyone on the machine can read, opened again: its folder lets no one else in.
+    for (const name of await readdir(files, { recursive: true })) {
+      const path = join(files, name)
+      await chmod(path, (await stat(path)).isDirectory() ? 0o755 : 0o644)
+    }
+    await chmod(files, 0o755)
+    const again = local({ dir })
+    expect(await (await board({ backend: again }).download(posted.attachments[0]!.id)).text()).toBe('pixels')
+    expect(((await stat(files)).mode & 0o777).toString(8)).toBe('700')
+    await Promise.all([first.close(), again.close()])
+  })
+
+  it.skipIf(process.platform === 'win32')("opens no board through a link at its files folder, and leaves the folder it points to as it was", async () => {
+    const dir = await scratch()
+    // What another account that can write the board's directory links to: a folder of whoever opens the board.
+    const outside = join(await scratch(), 'mine')
+    await mkdir(outside)
+    await chmod(outside, 0o755)
+    await symlink(outside, join(dir, 'local'))
+
+    const backend = local({ dir })
+    const opened = await board({ backend }).post('dev', 'rotate the keys').then(() => 'opened', (error: { code?: string }) => error.code)
+    expect(((await stat(outside)).mode & 0o777).toString(8)).toBe('755')
+    expect(opened).toBe('no_store')
+    await backend.close()
   })
 
   it("names a file for any other name so that none is another's or the default board's", async () => {

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { a2 } from './a2.ts'
 import type { Backend, BoardBinding, Caller, ProtocolMethods, Trust } from './backend.ts'
-import { fsBlob, memoryBlob } from './blob.ts'
+import { fsBlob, memoryBlob, type BlobStore } from './blob.ts'
 import { HttpError } from './errors.ts'
 import { METHODS } from './routing.ts'
 import { localScheduler, type LocalScheduler } from '../scheduler/local.ts'
@@ -74,20 +74,25 @@ export function local(options: LocalOptions = {}): LocalBackend {
     opening ??= (async () => {
       const file = localFile(bound.name)
       let store: BoardStore
-      if (options.memory) store = (await import('../store/memory.ts')).memory()
-      else {
+      let blob: BlobStore
+      if (options.memory) {
+        store = (await import('../store/memory.ts')).memory()
+        blob = memoryBlob()
+      } else {
         const { mkdir } = await import('node:fs/promises')
         const { sqlite } = await import('../store/sqlite.ts')
         const path = join(dir, `${file}.db`)
         try {
           await mkdir(dir, { recursive: true, mode: 0o700 })
+          // Before the store: a files folder that's refused leaves no store open.
+          blob = fsBlob(join(dir, file))
           store = sqlite({ path })
         } catch (error) {
           throw new HttpError(500, 'no_store', `can't open the board at ${path}: ${unwritable(error)}`)
         }
       }
       const scheduler = localScheduler()
-      const backend = a2({ store, scheduler, blob: options.memory ? memoryBlob() : fsBlob(join(dir, file)) })
+      const backend = a2({ store, scheduler, blob })
       backend.bind(bound)
       return { backend, store, scheduler }
     })()
