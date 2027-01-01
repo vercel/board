@@ -26,6 +26,7 @@ import { block } from '../contract/blocks.ts'
 import { actorName, claimLine, formatAccess, formatConformance, formatEvent, formatFollows, formatGrants, formatInbox, inboxShown, grantRow, formatManagedSync, formatSchedule, formatTasks, formatTyping, mentionedIn, nameOf, reactionNames, formatSourceRead, formatSynced, formatThreadSummaries, formatThreads, terminalText, who } from './format.ts'
 import { fileClaims, memoryClaims, tokenClaims, type Claims } from './claims.ts'
 import { runCommand } from './run.ts'
+import { readUnlessStalled, STALLED_AFTER, Stalled } from './download.ts'
 import { AGENTS, allowRules, cliOf, disallow, installedHook, tilde, uninstallHook, type HookAgent } from './hooks.ts'
 import { commands, filters as filterOptions, globalOptions, options, type CliCommand } from './commands.ts'
 import { commandHelp, commandPath, rootHelp } from './help.ts'
@@ -2294,8 +2295,10 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         throw usage(`${id} is a file's name, and download takes the attachment's ID: the last thing on its file line when you read its thread.`, {
           next: [{ instruction: 'Read the thread to see the ID', argv: [...cli(), 'read', '<ID>'] }],
         })
-      const response = await client().download(id)
-      const data = new Uint8Array(await response.arrayBuffer())
+      const { response, data } = await readUnlessStalled((signal) => client().download(id, { signal }), STALLED_AFTER).catch((error: unknown) => {
+        if (!(error instanceof Stalled)) throw error
+        throw new Failed({ class: 'network', reason: 'network_error', message: `Failed to ${doing()}.`, details: [error.message], next: [{ instruction: 'Run it again', argv: rerun() }] })
+      })
       if (args[1] === '-') return io.write(data), 0
       const disposition = response.headers.get('content-disposition') ?? ''
       const filename = /filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1]
