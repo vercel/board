@@ -820,6 +820,11 @@ describe('cli', () => {
     for (const cut of [`msg_${thread}`, `msg_${thread}_`, `thr_${thread}_`])
       expect(await vb(['read', cut]), cut).toMatchObject({ code: 1, stdout: '', stderr: expect.stringMatching(new RegExp(`^error: Couldn't find channel ${cut}\\. Did you mean msg_${thread}_1\\?\\n.*message ID cut short`)) })
     expect(await vb(['read', 'msg_73a86530-2081'])).toMatchObject({ code: 1, stderr: expect.stringMatching(/^error: Couldn't find channel msg_73a86530-2081\.\n.*message ID cut short/) })
+    // With the `#` a listing prints it with, or where a message's ID goes, it's a message that isn't there: the error says the same.
+    for (const args of [['read', `#msg_${thread}`], ['read', `#msg_${thread}_`], ['reply', `msg_${thread}`, 'on it']])
+      expect(await vb(args), args.join(' ')).toMatchObject({ code: 1, stdout: '', stderr: expect.stringMatching(new RegExp(`^error: Couldn't find message #${args[1]!.replace(/^#/, '')}\\. Did you mean msg_${thread}_1\\?\\n.*message ID cut short`)) })
+    expect(await vb(['read', '#msg_73a86530-2081'])).toMatchObject({ code: 1, stderr: expect.stringMatching(/^error: Couldn't find message #msg_73a86530-2081\.\n.*message ID cut short/) })
+    expect((await vb(['read', '#999999'])).stderr).not.toContain('message ID')
     expect((await vb(['read', 'open-wrok'])).stderr).not.toContain('message ID')
     // A channel's last part, without the path it's under, names the channel it's the end of.
     expect((await vb(['post', 'team/alerts/errors', 'deploy failed'])).code).toBe(0)
