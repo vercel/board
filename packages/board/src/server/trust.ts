@@ -123,6 +123,10 @@ function principalView(principal: GrantPrincipal): PrincipalView {
       return { kind: 'all-projects', environments: [...principal.environments] }
     case 'app':
       return { kind: 'app', clientId: principal.clientId, name: principal.name ?? null }
+    case 'role':
+      return { kind: 'role', role: principal.role }
+    case 'access-group':
+      return { kind: 'access-group', accessGroupId: principal.accessGroupId, name: principal.name ?? null }
     default:
       return { kind: principal.kind }
   }

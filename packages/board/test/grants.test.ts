@@ -431,6 +431,21 @@ describe('grants', () => {
     expect((await owner('GET', '/grants')).body.grants.map((grant: { id: string }) => grant.id)).toEqual(['g1', 'g2', 'g3', made.body.grant.id])
   })
 
+  it('keeps a team role in capitals and an access group by its ID, which a board without roles matches no one by', async () => {
+    const { owner, person } = await setUp()
+    const made = await owner('POST', '/grants', { principals: [{ kind: 'role', role: 'contributor' }, { kind: 'access-group', accessGroup: 'ag_design' }], can: { '*': [] } })
+    expect([made.status, made.body.grant?.principals]).toEqual([200, [{ kind: 'role', role: 'CONTRIBUTOR' }, { kind: 'access-group', accessGroupId: 'ag_design', name: null }]])
+    // A local board knows no one's role, so the grant takes nothing from its people.
+    expect((await person('GET', '/me')).body.can).toMatchObject({ '*': expect.arrayContaining(['read', 'post']) })
+    const refused = async (principal: unknown) => {
+      const { status, body } = await owner('POST', '/grants', { principals: [principal], can: { '*': ['read'] } })
+      return [status, body.error?.code]
+    }
+    // It has no directory to look a group's name up in, and a role is a name, not a sentence.
+    expect(await refused({ kind: 'access-group', accessGroup: 'design' })).toEqual([400, 'invalid_grant'])
+    expect(await refused({ kind: 'role', role: 'not a role' })).toEqual([400, 'invalid_grant'])
+  })
+
   it('matches a GitHub run by its workflow, branch, and event', async () => {
     const { person, as } = await setUp()
     await person('POST', '/grants', { principals: [{ kind: 'github', repository: 'acme/web', workflow: 'deploy.yml', branch: 'main', event: 'push' }], can: { 'ci/': ['post'] } })

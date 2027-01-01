@@ -88,6 +88,10 @@ export function principalName(principal: PrincipalView): string {
       return `${principal.issuer} ${Object.entries(principal.claims).map(([name, value]) => `${name}=${[value].flat().join('|')}`).join(' ')}`.trim()
     case 'app':
       return principal.name ?? principal.clientId
+    case 'role':
+      return `every ${principal.role.toLowerCase().replaceAll('_', ' ')}`
+    case 'access-group':
+      return principal.name ?? principal.accessGroupId
     case 'all-users':
       return 'every user'
     case 'all-projects':
@@ -99,7 +103,7 @@ export function principalName(principal: PrincipalView): string {
   }
 }
 
-const WORDED: ReadonlySet<PrincipalView['kind']> = new Set(['all-users', 'all-projects', 'all-apps', 'everyone'])
+const WORDED: ReadonlySet<PrincipalView['kind']> = new Set(['all-users', 'all-projects', 'all-apps', 'role', 'everyone'])
 
 /** Everyone a grant names, as the line its row starts with. Words start with a capital; an email, a name or an ID is written as it is. */
 export function grantedTo(principals: PrincipalView[]): string {

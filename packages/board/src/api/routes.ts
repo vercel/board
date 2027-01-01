@@ -508,6 +508,10 @@ export const PrincipalInput = z.discriminatedUnion('kind', [
   // An app by its slug or its client ID.
   z.strictObject({ kind: z.literal('app'), app: z.string().min(1).max(200) }),
   z.strictObject({ kind: z.literal('all-apps') }),
+  // A person's team role, like CONTRIBUTOR, in any case.
+  z.strictObject({ kind: z.literal('role'), role: z.string().min(1).max(64) }),
+  // An access group by its name or its ID.
+  z.strictObject({ kind: z.literal('access-group'), accessGroup: z.string().min(1).max(200) }),
   z.strictObject({ kind: z.literal('everyone') }),
 ])
 
@@ -1045,7 +1049,7 @@ export type Explanation = {
   channel: string
   pattern: string | null
   over: string[]
-  level: 'principal' | 'group' | 'everyone' | null
+  level: 'principal' | 'role' | 'group' | 'everyone' | null
   grants: GrantView[]
   capped: string | null
   can: Permission[]
@@ -1061,6 +1065,8 @@ export type PrincipalView =
   | { kind: 'all-projects'; environments: string[] }
   | { kind: 'app'; clientId: string; name: string | null }
   | { kind: 'all-apps' }
+  | { kind: 'role'; role: string }
+  | { kind: 'access-group'; accessGroupId: string; name: string | null }
   | { kind: 'everyone' }
 
 /** A grant: who it names, what it lets them do, and who changed it last, when. */

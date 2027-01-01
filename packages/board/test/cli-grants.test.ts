@@ -96,6 +96,12 @@ describe('cli grants', () => {
     // Every app on the team, in place of one.
     const app = await create('--app', 'cl_ship', '--can', 'ship/=post')
     expect((await vb(['grants', 'update', app.id, '--add-all-apps', '--remove-app', 'cl_ship'])).stdout).toBe(`updated ${app.id}  --all-apps  ship/=post\n`)
+    // Roles and access groups, several in one grant, each kept as the board keeps it.
+    const roles = await create('--role', 'contributor', '--role', 'viewer', '--access-group', 'ag_design', '--can', '*=none')
+    expect(roles.stdout).toBe(`created ${roles.id}  --role contributor --role viewer --access-group ag_design  nothing\n`)
+    expect((await vb(['grants', 'update', roles.id, '--remove-role', 'VIEWER', '--remove-access-group', 'ag_design', '--add-role', 'security'])).stdout).toBe(
+      `updated ${roles.id}  --role contributor --role security  nothing\n`,
+    )
     const json = JSON.parse((await vb(['grants', 'update', id, '--can', 'security/=read', '--json'])).stdout)
     expect(json).toMatchObject({ grant: { id, can: { 'security/': ['read'] } }, outcome: 'updated' })
   }, 30_000)

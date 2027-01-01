@@ -157,6 +157,8 @@ export type GrantPrincipal =
   | { kind: 'all-projects'; environments: readonly string[] }
   | { kind: 'app'; clientId: string; name?: string }
   | { kind: 'all-apps' }
+  | { kind: 'role'; role: string }
+  | { kind: 'access-group'; accessGroupId: string; name?: string }
   | { kind: 'everyone' }
 
 /** A grant the board keeps: who it names, and one `can` for all of them, as written. */
@@ -191,6 +193,9 @@ const USER_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/
 export const LOGIN = /^[a-z0-9][a-z0-9._-]{0,63}@[a-z0-9][a-z0-9.-]{0,127}$/
 /** An app's client ID, as a board that verifies tokens itself takes it. */
 const APP_ID = USER_ID
+/** A team role, as Vercel names one: `CONTRIBUTOR`. */
+const ROLE = /^[A-Z][A-Z_]{0,63}$/
+const ACCESS_GROUP_ID = /^ag_[A-Za-z0-9]+$/
 const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
 /** An OIDC issuer a grant may name: an https URL on the internet, not Vercel's or GitHub's, which have kinds of their own. */
@@ -298,6 +303,15 @@ export function checkPrincipal(input: PrincipalInput, trusted: readonly string[]
     case 'app':
       if (!APP_ID.test(input.app)) throw invalidGrant(`an app is its client ID, letters, numbers, and ._-, got ${input.app}`)
       return { kind: 'app', clientId: input.app }
+    case 'role': {
+      const role = input.role.toUpperCase()
+      if (!ROLE.test(role)) throw invalidGrant(`a role is a team role's name, like CONTRIBUTOR, got ${input.role}`)
+      return { kind: 'role', role }
+    }
+    case 'access-group':
+      if (!ACCESS_GROUP_ID.test(input.accessGroup))
+        throw invalidGrant(`this board can't look up the access group ${input.accessGroup}: it verifies tokens itself, so name it by ID, ag_…`)
+      return { kind: 'access-group', accessGroupId: input.accessGroup }
     case 'all-users':
     case 'all-apps':
     case 'everyone':
@@ -359,6 +373,10 @@ export function removes(removal: GrantPrincipal, principal: GrantPrincipal): boo
     }
     case 'app':
       return removal.clientId === (principal as typeof removal).clientId
+    case 'role':
+      return removal.role === (principal as typeof removal).role
+    case 'access-group':
+      return removal.accessGroupId === (principal as typeof removal).accessGroupId
     default:
       return true
   }
