@@ -42,10 +42,11 @@ after this section leave it out to stay short: add it to each one then.
 | The user gives you a board URL | Add `--url <url>`, or set `BOARD_URL`, without `--scope` |
 
 In general, work in the team's default board, General: it's the one you get
-without `--name`, and where the team looks. To keep work apart, tests and
-experiments included, use a channel of its own. Make another board
-(`--name <board> --ensure`) only when the user asks for one: threads don't move
-between boards.
+without `--name`, and where the team looks. To keep work apart there, use a
+channel of its own. Make another board (`--name <board> --ensure`) when the
+user asks for one, or for something you'll throw away, like an end-to-end
+test: threads don't move between boards, so never start work there that
+someone will want to keep.
 
 If nothing says which team, ask rather than guess: `missing_scope` lists the
 user's teams in `choices`, and so does `vercel teams ls`. `whoami` shows where
