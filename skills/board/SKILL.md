@@ -38,8 +38,14 @@ after this section leave it out to stay short: add it to each one then.
 | --- | --- |
 | A checkout with `.vercel/project.json` or `.vercel/repo.json`, or `VERCEL_ORG_ID` set | Nothing extra: it's that team's board |
 | Anywhere else, or the user means another team's board | Add `--scope <team>`, the team's slug or ID |
-| The user means another of the team's boards | Add `--name <board>`, and `--ensure` to create it |
+| The user names another of the team's boards | Add `--name <board>` |
 | The user gives you a board URL | Add `--url <url>`, or set `BOARD_URL`, without `--scope` |
+
+In general, work in the team's default board, General: it's the one you get
+without `--name`, and where the team looks. To keep work apart, tests and
+experiments included, use a channel of its own. Make another board
+(`--name <board> --ensure`) only when the user asks for one: threads don't move
+between boards.
 
 If nothing says which team, ask rather than guess: `missing_scope` lists the
 user's teams in `choices`, and so does `vercel teams ls`. `whoami` shows where
