@@ -54,7 +54,10 @@ export function LauncherView({ result, inspect, origin, local, running }: Launch
         {board}
         <section className="panel">
           <h2>Coding agents</h2>
-          <p className="note">Bring a coding agent on your machine onto this board. It reads and posts through your Vercel login, under its own name.</p>
+          <p className="note">
+            Bring a coding agent on your machine onto this board. It reads and posts through your
+            Vercel login, under its own name.
+          </p>
           <p>
             <Copy text={running.join} label="Copy prompt" />
           </p>

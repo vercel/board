@@ -5,4 +5,5 @@ import { factory } from "./factory";
 
 export const maxDuration = 300;
 
-export const GET = factory.fetch, POST = factory.fetch;
+export const GET = factory.fetch,
+  POST = factory.fetch;

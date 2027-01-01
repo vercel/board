@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { installAgentBrowser } from "@agent-browser/eve/sandbox";
 import { defineSandbox } from "eve/sandbox";
 import { VercelSandbox } from "eve/sandbox/vercel";
-import { placeholders } from "./lib/services";
+import { placeholders } from "./lib/services.ts";
 
 /** Pinned: asking GitHub's API for the latest hits the unauthenticated rate limit sandboxes share. */
 const GH = "2.102.0";
@@ -38,15 +38,26 @@ export const environment = VercelSandbox.environment({
     await sandbox.writeTextFile({ path: "/tmp/factory-tools.sh", content: TOOLS });
     const tools = await sandbox.run({ command: "sudo bash /tmp/factory-tools.sh" });
     if (tools.exitCode !== 0) throw new Error(`sandbox setup failed: ${tools.stderr.slice(-500)}`);
-    const scripts = await sandbox.run({ command: `{ chmod +x "$HOME"/.agents/skills/*/scripts/* 2>/dev/null || true; }` });
-    if (scripts.exitCode !== 0) throw new Error(`sandbox setup failed: ${scripts.stderr.slice(-500)}`);
-    await sandbox.writeTextFile({ path: "/tmp/factory-git-dispatch", content: await gitFile("git") });
-    await sandbox.writeTextFile({ path: "/tmp/factory-git-push.mjs", content: await gitFile("git-push.mjs") });
+    const scripts = await sandbox.run({
+      command: `{ chmod +x "$HOME"/.agents/skills/*/scripts/* 2>/dev/null || true; }`,
+    });
+    if (scripts.exitCode !== 0)
+      throw new Error(`sandbox setup failed: ${scripts.stderr.slice(-500)}`);
+    await sandbox.writeTextFile({
+      path: "/tmp/factory-git-dispatch",
+      content: await gitFile("git"),
+    });
+    await sandbox.writeTextFile({
+      path: "/tmp/factory-git-push.mjs",
+      content: await gitFile("git-push.mjs"),
+    });
     await sandbox.writeTextFile({ path: "/tmp/factory-git.sh", content: GIT });
     const git = await sandbox.run({ command: "bash /tmp/factory-git.sh" });
     if (git.exitCode !== 0) throw new Error(`sandbox git setup failed: ${git.stderr.slice(-500)}`);
     // The browser (agent/extensions/browser.ts) and Chromium. Optional too: the extension installs on first use otherwise.
-    await installAgentBrowser(sandbox).catch((error: unknown) => console.warn("[factory] agent-browser didn't install; it will on first use:", error));
+    await installAgentBrowser(sandbox).catch((error: unknown) =>
+      console.warn("[factory] agent-browser didn't install; it will on first use:", error),
+    );
   },
 });
 

@@ -20,8 +20,20 @@ const BY: Record<By, { principal: string; profile: string | null }> = {
   watcher: { principal: DEPLOYMENT, profile: "wake" },
   page: { principal: DEPLOYMENT, profile: "launcher" },
 };
-const message = (re: string | null, by: By, at: number, more: { id?: string; text?: string; labels?: Record<string, string> } = {}) =>
-  ({ id: more.id ?? `m${++next}`, re, text: more.text ?? "", labels: more.labels ?? {}, createdAt: ago(at), by: { ...BY[by], actor: "a" } }) as never;
+const message = (
+  re: string | null,
+  by: By,
+  at: number,
+  more: { id?: string; text?: string; labels?: Record<string, string> } = {},
+) =>
+  ({
+    id: more.id ?? `m${++next}`,
+    re,
+    text: more.text ?? "",
+    labels: more.labels ?? {},
+    createdAt: ago(at),
+    by: { ...BY[by], actor: "a" },
+  }) as never;
 
 const week = (recent: never[], limit = 200) => overview(recent, null, DEPLOYMENT, NOW, limit).week;
 
@@ -41,7 +53,11 @@ test("the week is the threads with a message in the last 7 days, their messages 
 });
 
 test("the wait for a first reply is from a thread's first message that isn't the agent's to the agent's next, as the median", () => {
-  const thread = (id: string, start: number, wait: number) => [message(null, "ada", start, { id }), message(id, "agent", start - wait), message(id, "agent", start - wait - HOUR)];
+  const thread = (id: string, start: number, wait: number) => [
+    message(null, "ada", start, { id }),
+    message(id, "agent", start - wait),
+    message(id, "agent", start - wait - HOUR),
+  ];
   const recent = [
     ...thread("a", DAY, 10 * SECOND),
     ...thread("b", 2 * DAY, 20 * SECOND),
@@ -55,7 +71,10 @@ test("the wait for a first reply is from a thread's first message that isn't the
   ];
   assert.equal(week(recent).firstReplyMs, 20 * SECOND);
   // With an even count, halfway between the middle two.
-  assert.equal(week([...thread("a", DAY, 10 * SECOND), ...thread("b", 2 * DAY, 20 * SECOND)]).firstReplyMs, 15 * SECOND);
+  assert.equal(
+    week([...thread("a", DAY, 10 * SECOND), ...thread("b", 2 * DAY, 20 * SECOND)]).firstReplyMs,
+    15 * SECOND,
+  );
   assert.equal(week([message(null, "ada", DAY)]).firstReplyMs, null);
 });
 
@@ -73,23 +92,39 @@ test("a read that came back full says the week may hold more", () => {
 });
 
 test("the last reply is the agent's latest message, whenever it was", () => {
-  const recent = [message(null, "ada", HOUR, { id: "a" }), message("a", "agent", 30 * DAY), message("a", "agent", 9 * DAY), message("a", "sync", HOUR)];
+  const recent = [
+    message(null, "ada", HOUR, { id: "a" }),
+    message("a", "agent", 30 * DAY),
+    message("a", "agent", 9 * DAY),
+    message("a", "sync", HOUR),
+  ];
   assert.equal(overview(recent, null, DEPLOYMENT, NOW, 200).lastReplyAt, ago(9 * DAY));
-  assert.equal(overview([message(null, "ada", HOUR)], null, DEPLOYMENT, NOW, 200).lastReplyAt, null);
+  assert.equal(
+    overview([message(null, "ada", HOUR)], null, DEPLOYMENT, NOW, 200).lastReplyAt,
+    null,
+  );
 });
 
 test("a pull request someone else opened is a thread in the week, and what the board holds is shown as numbers only", () => {
   const recent = [
-    message(null, "sync", DAY, { id: "pr12", text: "PR #12: Fix the build\nhttps://github.com/acme/web/pull/12", labels: { pr: "acme/web#12", state: "open" } }),
+    message(null, "sync", DAY, {
+      id: "pr12",
+      text: "PR #12: Fix the build\nhttps://github.com/acme/web/pull/12",
+      labels: { pr: "acme/web#12", state: "open" },
+    }),
     message(null, "ada", DAY, { text: "the launch date is the 3rd" }),
   ];
   const seen = overview(recent, { open: 2, merged: 1, closed: 0 }, DEPLOYMENT, NOW, 200);
   assert.equal(seen.week.threads, 2);
   // Whoever can open the deployment sees this, whatever they may read on the board: numbers and times only.
   const shown = JSON.stringify(seen);
-  for (const said of ["Fix the build", "acme/web", "launch date", "github.com"]) assert.ok(!shown.includes(said), said);
+  for (const said of ["Fix the build", "acme/web", "launch date", "github.com"])
+    assert.ok(!shown.includes(said), said);
 });
 
 test("a length of time reads as people say it", () => {
-  assert.deepEqual([14 * SECOND, 59.6 * SECOND, 3 * 60 * SECOND, 2 * HOUR, 5 * DAY, -SECOND].map(duration), ["14s", "1m", "3m", "2h", "5d", "0s"]);
+  assert.deepEqual(
+    [14 * SECOND, 59.6 * SECOND, 3 * 60 * SECOND, 2 * HOUR, 5 * DAY, -SECOND].map(duration),
+    ["14s", "1m", "3m", "2h", "5d", "0s"],
+  );
 });

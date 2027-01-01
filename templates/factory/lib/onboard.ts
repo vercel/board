@@ -26,7 +26,8 @@ export function repoName(input: unknown): string | null {
 }
 
 /** The repo among the ones that already come into the board, as its map writes it and with where it shows, whatever the case it was asked in. */
-export const onboarded = (repo: string, repos: Listed[]): Listed | null => repos.find((listed) => listed.repo.toLowerCase() === repo.toLowerCase()) ?? null;
+export const onboarded = (repo: string, repos: Listed[]): Listed | null =>
+  repos.find((listed) => listed.repo.toLowerCase() === repo.toLowerCase()) ?? null;
 
 /** What the factory is asked, as the thread's first message. */
 export const onboardText = (repo: string) => `Onboard ${repo}. Asked from this factory's page.`;
@@ -36,4 +37,8 @@ export const onboardText = (repo: string) => `Onboard ${repo}. Asked from this f
  * hears anyone, through its watcher. Asked twice, there are two threads, as when two people ask:
  * the agent looks for earlier work first.
  */
-export const startOnboarding = (page: Pick<Board, "post">, channel: string, repo: string): Promise<MessageView> => page.post(channel, { text: onboardText(repo) });
+export const startOnboarding = (
+  page: Pick<Board, "post">,
+  channel: string,
+  repo: string,
+): Promise<MessageView> => page.post(channel, { text: onboardText(repo) });

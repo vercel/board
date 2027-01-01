@@ -31,7 +31,13 @@ function Stat({ value, label }: { value: string; label: string }): ReactNode {
 }
 
 /** What the factory has been doing, once it runs: the week in its channels, its pull requests, and its repos. */
-export function Overview({ running: { overview, repos, ask, first }, now }: { running: Running; now: Date }): ReactNode {
+export function Overview({
+  running: { overview, repos, ask, first },
+  now,
+}: {
+  running: Running;
+  now: Date;
+}): ReactNode {
   const { week, lastReplyAt, pulls } = overview;
   const plus = week.more ? "+" : "";
   return (
@@ -49,7 +55,9 @@ export function Overview({ running: { overview, repos, ask, first }, now }: { ru
           <Stat value={`${week.threads}${plus}`} label="Threads" />
           <Stat value={`${week.messages}${plus}`} label="Messages" />
           <Stat value={String(week.answered)} label="Answered" />
-          {week.firstReplyMs === null ? null : <Stat value={duration(week.firstReplyMs)} label="First reply in" />}
+          {week.firstReplyMs === null ? null : (
+            <Stat value={duration(week.firstReplyMs)} label="First reply in" />
+          )}
           {lastReplyAt ? <Stat value={ago(lastReplyAt, now)} label="Last reply" /> : null}
         </dl>
       </section>

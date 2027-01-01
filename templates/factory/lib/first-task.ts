@@ -14,7 +14,8 @@ export const FIRST_TASK_TEXT =
   "First task: make this repo's README ours. It's still the template's. Cut what's about making a copy of it (the Deploy button, the steps to set one up) and what would be true of any factory, and keep what's true of this one: what it's for, its repos and channels, and how to change it.";
 
 /** Whether a README is still the template's: it carries the button that deploys a copy of it. Nothing to read is no. */
-export const templateReadme = (readme: string | undefined): boolean => readme?.includes("https://vercel.com/new/clone") ?? false;
+export const templateReadme = (readme: string | undefined): boolean =>
+  readme?.includes("https://vercel.com/new/clone") ?? false;
 
 /**
  * Where the first task stands: on `offer` while the README is still the template's and it hasn't
@@ -34,7 +35,11 @@ export function firstTask(readme: string | undefined, threads: MessageView[]): F
  * a team's factories share a board.
  */
 export const startFirstTask = (page: Pick<Board, "post">, channel: string): Promise<MessageView> =>
-  page.post(channel, { text: FIRST_TASK_TEXT, labels: { [FIRST_TASK_LABEL]: "readme" }, id: `${FIRST_TASK_LABEL}:${channel.replaceAll("/", ".")}` });
+  page.post(channel, {
+    text: FIRST_TASK_TEXT,
+    labels: { [FIRST_TASK_LABEL]: "readme" },
+    id: `${FIRST_TASK_LABEL}:${channel.replaceAll("/", ".")}`,
+  });
 
 /** Whether a request comes from this deployment's own page, or from something that isn't a browser: another site can't start anything with a visitor's session. */
 export const ownRequest = (origin: string | null, host: string): boolean => {

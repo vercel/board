@@ -3,7 +3,11 @@
 import type { ReactNode } from "react";
 import { useState, useTransition } from "react";
 
-type Answer = { started: true; repo: string } | { started: false; repo: string; where: string } | { started: false; repo: string; missing: true } | { error: { message: string } };
+type Answer =
+  | { started: true; repo: string }
+  | { started: false; repo: string; where: string }
+  | { started: false; repo: string; missing: true }
+  | { error: { message: string } };
 
 /**
  * A repo to onboard, typed or pasted, and the button that asks the factory for it: a POST to the
@@ -11,7 +15,15 @@ type Answer = { started: true; repo: string } | { started: false; repo: string; 
  * as people know it, and `suggest` the repos the field offers while someone types: the browser's
  * own list, so it works as every other field of theirs does.
  */
-export function Onboard({ path, where, suggest }: { path: string; where: string; suggest: string[] }): ReactNode {
+export function Onboard({
+  path,
+  where,
+  suggest,
+}: {
+  path: string;
+  where: string;
+  suggest: string[];
+}): ReactNode {
   const [repo, setRepo] = useState("");
   const [said, setSaid] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -21,13 +33,21 @@ export function Onboard({ path, where, suggest }: { path: string; where: string;
       onSubmit={(event) => {
         event.preventDefault();
         start(async () => {
-          const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ repo }) }).catch(() => null);
+          const response = await fetch(path, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ repo }),
+          }).catch(() => null);
           if (response?.status === 400) return setSaid("Write it as GitHub does: owner/repo.");
-          const answer = response ? ((await response.json().catch(() => null)) as Answer | null) : null;
+          const answer = response
+            ? ((await response.json().catch(() => null)) as Answer | null)
+            : null;
           // Nothing answered, or nothing that reads: trying again may help. A refusal says why, and trying again won't.
           if (!answer) return setSaid("Couldn't ask the factory. Try again.");
-          if ("error" in answer) return setSaid(`Couldn't ask the factory: ${answer.error.message}.`);
-          if (!answer.started && "missing" in answer) return setSaid(`The GitHub app isn't on ${answer.repo}. Add it on GitHub first.`);
+          if ("error" in answer)
+            return setSaid(`Couldn't ask the factory: ${answer.error.message}.`);
+          if (!answer.started && "missing" in answer)
+            return setSaid(`The GitHub app isn't on ${answer.repo}. Add it on GitHub first.`);
           if (!answer.started) return setSaid(`${answer.repo} is already in ${answer.where}.`);
           setRepo("");
           setSaid(`Asked in ${where}. The factory opens a pull request for ${answer.repo}.`);

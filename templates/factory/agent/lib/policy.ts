@@ -12,8 +12,20 @@ export function policy(
 ): NetworkPolicy {
   const github: Record<string, NetworkPolicyRule[]> = tokens.github
     ? {
-        "api.github.com": [{ transform: [{ headers: { authorization: `Bearer ${tokens.github}` } }] }],
-        "github.com": [{ transform: [{ headers: { authorization: `Basic ${Buffer.from(`x-access-token:${tokens.github}`).toString("base64")}` } }] }],
+        "api.github.com": [
+          { transform: [{ headers: { authorization: `Bearer ${tokens.github}` } }] },
+        ],
+        "github.com": [
+          {
+            transform: [
+              {
+                headers: {
+                  authorization: `Basic ${Buffer.from(`x-access-token:${tokens.github}`).toString("base64")}`,
+                },
+              },
+            ],
+          },
+        ],
       }
     : {};
   return {

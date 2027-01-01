@@ -22,7 +22,8 @@ export function Live({ polling }: { polling: boolean }): null {
     let last = 0;
     const check = () => {
       // Coming back fires both events at once: one check, not two.
-      if (document.visibilityState !== "visible" || busy.current || Date.now() - last < 1_000) return;
+      if (document.visibilityState !== "visible" || busy.current || Date.now() - last < 1_000)
+        return;
       last = Date.now();
       start(() => router.refresh());
     };

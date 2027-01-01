@@ -32,25 +32,47 @@ function isClosed(host: string | null): Promise<boolean | Error> {
 const profileOf = (request: Request): string | null => {
   const header = request.headers.get("x-board-profile")?.trim();
   if (!header) return null;
-  return header.split(";")[0]!.trim().replace(/^"(.*)"$/, "$1");
+  return header
+    .split(";")[0]!
+    .trim()
+    .replace(/^"(.*)"$/, "$1");
 };
 
 async function handle(request: Request): Promise<Response> {
   const shut = await isClosed(request.headers.get("host"));
   if (shut instanceof Error)
-    return text(503, `Couldn't tell whether this deployment turns strangers away (${shut.message}), so its board isn't served yet. Try again in a moment.`);
-  if (!shut) return text(403, "This deployment is open to anyone, so its board isn't served here. Turn on Vercel Authentication first: the launcher at / says how.");
+    return text(
+      503,
+      `Couldn't tell whether this deployment turns strangers away (${shut.message}), so its board isn't served yet. Try again in a moment.`,
+    );
+  if (!shut)
+    return text(
+      403,
+      "This deployment is open to anyone, so its board isn't served here. Turn on Vercel Authentication first: the launcher at / says how.",
+    );
   const reading = request.method === "GET" || request.method === "HEAD";
   const profile = profileOf(request);
   if (!reading && profile !== null && isReserved(profile))
     return Response.json(
-      { error: { code: "reserved_profile", message: `${profile} is the factory's own name here: post under yours` } },
+      {
+        error: {
+          code: "reserved_profile",
+          message: `${profile} is the factory's own name here: post under yours`,
+        },
+      },
       { status: 403, headers: { "cache-control": "no-store" } },
     );
   return inspect(request);
 }
 
 const text = (status: number, body: string) =>
-  new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+  new Response(body, {
+    status,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+  });
 
-export const GET = handle, POST = handle, PATCH = handle, PUT = handle, DELETE = handle;
+export const GET = handle,
+  POST = handle,
+  PATCH = handle,
+  PUT = handle,
+  DELETE = handle;

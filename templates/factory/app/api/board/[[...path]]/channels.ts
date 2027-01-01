@@ -9,11 +9,7 @@ import type { ServiceName } from "../../../../agent/lib/services.ts";
 const own = ownRepo();
 
 /** Each repo (`owner/name`, as GitHub writes it) and the board channel its PRs and issues come into: one per repo. */
-export const repoChannels: Record<string, string> = {
-  // This factory's own repo: where it changes itself.
-  ...(own ? { [own]: channel("rsi") } : {}),
-  // "acme/web": channel("web"),
-};
+export const repoChannels: Record<string, string> = own ? { [own]: channel("rsi") } : {};
 
 /** Each Slack channel (a name or an ID) and the board channel it mirrors, both ways. */
 export const slackChannels: Record<string, string> = {

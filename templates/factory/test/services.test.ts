@@ -7,13 +7,30 @@ import { placeholders, serviceRules, threadServices, type Service } from "../age
 // and what the sandbox itself sees of them. With services of the test's own, not this factory's.
 
 const SERVICES: Record<string, Service> = {
-  stripe: { env: "STRIPE_API_KEY", hosts: ["api.stripe.com", "files.stripe.com"], prefixes: ["rk_live_", "rk_test_"] },
-  axiom: { env: "AXIOM_TOKEN", hosts: ["api.axiom.co"], prefixes: ["xaat-", "xapt-"], passthrough: ["AXIOM_ORG_ID"] },
+  stripe: {
+    env: "STRIPE_API_KEY",
+    hosts: ["api.stripe.com", "files.stripe.com"],
+    prefixes: ["rk_live_", "rk_test_"],
+  },
+  axiom: {
+    env: "AXIOM_TOKEN",
+    hosts: ["api.axiom.co"],
+    prefixes: ["xaat-", "xapt-"],
+    passthrough: ["AXIOM_ORG_ID"],
+  },
   railway: { env: "RAILWAY_API_TOKEN", hosts: ["backboard.railway.com"] },
   acme: { env: "ACME_API_KEY", hosts: ["api.acme.dev"], headers: (key) => ({ "x-api-key": key }) },
 };
-const ENV = { STRIPE_API_KEY: "rk_live_secret", AXIOM_TOKEN: "xapt-secret", AXIOM_ORG_ID: "acme-x1", ACME_API_KEY: "acme-secret" };
-const CHANNELS = { "project-factory/stripe": ["stripe"], "project-factory/web": ["axiom", "railway"] };
+const ENV = {
+  STRIPE_API_KEY: "rk_live_secret",
+  AXIOM_TOKEN: "xapt-secret",
+  AXIOM_ORG_ID: "acme-x1",
+  ACME_API_KEY: "acme-secret",
+};
+const CHANNELS = {
+  "project-factory/stripe": ["stripe"],
+  "project-factory/web": ["axiom", "railway"],
+};
 
 test("a thread gets the services of its own channel alone, and one anywhere else gets none", () => {
   assert.deepEqual(threadServices("project-factory/stripe", CHANNELS), ["stripe"]);
@@ -41,7 +58,9 @@ test("a service's key goes to its hosts on the way out, as a bearer token, and a
 });
 
 test("a service that takes its key in a header of its own gets that header, and no bearer token", () => {
-  assert.deepEqual(serviceRules(["acme"], ENV, SERVICES), { "api.acme.dev": [{ transform: [{ headers: { "x-api-key": "acme-secret" } }] }] });
+  assert.deepEqual(serviceRules(["acme"], ENV, SERVICES), {
+    "api.acme.dev": [{ transform: [{ headers: { "x-api-key": "acme-secret" } }] }],
+  });
 });
 
 test("the sandbox sees a placeholder with the key's prefix, never the key", () => {
@@ -57,7 +76,9 @@ test("the sandbox sees a placeholder with the key's prefix, never the key", () =
   // A service's own env doesn't come along without its key.
   assert.deepEqual(placeholders({ AXIOM_ORG_ID: "acme-x1" }, SERVICES), {});
   // A key that starts some other way keeps nothing of itself.
-  assert.deepEqual(placeholders({ STRIPE_API_KEY: "sk_live_secret" }, SERVICES), { STRIPE_API_KEY: "from-the-network-policy" });
+  assert.deepEqual(placeholders({ STRIPE_API_KEY: "sk_live_secret" }, SERVICES), {
+    STRIPE_API_KEY: "from-the-network-policy",
+  });
 });
 
 test("a host goes to the first service that names it, and GitHub's hosts stay GitHub's", () => {
@@ -66,10 +87,16 @@ test("a host goes to the first service that names it, and GitHub's hosts stay Gi
     second: { env: "SECOND_KEY", hosts: ["api.acme.dev", "api.github.com"] },
   };
   const env = { FIRST_KEY: "first-secret", SECOND_KEY: "second-secret" };
-  const { allow } = policy({ github: "gh-token", services: ["first", "second"] }, env, shared) as { allow: Record<string, unknown> };
-  assert.deepEqual(allow["api.acme.dev"], [{ transform: [{ headers: { authorization: "Bearer first-secret" } }] }]);
+  const { allow } = policy({ github: "gh-token", services: ["first", "second"] }, env, shared) as {
+    allow: Record<string, unknown>;
+  };
+  assert.deepEqual(allow["api.acme.dev"], [
+    { transform: [{ headers: { authorization: "Bearer first-secret" } }] },
+  ]);
   // A service can't swap its key in where the thread's GitHub token goes.
-  assert.deepEqual(allow["api.github.com"], [{ transform: [{ headers: { authorization: "Bearer gh-token" } }] }]);
+  assert.deepEqual(allow["api.github.com"], [
+    { transform: [{ headers: { authorization: "Bearer gh-token" } }] },
+  ]);
 });
 
 test("a factory with no services gives the sandbox nothing more", () => {
@@ -78,18 +105,27 @@ test("a factory with no services gives the sandbox nothing more", () => {
 });
 
 test("a thread's requests get GitHub's token and its own services' keys on the way out, and no other key", () => {
-  const github = { "api.github.com": [{ transform: [{ headers: { authorization: "Bearer gh-token" } }] }], "github.com": [{ transform: [{ headers: { authorization: `Basic ${btoa("x-access-token:gh-token")}` } }] }] };
+  const github = {
+    "api.github.com": [{ transform: [{ headers: { authorization: "Bearer gh-token" } }] }],
+    "github.com": [
+      { transform: [{ headers: { authorization: `Basic ${btoa("x-access-token:gh-token")}` } }] },
+    ],
+  };
   // A thread in Stripe's channel: both, and every other host as it is.
   assert.deepEqual(policy({ github: "gh-token", services: ["stripe"] }, ENV, SERVICES), {
     allow: {
       ...github,
       "api.stripe.com": [{ transform: [{ headers: { authorization: "Bearer rk_live_secret" } }] }],
-      "files.stripe.com": [{ transform: [{ headers: { authorization: "Bearer rk_live_secret" } }] }],
+      "files.stripe.com": [
+        { transform: [{ headers: { authorization: "Bearer rk_live_secret" } }] },
+      ],
       "*": [],
     },
   });
   // A thread anywhere else: the project has the keys, and none of them goes out.
-  assert.deepEqual(policy({ github: "gh-token" }, ENV, SERVICES), { allow: { ...github, "*": [] } });
+  assert.deepEqual(policy({ github: "gh-token" }, ENV, SERVICES), {
+    allow: { ...github, "*": [] },
+  });
   // A thread with no repo and no service still reaches the network, with nothing added.
   assert.deepEqual(policy({ github: null }, ENV, SERVICES), { allow: { "*": [] } });
 });

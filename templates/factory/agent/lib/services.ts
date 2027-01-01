@@ -31,25 +31,36 @@ export type ServiceName = keyof typeof services;
 const PLACEHOLDER = "from-the-network-policy";
 
 /** What the sandbox's env holds for each service whose key is set: a placeholder for the key, and its passthrough as is. */
-export function placeholders(env: Env = process.env, all: Record<string, Service> = services): Record<string, string> {
+export function placeholders(
+  env: Env = process.env,
+  all: Record<string, Service> = services,
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const service of Object.values(all)) {
     const key = env[service.env];
     if (!key) continue;
-    out[service.env] = `${service.prefixes?.find((prefix) => key.startsWith(prefix)) ?? ""}${PLACEHOLDER}`;
+    out[service.env] =
+      `${service.prefixes?.find((prefix) => key.startsWith(prefix)) ?? ""}${PLACEHOLDER}`;
     for (const name of service.passthrough ?? []) if (env[name]) out[name] = env[name]!;
   }
   return out;
 }
 
 /** The services a thread in `channel` gets: those `serviceChannels` gives that channel exactly. */
-export function threadServices<Name extends string>(channel: string | null | undefined, serviceChannels: Record<string, readonly Name[]>): Name[] {
+export function threadServices<Name extends string>(
+  channel: string | null | undefined,
+  serviceChannels: Record<string, readonly Name[]>,
+): Name[] {
   if (!channel) return [];
   return [...(serviceChannels[channel] ?? [])];
 }
 
 /** The network policy's rules that add each of `names`' keys on the way out, for those whose key is set. */
-export function serviceRules(names: readonly string[], env: Env = process.env, all: Record<string, Service> = services) {
+export function serviceRules(
+  names: readonly string[],
+  env: Env = process.env,
+  all: Record<string, Service> = services,
+) {
   const rules: Record<string, { transform: { headers: Record<string, string> }[] }[]> = {};
   for (const name of names) {
     const service = all[name];

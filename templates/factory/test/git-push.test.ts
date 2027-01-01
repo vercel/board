@@ -11,7 +11,12 @@ import { after, test } from "node:test";
 // The bare repo refuses every native push, so a branch can change there only through the API.
 const GIT = join(import.meta.dirname, "../agent/lib/git/git");
 const REMOTE = "https://github.com/acme/web.git";
-const APP = { GIT_COMMITTER_NAME: "factory[bot]", GIT_COMMITTER_EMAIL: "bot@example.com", GIT_AUTHOR_NAME: "factory[bot]", GIT_AUTHOR_EMAIL: "bot@example.com" };
+const APP = {
+  GIT_COMMITTER_NAME: "factory[bot]",
+  GIT_COMMITTER_EMAIL: "bot@example.com",
+  GIT_AUTHOR_NAME: "factory[bot]",
+  GIT_AUTHOR_EMAIL: "bot@example.com",
+};
 const ENV = {
   NODE_ENV: "test" as const,
   PATH: process.env.PATH ?? "",
@@ -27,8 +32,15 @@ const ENV = {
 const dirs: string[] = [];
 after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-function sh(cwd: string, args: string[], input?: string | Buffer, env: Record<string, string> = {}): string {
-  return execFileSync(ENV.GIT_REAL, args, { cwd, input, env: { ...ENV, ...env } }).toString().trim();
+function sh(
+  cwd: string,
+  args: string[],
+  input?: string | Buffer,
+  env: Record<string, string> = {},
+): string {
+  return execFileSync(ENV.GIT_REAL, args, { cwd, input, env: { ...ENV, ...env } })
+    .toString()
+    .trim();
 }
 
 type Call = { method: string; path: string; body: any };
@@ -46,7 +58,10 @@ async function setup({ misbuild = false } = {}) {
   sh(work, ["add", "."]);
   sh(work, ["commit", "-q", "-m", "first"]);
   sh(work, ["push", "-q", bare, "main"]);
-  writeFileSync(join(bare, "hooks/pre-receive"), "#!/bin/sh\necho 'pushes go through the API' >&2\nexit 1\n");
+  writeFileSync(
+    join(bare, "hooks/pre-receive"),
+    "#!/bin/sh\necho 'pushes go through the API' >&2\nexit 1\n",
+  );
   chmodSync(join(bare, "hooks/pre-receive"), 0o755);
   sh(work, ["remote", "add", "origin", REMOTE]);
   sh(work, ["config", `url.${bare}.insteadOf`, REMOTE]);
@@ -55,7 +70,8 @@ async function setup({ misbuild = false } = {}) {
 
   const calls: Call[] = [];
   let indexes = 0;
-  const bareGit = (args: string[], input?: string | Buffer, env: Record<string, string> = {}) => sh(bare, args, input, env);
+  const bareGit = (args: string[], input?: string | Buffer, env: Record<string, string> = {}) =>
+    sh(bare, args, input, env);
   const tip = (branch: string) => {
     try {
       return bareGit(["rev-parse", "--verify", "-q", `refs/heads/${branch}`]);
@@ -67,7 +83,10 @@ async function setup({ misbuild = false } = {}) {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
-    const path = decodeURIComponent(new URL(req.url ?? "", "http://x").pathname).replace("/repos/acme/web/git/", "");
+    const path = decodeURIComponent(new URL(req.url ?? "", "http://x").pathname).replace(
+      "/repos/acme/web/git/",
+      "",
+    );
     calls.push({ method: req.method ?? "", path, body });
     const send = (status: number, data?: unknown) => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -76,21 +95,43 @@ async function setup({ misbuild = false } = {}) {
     try {
       if (req.method === "GET" && path.startsWith("ref/heads/")) {
         const sha = tip(path.slice("ref/heads/".length));
-        return sha ? send(200, { object: { sha, type: "commit" } }) : send(404, { message: "Not Found" });
+        return sha
+          ? send(200, { object: { sha, type: "commit" } })
+          : send(404, { message: "Not Found" });
       }
-      if (req.method === "POST" && path === "blobs") return send(201, { sha: bareGit(["hash-object", "-w", "--stdin"], Buffer.from(body.content, "base64")) });
+      if (req.method === "POST" && path === "blobs")
+        return send(201, {
+          sha: bareGit(["hash-object", "-w", "--stdin"], Buffer.from(body.content, "base64")),
+        });
       if (req.method === "POST" && path === "trees") {
         const env = { GIT_INDEX_FILE: join(root, `index-${indexes++}`) };
-        bareGit(body.base_tree ? ["read-tree", body.base_tree] : ["read-tree", "--empty"], undefined, env);
-        const info = body.tree.map((e: any) => (e.sha === null ? `0 ${"0".repeat(40)}\t${e.path}` : `${e.mode} ${e.sha}\t${e.path}`));
-        bareGit(["update-index", "--index-info"], `${(misbuild ? info.slice(1) : info).join("\n")}\n`, env);
+        bareGit(
+          body.base_tree ? ["read-tree", body.base_tree] : ["read-tree", "--empty"],
+          undefined,
+          env,
+        );
+        const info = body.tree.map((e: any) =>
+          e.sha === null ? `0 ${"0".repeat(40)}\t${e.path}` : `${e.mode} ${e.sha}\t${e.path}`,
+        );
+        bareGit(
+          ["update-index", "--index-info"],
+          `${(misbuild ? info.slice(1) : info).join("\n")}\n`,
+          env,
+        );
         return send(201, { sha: bareGit(["write-tree"], undefined, env) });
       }
       if (req.method === "POST" && path === "commits") {
         // GitHub signs a commit an app makes only when it names no author, committer or signature.
         const verified = !body.author && !body.committer && !body.signature;
-        const sha = bareGit(["commit-tree", body.tree, ...body.parents.flatMap((p: string) => ["-p", p])], body.message, APP);
-        return send(201, { sha, verification: { verified, reason: verified ? "valid" : "unsigned" } });
+        const sha = bareGit(
+          ["commit-tree", body.tree, ...body.parents.flatMap((p: string) => ["-p", p])],
+          body.message,
+          APP,
+        );
+        return send(201, {
+          sha,
+          verification: { verified, reason: verified ? "valid" : "unsigned" },
+        });
       }
       if (req.method === "PATCH" && path.startsWith("refs/heads/")) {
         const branch = path.slice("refs/heads/".length);
@@ -109,7 +150,8 @@ async function setup({ misbuild = false } = {}) {
         return send(200, { object: { sha: body.sha } });
       }
       if (req.method === "POST" && path === "refs") {
-        if (tip(body.ref.slice("refs/heads/".length))) return send(422, { message: "Reference already exists" });
+        if (tip(body.ref.slice("refs/heads/".length)))
+          return send(422, { message: "Reference already exists" });
         bareGit(["update-ref", body.ref, body.sha]);
         return send(201, { object: { sha: body.sha } });
       }
@@ -131,7 +173,10 @@ async function setup({ misbuild = false } = {}) {
   /** The sandbox's `git`, as the agent runs it. */
   const git = (...args: string[]) =>
     new Promise<{ code: number | null; err: string }>((resolve) => {
-      const child = spawn("sh", [GIT, ...args], { cwd: work, env: { ...ENV, GITHUB_API_URL: api } });
+      const child = spawn("sh", [GIT, ...args], {
+        cwd: work,
+        env: { ...ENV, GITHUB_API_URL: api },
+      });
       let err = "";
       child.stderr.on("data", (d) => (err += d));
       child.stdout.on("data", (d) => (err += d));
@@ -149,7 +194,16 @@ async function setup({ misbuild = false } = {}) {
     sh(work, ["commit", "-q", "-m", message]);
     return sh(work, ["rev-parse", "HEAD"]);
   };
-  return { work, bare, calls, git, commit, tip, local: (...args: string[]) => sh(work, args), remote: (...args: string[]) => bareGit(args) };
+  return {
+    work,
+    bare,
+    calls,
+    git,
+    commit,
+    tip,
+    local: (...args: string[]) => sh(work, args),
+    remote: (...args: string[]) => bareGit(args),
+  };
 }
 
 const treeOf = (run: (...a: string[]) => string, rev: string) => run("rev-parse", `${rev}^{tree}`);
@@ -161,7 +215,10 @@ test("a push makes each commit again on GitHub, signed, and the branch moves ont
   chmodSync(join(r.work, "run.sh"), 0o755);
   symlinkSync("README.md", join(r.work, "link"));
   const first = r.commit("add the script\n\nWith a body.", { "src/app/page.ts": "export {};\n" });
-  const second = r.commit("change the page, drop old.txt", { "src/app/page.ts": "export const x = 1;\n", "old.txt": null });
+  const second = r.commit("change the page, drop old.txt", {
+    "src/app/page.ts": "export const x = 1;\n",
+    "old.txt": null,
+  });
   const trees = [treeOf(r.local, first), treeOf(r.local, second)];
   const messages = [first, second].map((c) => r.local("log", "-1", "--format=%B", c));
 
@@ -170,11 +227,21 @@ test("a push makes each commit again on GitHub, signed, and the branch moves ont
 
   const made = r.remote("rev-list", "--reverse", "main..factory/7").split("\n");
   assert.equal(made.length, 2);
-  assert.deepEqual(made.map((c) => treeOf(r.remote, c)), trees);
-  assert.deepEqual(made.map((c) => r.remote("log", "-1", "--format=%B", c)), messages);
-  assert.deepEqual(made.map((c) => r.remote("log", "-1", "--format=%cn", c)), ["factory[bot]", "factory[bot]"]);
+  assert.deepEqual(
+    made.map((c) => treeOf(r.remote, c)),
+    trees,
+  );
+  assert.deepEqual(
+    made.map((c) => r.remote("log", "-1", "--format=%B", c)),
+    messages,
+  );
+  assert.deepEqual(
+    made.map((c) => r.remote("log", "-1", "--format=%cn", c)),
+    ["factory[bot]", "factory[bot]"],
+  );
   assert.equal(r.remote("rev-parse", `${made[0]}^`), r.remote("rev-parse", "main"));
-  for (const call of r.calls.filter((c) => c.path === "commits")) assert.equal(call.body.author ?? call.body.committer, undefined);
+  for (const call of r.calls.filter((c) => c.path === "commits"))
+    assert.equal(call.body.author ?? call.body.committer, undefined);
   assert.equal(r.remote("ls-tree", "factory/7", "run.sh").split(" ")[0], "100755");
   assert.equal(r.remote("ls-tree", "factory/7", "link").split(" ")[0], "120000");
 
@@ -209,7 +276,12 @@ test("the next push sends only what GitHub lacks", async () => {
   assert.equal(push.code, 0, push.err);
 
   assert.equal(r.calls.filter((c) => c.path === "commits").length, 1);
-  assert.deepEqual(r.calls.filter((c) => c.path === "blobs").map((c) => Buffer.from(c.body.content, "base64").toString()), ["b, again\n"]);
+  assert.deepEqual(
+    r.calls
+      .filter((c) => c.path === "blobs")
+      .map((c) => Buffer.from(c.body.content, "base64").toString()),
+    ["b, again\n"],
+  );
   assert.equal(r.remote("rev-parse", "factory/7^"), signed);
   assert.equal(r.local("rev-parse", "HEAD"), r.tip("factory/7"));
 });
@@ -224,7 +296,10 @@ test("a push behind GitHub's branch is rejected before anything is sent", async 
   assert.equal(push.code, 1);
   assert.match(push.err, /\[rejected\].*non-fast-forward/);
   assert.equal(r.tip("main"), theirs);
-  assert.deepEqual(r.calls.filter((c) => c.method !== "GET"), []);
+  assert.deepEqual(
+    r.calls.filter((c) => c.method !== "GET"),
+    [],
+  );
 });
 
 test("--force replaces the branch with the amended commit", async () => {
@@ -256,7 +331,10 @@ test("a merge keeps both parents: the signed branch and GitHub's main", async ()
 
   const push = await r.git("push");
   assert.equal(push.code, 0, push.err);
-  assert.deepEqual(r.remote("rev-list", "--parents", "-n1", "factory/7").split(" ").slice(1), [signedMine, theirs]);
+  assert.deepEqual(r.remote("rev-list", "--parents", "-n1", "factory/7").split(" ").slice(1), [
+    signedMine,
+    theirs,
+  ]);
 });
 
 test("gh pr create's push, HEAD to a new branch, signs it and sets the upstream", async () => {
@@ -276,7 +354,14 @@ test("--force-with-lease refuses when GitHub's branch moved since the last fetch
   r.local("switch", "-q", "-c", "factory/7");
   r.commit("draft", { "a.txt": "draft\n" });
   assert.equal((await r.git("push", "-u", "origin", "factory/7")).code, 0);
-  const theirs = r.remote("commit-tree", treeOf(r.remote, "factory/7"), "-p", "factory/7", "-m", "theirs");
+  const theirs = r.remote(
+    "commit-tree",
+    treeOf(r.remote, "factory/7"),
+    "-p",
+    "factory/7",
+    "-m",
+    "theirs",
+  );
   r.remote("update-ref", "refs/heads/factory/7", theirs);
   r.local("commit", "-q", "--amend", "-m", "final");
 
@@ -295,6 +380,19 @@ test("--delete removes the branch from GitHub", async () => {
   const push = await r.git("push", "origin", "--delete", "factory/7");
   assert.equal(push.code, 0, push.err);
   assert.equal(r.tip("factory/7"), null);
+});
+
+test("bare git push refuses when a branch's upstream has a different name (push.default=simple)", async () => {
+  const r = await setup();
+  const before = r.tip("main");
+  r.local("switch", "-q", "-c", "fix/feature", "origin/main");
+  r.commit("feature work", { "feature.txt": "hello\n" });
+
+  const push = await r.git("push");
+  assert.equal(push.code, 128);
+  assert.match(push.err, /upstream branch of your current branch does not match/);
+  assert.equal(r.tip("main"), before);
+  assert.deepEqual(r.calls, []);
 });
 
 test("tags are refused, and nothing is sent", async () => {

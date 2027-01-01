@@ -5,8 +5,12 @@ export type Project = { team: string; name: string } | null;
 /** The project a Vercel OIDC token names: its team's slug and its own name, or null when it doesn't read as one. */
 export function projectOf(jwt: string): Project {
   try {
-    const { owner, project } = JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString());
-    return typeof owner === "string" && typeof project === "string" ? { team: owner, name: project } : null;
+    const { owner, project } = JSON.parse(
+      Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString(),
+    );
+    return typeof owner === "string" && typeof project === "string"
+      ? { team: owner, name: project }
+      : null;
   } catch {
     return null;
   }
@@ -14,7 +18,9 @@ export function projectOf(jwt: string): Project {
 
 /** Where a project's environment variables are kept in Vercel's dashboard: null when the project isn't known. */
 export const envVarsPage = (project: Project): string | null =>
-  project ? `https://vercel.com/${project.team}/${project.name}/settings/environment-variables` : null;
+  project
+    ? `https://vercel.com/${project.team}/${project.name}/settings/environment-variables`
+    : null;
 
 /**
  * This factory's name on its team: its Vercel project's. What a team keeps one of per name is named
@@ -33,7 +39,9 @@ export function projectName(env: Env = process.env): string {
  * a `.` in the project's name is a `-`, and a long name is cut to leave a repo's room.
  */
 export function channel(name?: string, env: Env = process.env): string {
-  const home = `project-${projectName(env).toLowerCase().replace(/[^a-z0-9_-]/g, "-")}`.slice(0, 48);
+  const home = `project-${projectName(env)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "-")}`.slice(0, 48);
   return name ? `${home}/${name}` : home;
 }
 
@@ -43,7 +51,9 @@ export function channel(name?: string, env: Env = process.env): string {
  * long name is cut to fit.
  */
 export function slackChannel(suffix: string, env: Env = process.env): string {
-  const name = projectName(env).toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+  const name = projectName(env)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "-");
   return `#${name.slice(0, 80 - suffix.length)}${suffix}`;
 }
 
@@ -57,7 +67,9 @@ export function slackChannel(suffix: string, env: Env = process.env): string {
 export function boardNamed(env: Env = process.env): string | null {
   const named = env.BOARD_NAME;
   if (named && (named.startsWith("-") || /["$`\\%!\p{Cc}]/u.test(named)))
-    throw new Error('BOARD_NAME names a board the factory can\'t put in a command: one that starts with - or holds any of " $ ` \\ % !');
+    throw new Error(
+      "BOARD_NAME names a board the factory can't put in a command: one that starts with - or holds any of \" $ ` \\ % !",
+    );
   return named || (env.VERCEL_ENV === "production" ? null : "factory-dev");
 }
 
@@ -66,4 +78,5 @@ export function boardNamed(env: Env = process.env): string | null {
  * as it is, and anything else in double quotes, which every shell reads alike for what
  * `boardNamed` lets through.
  */
-export const nameFlag = (board: string | null): string => (board === null ? "" : ` --name ${/^[A-Za-z0-9._-]+$/.test(board) ? board : `"${board}"`}`);
+export const nameFlag = (board: string | null): string =>
+  board === null ? "" : ` --name ${/^[A-Za-z0-9._-]+$/.test(board) ? board : `"${board}"`}`;

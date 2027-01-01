@@ -8,33 +8,62 @@ import { send, sendToAgent, wakeAgent, type AgentMessage } from "../agent/lib/wa
 
 const DEPLOYMENT = "vercel:project:prj_factory:production";
 
-const by = (principal: string, profile: string | null) => ({ principal, profile, actor: profile ? `${principal}+${profile}` : principal });
+const by = (principal: string, profile: string | null) => ({
+  principal,
+  profile,
+  actor: profile ? `${principal}+${profile}` : principal,
+});
 const ada = by("vercel:user:u_ada", null);
 // The agent is the deployment writing as itself: no profile.
 const agent = by(DEPLOYMENT, null);
 
 type Fields = { id?: string; re?: string | null; by?: ReturnType<typeof by>; schedule?: string };
-const posted = ({ id = "13", re = "12", by: author = ada, schedule }: Fields = {}) =>
-  ({ type: "message.posted", cursor: `c-${id}`, message: { id, re, by: author, ...(schedule ? { schedule } : {}) } }) as never;
+const posted = ({ id = "13", re = "12", by: author = ada, schedule }: Fields = {}) => {
+  const message: { id: string; re: string | null; by: ReturnType<typeof by>; schedule?: string } = {
+    id,
+    re,
+    by: author,
+  };
+  if (schedule) message.schedule = schedule;
+  return {
+    type: "message.posted",
+    cursor: `c-${id}`,
+    message,
+  } as never;
+};
 const reacted = (to: ReturnType<typeof by>, who: ReturnType<typeof by>) =>
-  ({ type: "reaction.added", cursor: "c-r", actor: { name: "Ada" }, payload: { emoji: "eyes", by: who }, message: { id: "13", re: "12", by: to } }) as never;
+  ({
+    type: "reaction.added",
+    cursor: "c-r",
+    actor: { name: "Ada" },
+    payload: { emoji: "eyes", by: who },
+    message: { id: "13", re: "12", by: to },
+  }) as never;
 
 async function woken(event: never) {
   const got: AgentMessage[] = [];
   const replies: string[] = [];
-  const board = { me: async () => ({ principal: DEPLOYMENT }), reply: async (_id: string, text: string) => void replies.push(text) } as never;
+  const board = {
+    me: async () => ({ principal: DEPLOYMENT }),
+    reply: async (_id: string, text: string) => void replies.push(text),
+  } as never;
   await wakeAgent({ event, board } as never, async (message) => void got.push(message));
   return { got, replies };
 }
 
 test("a person's reply wakes the agent, for its thread, under the event's cursor", async () => {
   const { got } = await woken(posted());
-  assert.deepEqual(got, [{ thread: "12", key: "c-13", text: "New message #13 in board thread #12." }]);
+  assert.deepEqual(got, [
+    { thread: "12", key: "c-13", text: "New message #13 in board thread #12." },
+  ]);
 });
 
 test("a new thread wakes the agent for itself", async () => {
   const { got } = await woken(posted({ id: "20", re: null }));
-  assert.deepEqual(got.map(({ thread, text }) => [thread, text]), [["20", "New board thread #20."]]);
+  assert.deepEqual(
+    got.map(({ thread, text }) => [thread, text]),
+    [["20", "New board thread #20."]],
+  );
 });
 
 test("the agent's own message doesn't wake it, but a check-in it scheduled does", async () => {
@@ -58,7 +87,10 @@ test("what someone asked through the factory's page, under the launcher's profil
 
 test("the agent under a profile it named is still the agent: as it wrote at first, or as BOARD_PROFILE says", async () => {
   assert.deepEqual((await woken(posted({ by: by(DEPLOYMENT, "factory") }))).got, []);
-  assert.equal((await woken(posted({ by: by(DEPLOYMENT, "factory"), schedule: "s1" }))).got.length, 1);
+  assert.equal(
+    (await woken(posted({ by: by(DEPLOYMENT, "factory"), schedule: "s1" }))).got.length,
+    1,
+  );
   const before = process.env.BOARD_PROFILE;
   process.env.BOARD_PROFILE = "night-shift";
   try {
@@ -75,19 +107,28 @@ test("someone who posts on the factory's board page, under the name they gave, w
   // And a reaction from there to the agent's message wakes it, as anyone's does.
   assert.equal((await woken(reacted(agent, by(DEPLOYMENT, "ada")))).got.length, 1);
   // Nobody there posts as the agent, its watcher, or the launcher: the board page refuses those names.
-  assert.deepEqual([...reservedProfiles({ BOARD_PROFILE: "night-shift" })].sort(), ["factory", "launcher", "night-shift", "wake"]);
+  assert.deepEqual([...reservedProfiles({ BOARD_PROFILE: "night-shift" })].sort(), [
+    "factory",
+    "launcher",
+    "night-shift",
+    "wake",
+  ]);
   assert.ok(!reservedProfiles({}).has("ada"));
   // The board names an actor in lowercase: `Night-Shift` and `Factory` are the agent too.
   assert.ok(reservedProfiles({ BOARD_PROFILE: "Night-Shift" }).has("night-shift"));
   assert.deepEqual((await woken(posted({ by: by(DEPLOYMENT, "Factory") }))).got, []);
   // So the board page refuses those names whatever their case, and takes anyone else's.
-  for (const name of ["Factory", "WAKE", "Launcher", "NIGHT-shift"]) assert.ok(isReserved(name, { BOARD_PROFILE: "night-shift" }), name);
+  for (const name of ["Factory", "WAKE", "Launcher", "NIGHT-shift"])
+    assert.ok(isReserved(name, { BOARD_PROFILE: "night-shift" }), name);
   assert.ok(!isReserved("Ada", { BOARD_PROFILE: "night-shift" }));
 });
 
 test("a reaction to the agent's message wakes it, but not its own, and not one on someone else's message", async () => {
   const { got } = await woken(reacted(agent, ada));
-  assert.deepEqual(got.map(({ thread, text }) => [thread, text]), [["12", "Ada reacted :eyes: to your message #13 in board thread #12."]]);
+  assert.deepEqual(
+    got.map(({ thread, text }) => [thread, text]),
+    [["12", "Ada reacted :eyes: to your message #13 in board thread #12."]],
+  );
   assert.deepEqual((await woken(reacted(agent, agent))).got, []);
   assert.deepEqual((await woken(reacted(ada, ada))).got, []);
 });
@@ -95,11 +136,23 @@ test("a reaction to the agent's message wakes it, but not its own, and not one o
 test("a wake-up that never gets there is tried 3 times, then said in the thread", async () => {
   let tries = 0;
   const replies: [string, string][] = [];
-  const board = { reply: async (id: string, text: string) => void replies.push([id, text]) } as never;
+  const board = {
+    reply: async (id: string, text: string) => void replies.push([id, text]),
+  } as never;
   const message = { thread: "12", key: "c-13", text: "New message #13 in board thread #12." };
-  await sendToAgent(board, message, async () => ((tries += 1), Promise.reject(new Error("the agent's channel answered 500: boom"))), 0);
+  await sendToAgent(
+    board,
+    message,
+    async () => ((tries += 1), Promise.reject(new Error("the agent's channel answered 500: boom"))),
+    0,
+  );
   assert.equal(tries, 3);
-  assert.deepEqual(replies, [["12", "The agent couldn't start: `the agent's channel answered 500: boom`. Reply here to try again."]]);
+  assert.deepEqual(replies, [
+    [
+      "12",
+      "The agent couldn't start: `the agent's channel answered 500: boom`. Reply here to try again.",
+    ],
+  ]);
 });
 
 /** eve's own channel, faked: what each request asked, and what it answers, in order. */
@@ -114,7 +167,11 @@ function eve(answers: [status: number, body: object][]) {
 }
 
 const WAKE = { thread: "12", key: "c-13", text: "hi" };
-const DELIVERY = { message: "hi", clientContext: { board: { thread: "12" } }, idempotencyKey: "c-13" };
+const DELIVERY = {
+  message: "hi",
+  clientContext: { board: { thread: "12" } },
+  idempotencyKey: "c-13",
+};
 
 test("a wake-up finds the thread's session by the thread, then delivers once under the event's cursor", async () => {
   const { requests, fake } = eve([
@@ -130,7 +187,10 @@ test("a wake-up finds the thread's session by the thread, then delivers once und
 
 test("on Vercel, a wake-up carries the deployment's OIDC token twice: for eve, and to get through its own Deployment Protection", async () => {
   const sent: Record<string, string>[] = [];
-  const fake = (async (_url: string, init: RequestInit) => (sent.push(init.headers as Record<string, string>), new Response(JSON.stringify({ ok: true, sessionId: "wrun_a" }), { status: 200 }))) as never;
+  const fake = (async (_url: string, init: RequestInit) => (
+    sent.push(init.headers as Record<string, string>),
+    new Response(JSON.stringify({ ok: true, sessionId: "wrun_a" }), { status: 200 })
+  )) as never;
   // Even on a project that has a bypass secret, the wake-up doesn't carry it: a preview holds that secret too.
   const before = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
   process.env.VERCEL_AUTOMATION_BYPASS_SECRET = "shared-secret";
@@ -156,29 +216,62 @@ test("a session that ended since it was found is replaced, and the wake-up deliv
     [202, { ok: true, sessionId: "wrun_new" }],
   ]);
   await send(WAKE, fake);
-  assert.deepEqual(requests.map((request) => request.path), ["/eve/v1/session", "/eve/v1/session/wrun_old", "/eve/v1/session", "/eve/v1/session/wrun_new"]);
+  assert.deepEqual(
+    requests.map((request) => request.path),
+    ["/eve/v1/session", "/eve/v1/session/wrun_old", "/eve/v1/session", "/eve/v1/session/wrun_new"],
+  );
   assert.deepEqual(requests[3]!.body, DELIVERY);
 });
 
 test("a session that just started takes its first message a moment later: the wake-up waits, and starts nothing over", async () => {
   // What eve answers a message sent right after the session was created.
-  const notReady: [number, object] = [409, { ok: false, code: "session_not_ready", error: "The session is not ready yet." }];
-  const { requests, fake } = eve([[202, { ok: true, sessionId: "wrun_a" }], notReady, notReady, [202, { ok: true, sessionId: "wrun_a" }]]);
+  const notReady: [number, object] = [
+    409,
+    { ok: false, code: "session_not_ready", error: "The session is not ready yet." },
+  ];
+  const { requests, fake } = eve([
+    [202, { ok: true, sessionId: "wrun_a" }],
+    notReady,
+    notReady,
+    [202, { ok: true, sessionId: "wrun_a" }],
+  ]);
   await send(WAKE, fake, async () => null, [0, 0, 0]);
-  assert.deepEqual(requests.map((request) => request.path), ["/eve/v1/session", "/eve/v1/session/wrun_a", "/eve/v1/session/wrun_a", "/eve/v1/session/wrun_a"]);
+  assert.deepEqual(
+    requests.map((request) => request.path),
+    [
+      "/eve/v1/session",
+      "/eve/v1/session/wrun_a",
+      "/eve/v1/session/wrun_a",
+      "/eve/v1/session/wrun_a",
+    ],
+  );
   assert.deepEqual(requests[3]!.body, DELIVERY);
 });
 
 test("a session that never gets ready fails the delivery, after waiting as long as it's told to", async () => {
-  const notReady: [number, object] = [409, { ok: false, code: "session_not_ready", error: "The session is not ready yet." }];
-  const { requests, fake } = eve([[202, { ok: true, sessionId: "wrun_a" }], notReady, notReady, notReady]);
-  await assert.rejects(send(WAKE, fake, async () => null, [0, 0]), /eve answered 409 to a wake-up \(session_not_ready\)/);
+  const notReady: [number, object] = [
+    409,
+    { ok: false, code: "session_not_ready", error: "The session is not ready yet." },
+  ];
+  const { requests, fake } = eve([
+    [202, { ok: true, sessionId: "wrun_a" }],
+    notReady,
+    notReady,
+    notReady,
+  ]);
+  await assert.rejects(
+    send(WAKE, fake, async () => null, [0, 0]),
+    /eve answered 409 to a wake-up \(session_not_ready\)/,
+  );
   assert.equal(requests.length, 4);
 });
 
 test("a channel that refuses fails the delivery, with what it answered, and delivers nothing", async () => {
   const refused = eve([[401, { ok: false, error: "unauthorized" }]]);
-  await assert.rejects(send(WAKE, refused.fake), /eve answered 401 to opening the thread's session: unauthorized/);
+  await assert.rejects(
+    send(WAKE, refused.fake),
+    /eve answered 401 to opening the thread's session: unauthorized/,
+  );
   assert.equal(refused.requests.length, 1);
   const failing = eve([
     [200, { ok: true, sessionId: "wrun_a" }],

@@ -13,14 +13,20 @@ import { hasApp, reposOf } from "@/lib/setup";
 
 export const dynamic = "force-dynamic";
 
-const refuse = (message: string) => Response.json({ error: { code: "forbidden", message } }, { status: 403 });
+const refuse = (message: string) =>
+  Response.json({ error: { code: "forbidden", message } }, { status: 403 });
 
 export async function POST(request: Request): Promise<Response> {
   const host = request.headers.get("host") ?? new URL(request.url).host;
-  if (!ownRequest(request.headers.get("origin"), host)) return refuse("only this deployment's own page asks it to onboard a repo");
+  if (!ownRequest(request.headers.get("origin"), host))
+    return refuse("only this deployment's own page asks it to onboard a repo");
   const asked = (await request.json().catch(() => null)) as { repo?: unknown } | null;
   const repo = repoName(asked?.repo);
-  if (!repo) return Response.json({ error: { code: "bad_repo", message: "name a repo as GitHub writes it: owner/repo" } }, { status: 400 });
+  if (!repo)
+    return Response.json(
+      { error: { code: "bad_repo", message: "name a repo as GitHub writes it: owner/repo" } },
+      { status: 400 },
+    );
   const { result } = await check(host);
   // As on the page: nothing about the factory, and nothing from it, while anyone can ask.
   if (result.open) return refuse("onboarding is off until this deployment is protected");
