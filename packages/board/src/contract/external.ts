@@ -129,6 +129,8 @@ export const ExternalEvent = z.discriminatedUnion('kind', [
     links: z.array(ExternalLink).max(LINKS_PER_MESSAGE_MAX).optional(),
     /** The platform's users its text mentions, each written there as `@[<their id>]`. Older events have none. */
     mentioned: z.array(MentionedUser).max(MENTIONED_PER_MESSAGE_MAX).optional(),
+    /** What the platform says the message is about, as labels on the message it lands as, a root or a reply. Older events have none. */
+    labels: z.record(z.string(), z.string()).optional(),
   }),
   z.object({
     kind: z.literal('edited'),

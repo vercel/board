@@ -811,14 +811,15 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           id: await writeId(0),
         }
         // A reply kept on the board: no other platform gets it. A root always syncs, so its thread can.
-        const reply = { ...base, ...(overrides.noSync ? { noSync: true } : {}) }
+        // What the platform says a message is about is on the message itself, a reply's as a root's.
+        const reply = { ...base, ...(event.labels && Object.keys(event.labels).length ? { labels: event.labels } : {}), ...(overrides.noSync ? { noSync: true } : {}) }
         if (rootId !== undefined) {
           await setExtraLabels(event.author, rootId)
           return result(await post({ ...reply, re: rootId }))
         }
         const fetched = await platform.fetchRoot(native(event.thread))
         if (fetched === null) {
-          const draft = rootDraft({ text: event.text, labels: {}, author: event.author, raw })
+          const draft = rootDraft({ text: event.text, labels: event.labels ?? {}, author: event.author, raw })
           return result(await post({ ...base, channel, text: clampText(withNotes(overrides.text ?? draft.text, notes), attachments.length > 0), labels: labels(draft.labels) }))
         }
         const draft = rootDraft({ ...fetched, raw: fetched.raw ?? null })
