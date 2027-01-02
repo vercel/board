@@ -29,6 +29,9 @@ const page = {
   logLevel: 'warn',
 } satisfies InlineConfig
 
+const engine = /^experimental-a2(\/|$)/
+const cliDependencies = [engine, 'zod', 'jose']
+
 export default defineConfig([
   {
     entry: {
@@ -54,7 +57,6 @@ export default defineConfig([
       'sync-plain': 'src/sync/plain.ts',
       'sync-connect': 'src/sync/connect.ts',
       'sync-jira': 'src/sync/jira.ts',
-      cli: 'src/cli/bin.ts',
       // `@vercel/board/cli`: the CLI for another one to embed, as `vercel board`, without `inspect`
       // or `serve`.
       'cli-embedded': 'src/cli/embedded.ts',
@@ -71,14 +73,29 @@ export default defineConfig([
     inputOptions: { experimental: { chunkOptimization: false } },
     dts: true,
     // The local board's engine is inlined: what board runs of experimental-a2 ships in dist, its types
-    // too, so installing board installs no experimental-a2, and nothing else from node_modules is.
+    // too, so installing board installs no experimental-a2, and the SDK keeps its other dependencies external.
     deps: {
-      alwaysBundle: [/^experimental-a2(\/|$)/],
-      onlyBundle: [/^experimental-a2(\/|$)/],
-      dts: { alwaysBundle: [/^experimental-a2(\/|$)/] },
+      alwaysBundle: [engine],
+      onlyBundle: [engine],
+      dts: { alwaysBundle: [engine] },
     },
     plugins: [inspectorPage()],
     clean: true,
+  },
+  // Standalone commands start a fresh Node process each time. Bundle the small modules
+  // they load on startup here so SDK consumers can still share their own Zod and JOSE.
+  {
+    entry: { cli: 'src/cli/bin.ts' },
+    format: 'esm',
+    platform: 'node',
+    target: 'node22',
+    dts: false,
+    minify: true,
+    clean: false,
+    deps: {
+      alwaysBundle: cliDependencies,
+      onlyBundle: cliDependencies,
+    },
   },
 ])
 
