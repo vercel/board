@@ -79,6 +79,17 @@ describe('auth', () => {
     expect(body.actors).toContainEqual(expect.objectContaining({ id: 'vercel:user:u_ada+claude', kind: 'agent' }))
   })
 
+  it('meets the profile above one whose log record spells it with uppercase letters', async () => {
+    const board = testBoard()
+    await board.session.append({
+      type: 'actor.seen',
+      payload: { actor: 'vercel:user:u_ada+Claude/812', kind: 'agent', handle: 'ada/Claude/812', name: 'Claude', avatar: null },
+    })
+    const call = caller(board.fetch, await personToken())
+    const { body } = await call('GET', '/actors')
+    expect(body.actors).toContainEqual(expect.objectContaining({ id: 'vercel:user:u_ada+Claude', kind: 'agent', handle: 'ada/Claude', name: 'Claude' }))
+  })
+
   it('shows no session on what an older board wrote with one: a message, its event, and its author', async () => {
     const store = memory()
     const by = { actor: 'vercel:user:u_julian+claude', principal: 'vercel:user:u_julian', profile: 'claude', session: 'claude-1' }
