@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { ReactionEvent } from 'chat'
+import type { CardElement, PostableCard, PostableMarkdown, ReactionEvent } from 'chat'
 import type { z } from 'zod'
 import { ChatSyncProvider, type ChatInput, type ChatTransport } from './chat-provider.ts'
 import { envelope, eventSchema } from './events.ts'
@@ -31,19 +31,22 @@ export type ChatSdkOptions<P extends string = string> = Omit<ChatTransport, 'pla
  * Syncs any Chat SDK adapter with the board: `sync` is what each event does, both ways, like
  * `channels({ '-1001234567890': 'support' })`. Channels are the adapter's own IDs, without its
  * prefix. Slack, GitHub, and Linear have entries of their own, with more than this reads.
+ *
+ * A renderer's layout is a Chat SDK card (`CardElement`), which the adapter posts as the
+ * platform's own, with the markdown as its fallback text.
  */
-export function chatSdk<P extends string>(options: ChatSdkOptions<P> & { platform: P }, sync: SyncFn<ChatSdkEvent<P>>): SyncProvider<ChatSdkEvent<P>>
-export function chatSdk(options: ChatSdkOptions, sync: SyncFn<ChatSdkEvent>): SyncProvider<ChatSdkEvent>
-export function chatSdk(options: ChatSdkOptions, sync: SyncFn<ChatSdkEvent>): SyncProvider<ChatSdkEvent> {
+export function chatSdk<P extends string>(options: ChatSdkOptions<P> & { platform: P }, sync: SyncFn<ChatSdkEvent<P>, CardElement>): SyncProvider<ChatSdkEvent<P>, CardElement>
+export function chatSdk(options: ChatSdkOptions, sync: SyncFn<ChatSdkEvent, CardElement>): SyncProvider<ChatSdkEvent, CardElement>
+export function chatSdk(options: ChatSdkOptions, sync: SyncFn<ChatSdkEvent, CardElement>): SyncProvider<ChatSdkEvent, CardElement> {
   if (!options?.adapter?.name) throw new Error('chatSdk needs a Chat SDK adapter: chatSdk({ adapter }, channels({ … }))')
   return new ChatSdkProvider(options, sync)
 }
 
-class ChatSdkProvider<P extends string> extends ChatSyncProvider<ChatSdkEvent<P>> {
+class ChatSdkProvider<P extends string> extends ChatSyncProvider<ChatSdkEvent<P>, CardElement> {
   private readonly schema: ReturnType<typeof schemaOf<P>>
   private readonly reactionId: ((reaction: ReactionEvent) => string) | undefined
 
-  constructor({ platform, reactionId, ...transport }: ChatSdkOptions<P>, sync: SyncFn<ChatSdkEvent<P>>) {
+  constructor({ platform, reactionId, ...transport }: ChatSdkOptions<P>, sync: SyncFn<ChatSdkEvent<P>, CardElement>) {
     const name = platform ?? (transport.adapter.name as P)
     super({ ...transport, platform: name }, sync)
     this.schema = schemaOf(name)
@@ -67,6 +70,11 @@ class ChatSdkProvider<P extends string> extends ChatSyncProvider<ChatSdkEvent<P>
     const delivery = this.delivery()
     if (delivery === null) throw new Error(`${this.platform}: a reaction outside a webhook has no identity; pass reactionId`)
     return createHash('sha256').update(delivery).digest('base64url')
+  }
+
+  /** A message a renderer gave a card: the card, which the adapter lays out as the platform's own, and the markdown for what can't show it. */
+  protected override postable(body: PostableMarkdown, card: CardElement | undefined): PostableMarkdown | PostableCard {
+    return card ? { card, fallbackText: body.markdown } : body
   }
 
   override event(context: SyncContext): ChatSdkEvent<P> {

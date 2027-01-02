@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
-import type { Adapter, Author as ChatAuthor, Chat, FileUpload, Message as ChatMessage, ReactionEvent, StateAdapter } from 'chat'
+import type { Adapter, Author as ChatAuthor, Chat, FileUpload, Message as ChatMessage, PostableCard, PostableMarkdown, ReactionEvent, StateAdapter } from 'chat'
 import type { Actor } from '../contract/folds.ts'
 import { LINKS_PER_MESSAGE_MAX, type ExternalAuthor, type ExternalEvent, type ExternalFile, type ExternalLink } from '../contract/external.ts'
-import { SyncProvider, ResolvedTarget, type Receive, type ReceivedEvent, type ProviderOptions, type ProviderPost, type ProviderFile, type ProviderDelivery, type FileDelivery, type FetchedLink } from './provider.ts'
+import { SyncProvider, ResolvedTarget, type AnySyncProvider, type Receive, type ReceivedEvent, type ProviderOptions, type ProviderPost, type ProviderFile, type ProviderDelivery, type FileDelivery, type FetchedLink } from './provider.ts'
 import type { ProviderEvent, SyncRoot } from './events.ts'
 import type { SyncFn } from './fn.ts'
 import type { SourceJoin, SourceRead } from '../api/routes.ts'
@@ -44,7 +44,7 @@ export type ChatTransport = Omit<ProviderOptions, 'uploadsFiles'> & {
    * A target's channel and kind, called on the provider. Without it, the adapter reads the target
    * as a thread: one it reads as its own channel, or can't read, is a channel.
    */
-  resolveTarget?(this: SyncProvider, target: string): Promise<ResolvedTarget>
+  resolveTarget?(this: AnySyncProvider, target: string): Promise<ResolvedTarget>
   groupThread?(thread: string): string
   channelOf?(thread: string): string
   isRoot?(thread: string, message: string): boolean
@@ -91,7 +91,7 @@ const externalFile = (file: NonNullable<ChatMessage['attachments']>[number]): Ex
   ...(file.fetchMetadata ? { fetchMetadata: file.fetchMetadata } : {}),
 })
 
-export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> extends SyncProvider<E> {
+export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent, L = never> extends SyncProvider<E, L> {
   protected readonly transport: ChatTransport
   private readonly chat: Chat
   private readonly state: StateAdapter
@@ -99,7 +99,7 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
   private readonly receiving = new AsyncLocalStorage<Receiving | null>()
   private initialized: Promise<void> | undefined
 
-  constructor(transport: ChatTransport, sync: SyncFn<E>) {
+  constructor(transport: ChatTransport, sync: SyncFn<E, L>) {
     super({ ...transport, uploadsFiles: !!transport.uploadFiles }, sync)
     this.transport = transport
     this.state = transport.state ?? ephemeralState()
@@ -333,14 +333,23 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
     const data = await fetch()
     return data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
   }
-  override async post(target: string, kind: ResolvedTarget['kind'], { as: _sender, deployments: _listed, files, ...body }: ProviderPost): Promise<ProviderDelivery> {
+  override async post(target: string, kind: ResolvedTarget['kind'], { as: _sender, deployments: _listed, layout, files, ...body }: ProviderPost<L>): Promise<ProviderDelivery> {
     if (kind === 'channel' && !this.canStartThreads) throw new Error(`${this.platform} cannot start threads`)
     await this.ready()
-    const sent = await (kind === 'channel' ? this.chat.channel(this.toChat(target)) : this.chat.thread(this.toChat(target))).post(files?.length ? { ...body, files: this.named(files) } : body)
+    const sent = await (kind === 'channel' ? this.chat.channel(this.toChat(target)) : this.chat.thread(this.toChat(target))).post(
+      files?.length ? { ...body, files: this.named(files) } : this.postable(body, layout),
+    )
     return { thread: this.toNative(sent.threadId), message: sent.id, ...(files?.length ? { files: this.transport.fileIds?.(sent.raw) ?? [] } : {}) }
   }
-  override async edit(thread: string, message: string, { as: _sender, deployments: _listed, files, ...body }: ProviderPost) {
-    await (await this.ready()).editMessage(this.toChat(thread), message, files ? { ...body, files: this.named(files) } : body)
+  override async edit(thread: string, message: string, { as: _sender, deployments: _listed, layout, files, ...body }: ProviderPost<L>) {
+    await (await this.ready()).editMessage(this.toChat(thread), message, files ? { ...body, files: this.named(files) } : this.postable(body, layout))
+  }
+  /**
+   * What Chat SDK is handed for a message of text alone: its markdown. A subclass whose layout Chat
+   * SDK takes hands it that, with the markdown as its fallback. One with files is markdown.
+   */
+  protected postable(body: PostableMarkdown, _layout: L | undefined): PostableMarkdown | PostableCard {
+    return body
   }
   override async delete(thread: string, message: string) { await (await this.ready()).deleteMessage(this.toChat(thread), message) }
   override async react(thread: string, message: string, emoji: string, added: boolean) {

@@ -21,8 +21,19 @@ export type RenderInput = {
   label: string
   target: string
 }
-/** How a platform shows a board message: markdown, which the platform converts to its own format. */
-export type Renderer = (input: RenderInput) => string
+/**
+ * A board message as a renderer writes it for a platform: markdown, which the platform converts to
+ * its own format, or that markdown with a `layout` in the platform's own terms, for a provider that
+ * lays messages out itself. `L` is the provider's layout type: none (`never`) unless it takes one,
+ * so a layout for a platform that has none doesn't compile.
+ *
+ * The markdown is the message: it says everything the layout shows, in words. It's what a
+ * notification shows, and what goes out wherever the provider drops the layout, which it may at
+ * any time (a message with files, a layout the platform refuses).
+ */
+export type Rendered<L = never> = string | { markdown: string; layout?: L }
+/** How a platform shows a board message: markdown, which the platform converts to its own format, and its layout where it takes one. */
+export type Renderer<L = never> = (input: RenderInput) => Rendered<L>
 
 export type FileDelivery = { message: string; files: string[] }
 
@@ -58,11 +69,16 @@ export type ProviderSender = { name: string; avatar: string | null; attribution?
  * `deployments` comes with Vercel's deployment comment, whose markdown lists them a line each,
  * for a platform that lays them out itself (Slack's table).
  */
-export type ProviderPost = {
+export type ProviderPost<L = unknown> = {
   markdown: string
   files?: ProviderFile[]
   as?: ProviderSender
   deployments?: VercelDeployment[]
+  /**
+   * The layout a renderer gave the message, as it gave it: never with files. The markdown says
+   * everything it shows, so a provider that can't lay it out posts the markdown instead.
+   */
+  layout?: L
   /** Written on another platform, not on the board: markup in it that notifies people here is the platform's to keep inert. */
   external?: boolean
 }
@@ -100,7 +116,11 @@ const routed = new WeakMap<object, Routes>()
 /** The channels a provider's sync function routes, when a helper made it: the webhook keeps only theirs. */
 export const routesFor = (provider: object): Routes | undefined => routed.get(provider)
 
-export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
+/**
+ * A provider that syncs one platform: `E` is the event its sync function reads, and `L` the layout
+ * its renderers may give a message, `never` for a platform that takes markdown alone.
+ */
+export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent, L = never> {
   readonly platform: string
   readonly canStartThreads: boolean
   readonly singleReaction: boolean
@@ -108,11 +128,12 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
   readonly postsWithFiles: boolean
   /** Which person on the board one of its users is, when this sync says: `ProviderOptions.person`. */
   readonly person: PersonOf | null
-  // A method's parameter is checked both ways, so a SlackProvider is still a SyncProvider.
-  private readonly fn: { run(sync: Sync<E>): unknown }
+  // A method's parameter is checked both ways, so a SlackProvider is still a SyncProvider. Sync's
+  // `deliver` takes any renderer, so a function that takes this provider's takes it too.
+  private readonly fn: { run(sync: Sync<E, unknown>): unknown }
   protected readonly options: ProviderOptions
 
-  constructor(options: ProviderOptions, sync: SyncFn<E>) {
+  constructor(options: ProviderOptions, sync: SyncFn<E, L>) {
     if (typeof sync !== 'function') throw new Error(`${options.platform} needs a sync function: what each event does, like channels({ '#dev': 'dev' })`)
     this.fn = { run: sync }
     const routes = routesOf(sync)
@@ -129,7 +150,7 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
   abstract receive(key: string, request: Request, emit: Receive): Promise<Response>
   abstract resolveChannel(key: string): Promise<string>
   abstract resolveTarget(target: string): Promise<ResolvedTarget>
-  abstract post(target: string, kind: ResolvedTarget['kind'], body: ProviderPost): Promise<ProviderDelivery>
+  abstract post(target: string, kind: ResolvedTarget['kind'], body: ProviderPost<L>): Promise<ProviderDelivery>
 
   /**
    * Tells whoever wrote in a platform thread what a middleware responded to the write of theirs it
@@ -192,7 +213,7 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
   async join(_target: string): Promise<SourceJoin> {
     throw new UnreadableError('unsupported', `${this.platform} can't join channels on demand`)
   }
-  async edit(_thread: string, _message: string, _body: ProviderPost): Promise<void> {}
+  async edit(_thread: string, _message: string, _body: ProviderPost<L>): Promise<void> {}
   async delete(_thread: string, _message: string): Promise<void> {}
   async react(_thread: string, _message: string, _emoji: string, _added: boolean): Promise<void> {}
   async startTyping(_thread: string, _latest: string | null, _status?: string): Promise<void> {}
@@ -211,16 +232,22 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
   abstract event(context: SyncContext): E
 
   /** Runs the sync function the provider was made with: what every event does, both ways. */
-  sync(sync: Sync<E>): unknown {
+  sync(sync: Sync<E, unknown>): unknown {
     return this.fn.run(sync)
   }
 
 
   /** The default rendering: `**${label}**: ${text}`. A `Renderer` passed to `deliver` replaces it. */
-  render(input: RenderInput): string {
+  render(input: RenderInput): Rendered<L> {
     return `**${input.label}**: ${input.message.text}`
   }
 }
+
+/**
+ * Any provider, whatever its events and layout: what `board({ sync })` holds. Sync hands a layout
+ * back to the provider whose renderer gave it, and reads nothing of it.
+ */
+export type AnySyncProvider = SyncProvider<ProviderEvent, unknown>
 
 /** Whether a text opens a block (a code fence, a list, a heading, a quote, a table), which is one only at a line's start. */
 export const opensBlock = (text: string) => /^(```|~~~|[-*+] |\d+[.)] |#{1,6} |>|\|)/.test(text)

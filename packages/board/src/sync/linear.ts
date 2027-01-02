@@ -398,7 +398,7 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
   }
 
   /** A root in a mirrored team opens an issue, titled with its first line; a reply is a comment. */
-  override async post(target: string, kind: ResolvedTarget['kind'], post: ProviderPost): Promise<ProviderDelivery> {
+  override async post(target: string, kind: ResolvedTarget['kind'], post: ProviderPost<never>): Promise<ProviderDelivery> {
     if (kind === 'thread') {
       const sent = await this.api(() => super.post(target, kind, post))
       return { ...sent, thread: target }
@@ -410,7 +410,7 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
   }
 
   // Only an issue the board opened takes the root's text: one opened on Linear keeps its own description.
-  override async edit(thread: string, message: string, post: ProviderPost) {
+  override async edit(thread: string, message: string, post: ProviderPost<never>) {
     if (message === OPENED) return void (await this.api(() => this.client().updateIssue(parseThread(thread).issue, { description: post.markdown })))
     if (!isIssue(message)) await this.api(() => super.edit(thread, message, post))
   }

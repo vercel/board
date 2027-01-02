@@ -55,6 +55,11 @@ hook, passed beside `adapter`:
 | Reactions | Known by the webhook that brought them: a platform sends the same body again on a retry and a new one for each reaction, even where the reaction reads the same every time, as on Discord | `reactionId(reaction)` |
 | Reactions per person | Any number | `singleReaction` |
 
+A [renderer's layout](./02-functions.md#layouts) here is a Chat SDK card
+(`CardElement`, `Card(…)` from `chat`): the adapter posts and edits it as the
+platform's own, with the markdown as its fallback text. A message with files
+goes out as its markdown.
+
 A platform that gives each reaction an ID, or names its channels, says so:
 
 ```ts
@@ -209,7 +214,7 @@ sync: {
 | `receive(key, request, emit)` | Authenticates the request, then emits normalized `{ event, raw, dedupe }` records, and answers what the platform expects. |
 | `resolveChannel(name)` | Turns a channel's name (`'#prs'`, `'support'`) into the platform's channel ID: what `sync.resolve` and `channels` use. Throw `UnreadableError('channel_not_found', …)` (from `@vercel/board/sync`) when there's no such channel; any other throw means it couldn't tell, and `channels` holds what that channel might be in. |
 | `resolveTarget(target)` | Turns a sync target into `{ target, channel, kind }`, where `kind` is `channel` or `thread`. |
-| `post(target, kind, body)` | Posts `body` (`{ markdown, files?, as?, deployments? }`) and returns `{ thread, message, files? }`. `deployments` comes with [Vercel's deployment comment](./04-github.md#vercels-deployment-comment), whose `markdown` already lists them a line each, for a platform that lays them out itself. `as`, which sync sends with every message whose author the board verified, is who it's from, `{ name, avatar, attribution }`, for a platform that shows a sender per message: `attribution` is the end of `name` that says whose word it is (` via support (slack)`), for a platform that cuts names short to keep. `markdown` opens with `**name**: ` unless a renderer left it out. |
+| `post(target, kind, body)` | Posts `body` (`{ markdown, files?, as?, deployments?, layout? }`) and returns `{ thread, message, files? }`. `layout` is what a renderer gave the message beside its markdown, of the provider's [layout type](#layouts), and never comes with files. `deployments` comes with [Vercel's deployment comment](./04-github.md#vercels-deployment-comment), whose `markdown` already lists them a line each, for a platform that lays them out itself. `as`, which sync sends with every message whose author the board verified, is who it's from, `{ name, avatar, attribution }`, for a platform that shows a sender per message: `attribution` is the end of `name` that says whose word it is (` via support (slack)`), for a platform that cuts names short to keep. `markdown` opens with `**name**: ` unless a renderer left it out. |
 | `event(context)` | Builds the typed envelope sync functions read as `sync.event`, usually `envelope(…)` parsed by an `eventSchema`. |
 
 **IDs.** Incoming locations (`channel`, `thread`, `subthread`) carry the entry's key
@@ -288,6 +293,22 @@ Each has a default that does nothing, or says the platform can't:
 
 `render(input)` builds the outgoing body when `deliver` gets no renderer;
 override it in a subclass.
+
+## Layouts
+
+A provider whose platform lays messages out itself names its layout as its
+second type parameter, `SyncProvider<DeskEvent, DeskLayout>`, and its sync
+function's: `SyncFn<DeskEvent, DeskLayout>`. A [renderer](./02-functions.md#layouts)
+for it may return `{ markdown, layout }`, and `post` and `edit` get the
+`layout` beside the markdown. Without one, the type is `never`, so a layout for
+your platform doesn't compile.
+
+The markdown says everything the layout shows, so drop the layout whenever you
+can't send it: post the markdown instead, on the same message for an edit.
+sync never sends a layout with files, edits a copy when a label change
+changes its layout alone, and reads nothing of it. Where the message came from
+another platform, `body.external` is true: markup in the layout that notifies
+people on yours is yours to keep inert, as in the markdown.
 
 ## Links
 
