@@ -322,8 +322,10 @@ function parse(argv: string[]) {
   const sub = word === 'tasks' || word === 'inbox' ? subcommandOf(word) : undefined
   const theirs = sub && new Set([...sub.options, ...(sub.filters ? filterOptions : []), ...globalOptions].map((option) => option.name))
   const elsewhere = theirs && ordered.find((option) => !theirs.has(option.name))
+  // A task's events post nothing, so only a new thread's root has a sync to keep off a platform.
+  const posts = elsewhere?.name === 'no-sync' && word === 'tasks' ? " A task's events post nothing to sync: its thread syncs as its root does." : ''
   if (elsewhere)
-    throw usage(`Unknown option --${elsewhere.name} for ${named()} ${word} ${sub.name}.`, {
+    throw usage(`Unknown option --${elsewhere.name} for ${named()} ${word} ${sub.name}.${posts}`, {
       reason: 'unknown_option',
       next: [{ instruction: 'See all options', argv: [...cli(), word!, sub.name, '--help'] }],
     })

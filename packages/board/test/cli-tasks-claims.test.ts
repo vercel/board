@@ -108,6 +108,10 @@ describe("vb tasks, with the claim it keeps", () => {
     expect(filed).toMatchObject({ code: 2, stdout: '' })
     expect(filed.stderr.split('\n')[0]).toBe('error: Unknown option --file for vb tasks complete.')
     expect((await vb(['tasks', 'fail', id, 'flaky', '--label', 'step=fix'])).stderr.split('\n')[0]).toBe('error: Unknown option --label for vb tasks fail.')
+    // --no-sync is a new thread's: settling posts nothing, and the error says the thread syncs as its root does.
+    expect((await vb(['tasks', 'fail', id, 'flaky', '--no-sync'])).stderr.split('\n')[0]).toBe(
+      "error: Unknown option --no-sync for vb tasks fail. A task's events post nothing to sync: its thread syncs as its root does.",
+    )
     expect(await state(id)).toBe('claimed')
     expect(JSON.parse(await ok(['tasks', 'complete', id, 'green on the third run', '--json']))).toMatchObject({ outcome: 'completed', task: { task: { state: 'completed', result: 'green on the third run' } } })
     // A result of - is read from stdin, as a message's text is, not stored as the dash.
