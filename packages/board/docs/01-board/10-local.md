@@ -50,8 +50,9 @@ Keep `.board/` out of Git:
 | `dir` | Where it keeps its files. Default `.board`, under the working directory |
 | `memory` | Keeps the board, its files included, in memory: nothing is written, and it's gone with the process. For tests |
 
-`close()` closes the board's file once nothing uses it, as a test does at its
-end.
+`close()` stops its timers, waits briefly for background work to drain, and
+closes the board's file, as a test does at its end. It waits at most 5 seconds,
+and 1 second for a watcher's `run`.
 
 ## In tests
 

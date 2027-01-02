@@ -45,33 +45,64 @@ import { VERSION } from '../version.ts'
 const noManagedSync = () => new HttpError(501, 'no_managed_sync', "this board runs no syncs of its own: Vercel's board does, and a board kept here syncs what board({ sync }) names")
 
 /**
+ * How long `close()` waits for background A2 work before closing SQLite anyway, and how much of
+ * that a watcher's session gets: a watcher's `run` is user code (an agent, a wait) that can take
+ * minutes, so `close()` stops waiting on it after a short grace while store work drains on.
+ */
+const SETTLE_DEADLINE_MS = 5_000
+const WATCHER_GRACE_MS = 1_000
+
+/**
  * The A2 work a board starts in the background: drains with their consumer runs, consume loops,
  * state reads, and snapshot writes. Every server shares this telemetry, so `settle()` can wait
  * for the actual in-flight promises before `local()` closes SQLite. Errors print as A2's default
  * telemetry prints them.
  */
 function backgroundWork() {
-  const active = new Set<Promise<unknown>>()
+  /** Each active span's promise, and whether it waits on a watcher's `run`. */
+  const active = new Map<Promise<unknown>, boolean>()
   const telemetry: A2Telemetry = {
     span(name, attributes, fn) {
       const work = fn({
         setAttribute: () => {},
         recordError: (error) => console.error(`[a2] error in ${name}`, attributes, error),
       })
-      active.add(work)
+      // A watcher's callback runs in its own session (`watch:<id>`), in that session's drain and event.
+      const watcher = (name === 'a2.drain' || name === 'a2.event' || name === 'a2.consume') && String(attributes['a2.session_id'] ?? '').startsWith('watch:')
+      active.set(work, watcher)
       const done = () => active.delete(work)
       work.then(done, done)
       return work
     },
   }
-  async function settle(): Promise<void> {
+  /** Waits for the work active now, up to the deadline (and a watcher's grace), then returns anyway. */
+  async function settle(deadlineMs = SETTLE_DEADLINE_MS, watcherGraceMs = WATCHER_GRACE_MS): Promise<void> {
+    const until = Date.now() + deadlineMs
+    const watchersUntil = Date.now() + watcherGraceMs
     for (;;) {
       if (active.size === 0) {
         // A span can queue a startup microtask (a scheduled drain, a snapshot write): let it start.
         await Promise.resolve()
         if (active.size === 0) return
       }
-      await Promise.allSettled([...active])
+      const now = Date.now()
+      // Past its grace, a watcher stops holding close() while store work still drains.
+      const pending = [...active].filter(([, watcher]) => !watcher || now < watchersUntil).map(([work]) => work)
+      if (pending.length === 0) return
+      let left = until - now
+      if (left <= 0) return
+      if (watchersUntil > now && [...active.values()].some((watcher) => watcher)) left = Math.min(left, watchersUntil - now)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          Promise.allSettled(pending),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, left)
+          }),
+        ])
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+      }
     }
   }
   return { telemetry, settle }
