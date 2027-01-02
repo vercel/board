@@ -6,7 +6,7 @@ import { batchPlan } from '../contract/task-batch.ts'
 import { BoardError, type TaskInBatch } from './client.ts'
 
 /** What `createTasksInChunks` makes tasks with: a handle, or anything with its `tasks.createMany`. */
-export type TaskBatches = { tasks: { createMany(channel: string, tasks: TaskInBatch[], opts?: { id?: string }): Promise<MessageView[]> } }
+export type TaskBatches = { tasks: { createMany(channel: string, tasks: TaskInBatch[], opts?: { id?: string; request?: string }): Promise<MessageView[]> } }
 
 /**
  * A chunk failed, with the chunks before it made: `code`, `status`, and `message` are the failure's
@@ -36,7 +36,9 @@ export class TasksInChunksError extends BoardError {
  * same `id` and tasks answers the chunks that landed and makes the rest. What landed can't change
  * and a plan that finished takes no more, wherever its chunks ended: both are a 409
  * `duplicate_id`, with nothing new made. What a call that stopped midway didn't make can still
- * change.
+ * change. `request`, with `id`, says what each chunk asks for in the board's place: for a caller
+ * whose tasks name files it uploads again on each call, so the same plan is the same request. A
+ * chunk it says nothing of, `undefined`, goes by the board's own digest.
  *
  * It isn't one write. Each chunk is all or nothing, and the chunks land one after another: a task
  * of an earlier chunk that's ready can be claimed before a later chunk lands. When a chunk fails
@@ -44,7 +46,7 @@ export class TasksInChunksError extends BoardError {
  * A plan that must not start early waits for a task of the caller's own, which it completes once
  * this returns.
  */
-export async function createTasksInChunks(board: TaskBatches, channel: string, tasks: TaskInBatch[], options: { id?: string } = {}): Promise<MessageView[]> {
+export async function createTasksInChunks(board: TaskBatches, channel: string, tasks: TaskInBatch[], options: { id?: string; request?: (chunk: TaskInBatch[]) => Promise<string | undefined> } = {}): Promise<MessageView[]> {
   const plan = batchPlan(tasks)
   // Tasks that can't be put in an order can't be made in parts: nothing is sent.
   if ('problem' in plan) throw new BoardError('invalid_needs', `needs: ${plan.problem}`, 400)
@@ -65,7 +67,9 @@ export async function createTasksInChunks(board: TaskBatches, channel: string, t
       return { ...task, key: names.get(at)!, ...(waits ? { needs: waits } : {}) }
     })
     try {
-      const made = await board.tasks.createMany(channel, chunk, options.id !== undefined ? { id: `${options.id}/${from}` } : {})
+      const request = options.id !== undefined ? await options.request?.(chunk) : undefined
+      const under = options.id !== undefined ? { id: `${options.id}/${from}`, ...(request !== undefined ? { request } : {}) } : {}
+      const made = await board.tasks.createMany(channel, chunk, under)
       for (const [n, at] of picked.entries()) created[at] = made[n]
       from += picked.length
     } catch (error) {

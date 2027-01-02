@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { MessageView } from '../src/api/routes.ts'
 import { board, createTasksInChunks, TasksInChunksError, type TaskInBatch } from '../src/server/index.ts'
@@ -250,6 +251,35 @@ describe('createTasksInChunks', () => {
     expect((await createTasksInChunks(team, 'halved', one, { id: 'halved-1' })).map((root) => root.id)).toEqual(halved.map((root) => root.id))
     expect(sent).toEqual([])
     expect([await ids('work'), await ids('one'), await ids('halved')].map((found) => found.length)).toEqual([200, 100, 100])
+  })
+
+  it("sends a caller's own request for the batches it says one of, and the board's digest goes for the rest", async () => {
+    const { team, sent, front } = localTeam()
+    // A caller's request names each batch by something other than what it sends: here, a step's text without a run's own suffix.
+    const run = (suffix: string, plan: TaskInBatch[]) =>
+      createTasksInChunks(team, 'work', plan.map((task) => (task.text.startsWith('upload') ? { ...task, text: `${task.text} ${suffix}` } : task)), {
+        id: 'files-1',
+        request: async (chunk) => (chunk.some((task) => task.text.startsWith('upload')) ? `own:${createHash('sha256').update(chunk.map((task) => task.text.replace(/ run-\d+$/, '')).join('|')).digest('hex').slice(0, 32)}` : undefined),
+      })
+    // The second batch fails: the first, with no step of the caller's own, landed by the board's digest.
+    front.fail = (_request, nth) => (nth === 2 ? Response.json({ error: { code: 'unavailable', message: 'try again' } }, { status: 503 }) : null)
+    const stopped = await run('run-1', steps(150)).then(
+      () => null,
+      (error: unknown) => error as TasksInChunksError,
+    )
+    expect(stopped).toMatchObject({ code: 'unavailable' })
+    expect((sent[0] as { request?: string }).request).not.toMatch(/^own:/)
+    const first = stopped!.created.slice(1, 101).map((root) => root!.id)
+    // A step it hadn't reached now has what the caller says of itself, and is different on each run: the first batch is still found.
+    front.fail = null
+    sent.length = 0
+    const withUpload = steps(150).map((task, n) => (n === 120 ? { ...task, text: 'upload step 120' } : task))
+    const made = await run('run-2', withUpload)
+    expect(made.slice(1, 101).map((root) => root.id)).toEqual(first)
+    expect(sent.map((batch) => (batch as { request?: string }).request?.slice(0, 4))).toEqual(['own:'])
+    // Again, with what the caller sends of it different once more: the same request, nothing new.
+    expect((await run('run-3', withUpload)).map((root) => root.id)).toEqual(made.map((root) => root.id))
+    expect(await all(team)).toHaveLength(150)
   })
 
   it("makes the rest of a plan that stopped midway, with what wasn't made changed: what landed stays as it is", async () => {
