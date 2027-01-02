@@ -276,6 +276,18 @@ describe('cli', () => {
       const answered = await vb(['whoami', '--url', `${missing.origin}/api/board`, '--json'], { BOARD_TOKEN: undefined })
       expect(answered).toMatchObject({ code: 1, stdout: '' })
       expect(failure(answered)).toMatchObject({ reason: 'board_not_found', message: `There's no board at ${missing.origin}/api/board: it answered 404.` })
+      expect(failure(answered)).not.toHaveProperty('hint')
+      // At a site's root: where an app's board() answers, not --ensure, which --url can't take.
+      for (const command of [['whoami'], ['read', 'dev'], ['post', 'dev', 'hi']]) {
+        const root = await vb([...command, '--url', missing.origin, '--json'], { BOARD_TOKEN: undefined })
+        expect(root).toMatchObject({ code: 1, stdout: '' })
+        expect(failure(root)).toMatchObject({
+          reason: 'board_not_found',
+          message: `There's no board at ${missing.origin}: it answered 404.`,
+          hint: `If it's an app's board(), use ${missing.origin}/api/board, where it answers.`,
+        })
+        expect(failure(root)).not.toHaveProperty('next')
+      }
     } finally {
       await missing.close()
     }
