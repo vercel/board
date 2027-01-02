@@ -656,7 +656,7 @@ function guarded(url: string, doFetch: typeof fetch, suppliedToken?: Resolvable<
  * IdP's login page with a 200), or Vercel's own 401 (`x-vercel-error`, which
  * Vercel Connect passport answers a fetch with). Only a 2xx, 401, or 403 HTML
  * page counts, so a 404 page keeps its own error; attachments, which may be
- * HTML, come with a `content-disposition`. Other redirects of a GET or HEAD
+ * HTML, come with a `content-disposition` that names the file. Other redirects of a GET or HEAD
  * are followed as fetch would, dropping the token and bypass secret on the way
  * to another origin; a redirected POST comes back as its 3xx.
  */
@@ -688,7 +688,9 @@ async function through(doFetch: typeof fetch, input: RequestInfo | URL, init: Re
       }
     }
     const { status } = response
-    const page = /^text\/html\b/i.test(response.headers.get('content-type') ?? '') && !response.headers.has('content-disposition')
+    // A page may say `content-disposition: inline` too, as vercel.com's login page does: only a file names itself.
+    const file = /^\s*attachment\b|\bfilename\*?=/i.test(response.headers.get('content-disposition') ?? '')
+    const page = /^text\/html\b/i.test(response.headers.get('content-type') ?? '') && !file
     if (page && ((status >= 200 && status < 300) || status === 401 || status === 403)) throw wall(status)
     // The board's own 401 has no `x-vercel-error`: Vercel sets it only on errors it answers itself.
     if (status === 401 && response.headers.has('x-vercel-error')) throw wall(status)
