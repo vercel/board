@@ -4,7 +4,7 @@ import type { BoardEventView } from '../api/routes.ts'
 import type { Watcher, WatcherContext } from './watcher.ts'
 import type { Board } from './board.ts'
 import { boardContract, watchContract, watchSession } from '../contract/contract.ts'
-import type { BoardEvent, BoardEvents } from '../contract/events.ts'
+import { BOARD_SESSION, type BoardEvent, type BoardEvents } from '../contract/events.ts'
 import { actorsReducer } from '../contract/reducers.ts'
 import type { Message, MessagesState } from '../contract/folds.ts'
 import { FULL_ACCESS, type Access } from './access.ts'
@@ -16,6 +16,27 @@ import { runMatch } from './watch-run.ts'
 
 
 export const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
+
+/** The board consumer's name in the engine, for its cursors. */
+const BOARD_WATCHERS = 'board-watchers'
+/** The board log's session in the store: the engine keys a session by `<contract name>\u001f<session id>`. */
+const BOARD_LOG = `${boardContract.name}\u001f${BOARD_SESSION}`
+
+/** How long after this instance first sees a registration the `idle` lane is still checked for earlier work. */
+const IDLE_GRACE_MS = 5_000
+
+/** Sleeps for `ms`, or until `signal` aborts. */
+const nap = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve()
+    const wake = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', wake)
+      resolve()
+    }
+    const timer = setTimeout(wake, ms)
+    signal.addEventListener('abort', wake, { once: true })
+  })
 
 /** The events a tail shows, receipts and a claim's renewals included for `--all`: each concerns a message, and carries its thread for the lane. */
 const WATCHED = [
@@ -95,6 +116,20 @@ export function createWatchers(options: {
     return { id, ...compileWatcher(id, watcher) }
   })
   const byId = new Map(watchers.map((watcher) => [watcher.id, watcher]))
+  const configured: Candidate[] = watchers.map((watcher) => ({ ...watcher, actor: actorOf(watcher.id) }))
+  /** Whether a registration exists here or was seen in the registry: while none does and none is configured, events take one idle lane. */
+  let knownRegistrations = false
+  /** The engine's actors state has been read once while idle, so the next reader finds it at the head without a snapshot write. */
+  let readActors = false
+  const threadLanes = () => configured.length > 0 || knownRegistrations
+  /** When this instance first saw a registration: the idle-lane check stops a grace period after it. */
+  let registrationSeenAt: number | null = null
+  /** No earlier idle-lane event can still appear, so the idle-lane check stops reading cursors. */
+  let idleSettled = false
+  const sawRegistration = () => {
+    knownRegistrations = true
+    registrationSeenAt ??= Date.now()
+  }
 
   let reads: BoardReads | null = null
 
@@ -124,7 +159,6 @@ export function createWatchers(options: {
     consumers: [runner],
   })
 
-  const configured: Candidate[] = watchers.map((watcher) => ({ ...watcher, actor: actorOf(watcher.id) }))
   // Each registration's tails, parsed once per hash and principal.
   const compiled = new Map<string, { version: string; candidates: Candidate[] }>()
   function compiledFor(registration: Registration): Candidate[] {
@@ -144,13 +178,79 @@ export function createWatchers(options: {
     compiled.set(registration.owner, { version, candidates })
     return candidates
   }
+  /** The board's registrations now, and whether any has ever been seen. */
   async function registrations(): Promise<Registration[]> {
-    return options.registered ? Object.values((await options.registered.state()).byOwner) : []
+    if (!options.registered) return []
+    const registered = Object.values((await options.registered.state()).byOwner)
+    if (registered.length > 0) sawRegistration()
+    return registered
+  }
+
+  /**
+   * Reads the persisted registry before this instance serves an event: a board opened on a store
+   * that already has registrations must match per thread, not start on the idle lane. While the
+   * board is still idle it checks on every call, so a registration another instance made switches
+   * this one over right away.
+   */
+  async function checkRegistry(): Promise<void> {
+    if (!threadLanes()) await registrations()
+  }
+
+  /**
+   * Waits until no earlier event can still match ahead of this one: one on the single `idle` lane,
+   * or one on this event's own `thread:` lane. An instance that was idle when a registration landed
+   * queues its next events on `idle`, then switches to `thread:` lanes; both run at once, so a
+   * later `thread:` event would overtake an earlier `idle` one still retrying or in flight.
+   */
+  async function waitForEarlier(event: BoardEvent, signal: AbortSignal): Promise<void> {
+    const store = options.store
+    // Configured watchers only ever take per-thread lanes, and once the `idle` lane has been
+    // checked empty a grace period after the first registration seen here, no earlier idle event
+    // can still be on its way: neither case pays a cursor scan.
+    if (!store || configured.length > 0 || idleSettled) return
+    const thread = (event.payload as { thread: string }).thread
+    const lanes = new Set(['idle', `thread:${thread}`])
+    let delay = 5
+    for (;;) {
+      if (signal.aborted) throw signal.reason
+      // Every unfinished head on the watcher consumer's lanes; a dead-lettered head stops its
+      // lane: it will not match, so nothing to wait for.
+      const pending = (await store.cursors(BOARD_LOG)).flatMap((cursor) =>
+        cursor.consumer === BOARD_WATCHERS && cursor.lane !== null && cursor.head !== null && cursor.failedAt === null
+          ? [{ lane: cursor.lane, head: cursor.head }]
+          : [],
+      )
+      const earlier = pending.some((cursor) => lanes.has(cursor.lane) && cursor.head < event.index)
+      if (!earlier) {
+        if (
+          registrationSeenAt !== null &&
+          Date.now() - registrationSeenAt >= IDLE_GRACE_MS &&
+          !pending.some((cursor) => cursor.lane === 'idle')
+        ) {
+          idleSettled = true
+        }
+        return
+      }
+      await nap(delay, signal)
+      delay = Math.min(delay * 2, 100)
+    }
   }
 
   /** Matches one board event; the message before or after it must match, as in a tail. */
   async function dispatch(ctx: ConsumerContext<BoardEvents>) {
     const event = ctx.event as BoardEvent
+    const registered = await registrations()
+    // With no configured watcher and no registration, dispatch would append nothing: stop before
+    // reading the message, folding actors, or pinning any snapshot. One latest read per instance
+    // warms the engine's actors state at the head, so the next reader doesn't persist a snapshot.
+    if (configured.length === 0 && registered.length === 0) {
+      if (!readActors) {
+        readActors = true
+        await ctx.session.state(actorsReducer)
+      }
+      return
+    }
+    await waitForEarlier(event, ctx.signal)
     const through = event.index - 1
     const [messages, { state: actors }] = await Promise.all([
       messagesBefore(event, ctx.signal),
@@ -167,7 +267,6 @@ export function createWatchers(options: {
     const appends = new Map<string, { type: 'watch.matched'; id: string; payload: { thread: string; event: unknown; watcher?: string; sync?: true } }[]>()
     const add = (session: string, matched: { type: 'watch.matched'; id: string; payload: { thread: string; event: unknown; watcher?: string; sync?: true } }) =>
       (appends.get(session) ?? appends.set(session, []).get(session)!).push(matched)
-    const registered = await registrations()
     const targets = [...configured, ...registered.flatMap(compiledFor)]
     // Each registrant's access, worked out once per event.
     const registrants = new Map<string, Promise<Access | null>>()
@@ -252,9 +351,11 @@ export function createWatchers(options: {
    */
   const boardConsumer = consumer({
     contract: boardContract,
-    name: 'board-watchers',
+    name: BOARD_WATCHERS,
     types: WATCHED,
-    lane: ({ event }) => `thread:${(event.payload as { thread: string }).thread}`,
+    // Idle, every event takes one lane: per-thread lanes put a cursor on every thread of a large
+    // task cascade, which makes the engine's claim scan superlinear for no watcher's benefit.
+    lane: ({ event }) => (threadLanes() ? `thread:${(event.payload as { thread: string }).thread}` : 'idle'),
   }).run(dispatch)
 
   return {
@@ -263,5 +364,9 @@ export function createWatchers(options: {
     bind: (binding: { reads: BoardReads }) => {
       reads = binding.reads
     },
+    /** Checks the persisted registry before this instance serves events, so cold starts lane correctly. */
+    ready: checkRegistry,
+    /** A registration was made here: from now on, match per thread. */
+    noteRegistration: () => sawRegistration(),
   }
 }

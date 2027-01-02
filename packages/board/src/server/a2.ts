@@ -910,7 +910,9 @@ function build(options: A2Options, binding: BoardBinding) {
           throw badRequest((error as Error).message, 'bad_watcher')
         }
       }
-      return registry.register(storedPrincipal(principal), { url: null, watch: body.watch, sync: body.sync ?? [] })
+      const registration = await registry.register(storedPrincipal(principal), { url: null, watch: body.watch, sync: body.sync ?? [] })
+      watchers.noteRegistration()
+      return registration
     },
     async matches(caller, query, signal) {
       const { principal } = (await identityOf(caller))
@@ -1557,6 +1559,7 @@ function build(options: A2Options, binding: BoardBinding) {
     agreed,
     schedules,
     trust: access.trust,
+    watchers,
     /** The scheduler's callback, for every A2 server behind the board. */
     scheduler: options.scheduler
       ? options.scheduler.handler(...servers)
@@ -1586,6 +1589,9 @@ export function a2(options: A2Options) {
   const delivery = new AsyncLocalStorage<true>()
   const ready = async () => {
     const ran = now()
+    // A cold instance reads the persisted watcher registry before it serves any event, so its
+    // events take per-thread lanes when registrations exist.
+    await ran.watchers.ready()
     // The first call on an instance starts the schedules catching up, and doesn't wait. Only a call
     // that isn't a scheduler's delivery takes them over: an old instance's timers mustn't take them back.
     ran.schedules.catchUp({ takeOver: !delivery.getStore() })
