@@ -115,7 +115,7 @@
     "pretest": "tsdown --log-level warn"
   },
   "dependencies": {
-    "@vercel/oidc": "^6.0.3",
+    "@vercel/oidc": "^6.0.4",
     "jose": "^6.2.12",
     "zod": "^4.6.5"
   },
