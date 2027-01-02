@@ -17,6 +17,23 @@ describe("Vercel's text fold", () => {
     expect(matchesText(message, query)).toBe(expected)
   })
 
+  it('folds every Unicode scalar as the per-code-point analyzer rule does, ASCII included', () => {
+    const mismatches: number[] = []
+    for (let point = 0; point <= 0x10ffff; point++) {
+      if (point >= 0xd800 && point <= 0xdfff) continue
+      const s = String.fromCodePoint(point)
+      if (foldText(s) !== Array.from(s, (c) => (c === 'İ' ? 'i' : c.toLowerCase())).join('').replaceAll('ς', 'σ')) mismatches.push(point)
+    }
+    expect(mismatches).toEqual([])
+    for (const [message, query, expected] of [
+      ['Deploy FAILED at 100%', 'deploy failed', true],
+      ['deploy failed', 'DEPLOY FAILED', true],
+      ['plain ascii', 'plain ascii', true],
+      ['plain ascii', 'other', false],
+    ] as const)
+      expect(matchesText(message, query), `${message} / ${query}`).toBe(expected)
+  })
+
   it('holds the vectors every other implementation of the fold holds', () => {
     expect(createHash('sha256').update(readFileSync(VECTORS)).digest('hex')).toBe(TEXT_VECTORS_SHA256)
   })

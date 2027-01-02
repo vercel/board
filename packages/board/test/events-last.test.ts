@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { testBoard } from './harness.ts'
+import { BOARD_URL } from './tokens.ts'
 import { carried } from '../src/server/carried.ts'
 import type { BoardEventView } from '../src/api/routes.ts'
 
@@ -113,6 +114,24 @@ describe("a feed's newest events, each with its message as it is now", () => {
     await team.delete(id)
 
     expect(texts((await team.poll({ text: 'falcon', last: 10 })).events)).toEqual(['a falcon again'])
+  })
+
+  it('answers every author with the handle they have now, for any window that spans a rename', async () => {
+    let handle = 'old-name'
+    const team = testBoard({ authenticate: () => ({ id: 'vercel:user:u_ada', kind: 'person', handle }) })
+    const call = async (method: string, path: string, body?: object) =>
+      (await team.fetch(new Request(`${BOARD_URL}${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }))).json() as Promise<{ events: { message?: { text: string; author: { handle: string } } }[] }>
+    await call('POST', '/messages', { channel: 'dev', text: 'one' })
+    await call('POST', '/messages', { channel: 'dev', text: 'two' })
+    handle = 'new-name'
+    await call('POST', '/messages', { channel: 'dev', text: 'three' })
+    await call('POST', '/messages', { channel: 'dev', text: 'four' })
+
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      const { events } = await call('GET', `/events?last=${n}`)
+      const expected = ['one', 'two', 'three', 'four'].slice(-Math.min(n, 4)).map((text) => [text, 'new-name'])
+      expect(events.filter((event) => event.message).map((event) => [event.message!.text, event.message!.author.handle])).toEqual(expected)
+    }
   })
 })
 
