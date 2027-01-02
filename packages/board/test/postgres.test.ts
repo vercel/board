@@ -65,9 +65,13 @@ describe("postgres()'s schema.sql over releases", () => {
   it("keeps a board's threads when autoMigrate applies it over the last release's", async () => {
     const pool = await freshPool()
     await pool.query(RELEASED)
+    // Seed a thread against the last release's tables, as an old deployment would have: stamp it
+    // as this release's for the old board to write, then put the last release's stamp back.
+    await pool.query('update board_meta set value = $2 where key = $1', [SCHEMA_VERSION_KEY, String(POSTGRES_SCHEMA.version)])
     const before = postgres({ blob: memoryBlob(), pool })
     const root = await on(before).post('dev', 'before the upgrade')
     await before.close()
+    await pool.query('update board_meta set value = $2 where key = $1', [SCHEMA_VERSION_KEY, String(parseSchema(RELEASED).version)])
 
     const after = postgres({ blob: memoryBlob(), pool, autoMigrate: true })
     const team = on(after)

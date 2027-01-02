@@ -23,6 +23,8 @@ export type Db = {
    */
   commit(claim: Sql, writes: Sql[]): Promise<boolean>
   close(): Promise<void>
+  /** Which dialect the database speaks, when a query's shape cares (Postgres compares prefix ranges in the C collation and has its own index DDL). Defaults to `sqlite`. */
+  dialect?: Dialect
 }
 
 /** The projection's name in `board_positions`, and the A2 consumer that runs it. */
@@ -66,8 +68,17 @@ export function ddl(dialect: Dialect): string[] {
     'create index if not exists board_messages_re on board_messages (re, id)',
     'create index if not exists board_messages_by_actor on board_messages (by_actor, id)',
     'create index if not exists board_messages_by_principal on board_messages (by_principal, id)',
+    // Thread pages order by activity; with `re` first the index has that order for a root filter (`re is null`).
+    'create index if not exists board_messages_re_at on board_messages (re, at, id)',
+    // `from` filters compare coalesce(from_key, 'board'); an expression index makes that a lookup.
+    dialect === 'postgres'
+      ? "create index if not exists board_messages_from on board_messages ((coalesce(from_key, 'board')), id)"
+      : "create index if not exists board_messages_from on board_messages (coalesce(from_key, 'board'), id)",
+    // The newest live reply of a thread, without walking deleted rows.
+    `create index if not exists board_messages_re_live on board_messages (re, id) where deleted = ${dialect === 'postgres' ? 'false' : '0'}`,
     'create index if not exists board_threads_at on board_messages (at) where re is null',
     'create index if not exists board_threads_channel on board_messages (channel, at) where re is null',
+    'create index if not exists board_threads_channel_at on board_messages (channel, at, id) where re is null',
     `create table if not exists board_versions (
   log_index ${big} primary key,
   message_id ${big} not null,
@@ -81,6 +92,11 @@ export function ddl(dialect: Dialect): string[] {
   primary key (message_id, term, value)
 )`,
     'create index if not exists board_terms_term on board_terms (term, value, message_id)',
+    // Prefix ranges compare in byte order: Postgres needs the C collation for the range to be exact
+    // under a locale collation, and an index whose expression carries it for the range to seek.
+    ...(dialect === 'postgres'
+      ? ['create index if not exists board_terms_term_c on board_terms (term, (value collate "C"), message_id)']
+      : []),
     // The sync state: where each thread and message lives on each platform.
     'create table if not exists board_sync_threads (\n  thread text primary key,\n  data text not null\n)',
     'create table if not exists board_external_threads (\n  external text primary key,\n  thread text not null\n)',
@@ -146,6 +162,36 @@ class Params {
 
 const likeEscape = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`)
 
+/** The smallest string greater than every string that starts with `prefix`: its last code point, one up. */
+const prefixUpper = (prefix: string): string => {
+  const points = Array.from(prefix)
+  for (let at = points.length - 1; at >= 0; at -= 1) {
+    const code = points[at]!.codePointAt(0)!
+    if (code < 0x10ffff) return `${points.slice(0, at).join('')}${String.fromCodePoint(code + 1)}`
+  }
+  return `${prefix}\u{10ffff}`
+}
+
+/** What a `mentions` filter matches on `board_terms` aliased `t`, as expressions. */
+function mentionConditions(mentions: NonNullable<MessageFilter['mentions']>, p: Params, dialect: Dialect): string[] {
+  const { terms, prefixes } = mentions
+  return [
+    ...(terms.length ? [`t.value in (${p.list(terms)})`] : []),
+    // As an author is under one (`leads`): under a principal (`…+`) is everyone it has, and under a profile a path, with no `:`.
+    // A range, not `like` or `substr`: the terms index seeks the prefix directly. In byte order, so
+    // on Postgres it compares with the C collation the index is on, never the database's locale.
+    ...prefixes.map((prefix) => {
+      const at = `cast(${p.add(prefix)} as text)`
+      const up = `cast(${p.add(prefixUpper(prefix))} as text)`
+      const starts =
+        dialect === 'postgres'
+          ? `((t.value collate "C") >= (${at} collate "C") and (t.value collate "C") < (${up} collate "C"))`
+          : `(t.value >= ${at} and t.value < ${up})`
+      return prefix.endsWith('+') ? starts : `(${starts} and substr(t.value, length(${at}) + 1) not like '%:%')`
+    }),
+  ]
+}
+
 /** A channel, or a channel and everything under it, on the messages table aliased `alias`. */
 function channelClause(alias: string, channel: NonNullable<MessageFilter['channel']>, p: Params): string {
   const path = p.add(channel.path)
@@ -156,7 +202,7 @@ function channelClause(alias: string, channel: NonNullable<MessageFilter['channe
 }
 
 /** The filter as `where` clauses on the messages table aliased `m`. */
-function clauses(filter: MessageFilter, p: Params): string[] {
+function clauses(filter: MessageFilter, p: Params, dialect: Dialect, roots = false): string[] {
   const out: string[] = []
   if (filter.channel) out.push(channelClause('m', filter.channel, p))
   if (filter.channels) out.push(filter.channels.length ? `m.channel in (${p.list(filter.channels)})` : '1 = 0')
@@ -178,23 +224,21 @@ function clauses(filter: MessageFilter, p: Params): string[] {
     out.push(either.length ? `(${either.join(' or ')})` : '1 = 0')
   }
   if (filter.mentions) {
-    const { terms, prefixes } = filter.mentions
-    const either = [
-      ...(terms.length ? [`t.value in (${p.list(terms)})`] : []),
-      // As an author is under one (`leads`): under a principal (`…+`) is everyone it has, and under a profile a path, with no `:`.
-      ...prefixes.map((prefix) => {
-        const at = `cast(${p.add(prefix)} as text)`
-        const starts = `substr(t.value, 1, length(${at})) = ${at}`
-        return prefix.endsWith('+') ? starts : `(${starts} and substr(t.value, length(${at}) + 1) not like '%:%')`
-      }),
-    ]
-    out.push(either.length ? `exists (select 1 from board_terms t where t.message_id = m.id and t.term = '${MENTION}' and (${either.join(' or ')}))` : '1 = 0')
+    const either = mentionConditions(filter.mentions, p, dialect)
+    // Driven from the terms index (`term, value, message_id`), not a probe per message.
+    out.push(either.length ? `m.id in (select t.message_id from board_terms t where t.term = '${MENTION}' and (${either.join(' or ')}))` : '1 = 0')
   }
   if (filter.from !== undefined) out.push(`coalesce(m.from_key, 'board') = ${p.add(filter.from)}`)
   if (filter.text !== undefined) out.push(`m.text_lower like ${p.add(`%${likeEscape(filter.text)}%`)} escape '\\'`)
   for (const label of filter.labels ?? []) {
     const values = label.values === null ? '' : ` and t.value in (${p.list(label.values)})`
-    out.push(`exists (select 1 from board_terms t where t.message_id in (m.id, m.re) and t.term = ${p.add(label.key)}${values})`)
+    const key = p.add(label.key)
+    // A root list is decided by the root's own labels; from the terms index, not a probe per root.
+    out.push(
+      roots
+        ? `m.id in (select t.message_id from board_terms t where t.term = ${key}${values})`
+        : `exists (select 1 from board_terms t where t.message_id in (m.id, m.re) and t.term = ${key}${values})`,
+    )
   }
   return out
 }
@@ -208,6 +252,20 @@ const parse = (row: Record<string, unknown> | undefined): Message | null => {
   const message = JSON.parse(String(row.data)) as Message
   if (typeof row.channel === 'string') message.channel = row.channel
   return message
+}
+
+/** Whether `filter` carries only a `re` filter (nothing else that limits messages). */
+function soleRe(filter: MessageFilter): boolean {
+  return (
+    filter.re !== undefined &&
+    filter.channel === undefined &&
+    filter.channels === undefined &&
+    filter.by === undefined &&
+    filter.mentions === undefined &&
+    filter.from === undefined &&
+    filter.text === undefined &&
+    (filter.labels === undefined || filter.labels.length === 0)
+  )
 }
 
 /** The tables on a SQL database. */
@@ -246,6 +304,8 @@ export function sqlTables(db: Db): MessageTables {
     return reindexed
   }
 
+  const dialect: Dialect = db.dialect ?? 'sqlite'
+  const NOT_DELETED = dialect === 'postgres' ? 'deleted = false' : 'deleted = 0'
   const positionSql: Sql = { text: 'select log_index from board_positions where consumer = $1', values: [TABLES_CONSUMER] }
   const position = (rows: Record<string, unknown>[]) => (rows[0] ? Number(rows[0].log_index) : 0)
 
@@ -278,16 +338,31 @@ export function sqlTables(db: Db): MessageTables {
   }
 
   async function before(event: BoardEvent, id: number): Promise<Before> {
-    const found = event.type === 'message.posted' ? undefined : await row(id)
+    // A post reads only its root (none for a root); anything else reads its row and its root's in one statement.
+    if (event.type === 'message.posted') {
+      const rootId = event.payload.re
+      if (rootId === null) return { message: undefined, root: undefined }
+      const rootRow = await row(rootId)
+      const root = rootRow ? { replies: Number(rootRow.replies), at: Number(rootRow.at), channel: String(rootRow.channel) } : undefined
+      return { message: undefined, root }
+    }
+    const [found] = noted(
+      await db.all({
+        text: `select m.data as data, m.channel as channel, m.replies as replies, m.at as at, m.re as re,
+  r.data as root_data, r.channel as root_channel, r.replies as root_replies, r.at as root_at, ${RENAMED_COLUMN}
+from board_messages m left join board_messages r on r.id = m.re where m.id = $1`,
+        values: [id],
+      }),
+    )
     const message = parse(found) ?? undefined
-    const rootId = event.type === 'message.posted' ? event.payload.re : (message?.re ?? null)
-    if (rootId === null) return { message, root: undefined }
-    const rootRow = await row(rootId)
-    const root = rootRow ? { replies: Number(rootRow.replies), at: Number(rootRow.at), channel: String(rootRow.channel) } : undefined
-    if (event.type === 'message.deleted' && message && !message.deleted && root?.at === id) {
+    const root =
+      found && found.root_data !== null && found.root_data !== undefined
+        ? { replies: Number(found.root_replies), at: Number(found.root_at), channel: String(found.root_channel) }
+        : undefined
+    if (event.type === 'message.deleted' && message && !message.deleted && message.re !== null && root?.at === id) {
       const [newest] = await db.all({
-        text: 'select max(id) as id from board_messages where re = $1 and not deleted and id <> $2',
-        values: [rootId, id],
+        text: `select max(id) as id from board_messages where re = $1 and ${NOT_DELETED} and id <> $2`,
+        values: [message.re, id],
       })
       return { message, root, previousLast: newest?.id === null || newest?.id === undefined ? null : Number(newest.id) }
     }
@@ -296,16 +371,23 @@ export function sqlTables(db: Db): MessageTables {
 
   async function syncBefore(event: BoardEvent) {
     const reads = syncReads(event)
-    const [thread] = reads.thread === null ? [] : await db.all({ text: 'select data from board_sync_threads where thread = $1', values: [clean(reads.thread)] })
-    const [copy] =
-      reads.copy === null
-        ? []
-        : await db.all({ text: 'select data from board_copies where message_id = $1 and target = $2', values: [reads.copy[0], clean(reads.copy[1])] })
-    const [owner] = reads.external === undefined ? [] : await db.all({ text: 'select thread from board_external_threads where external = $1', values: [clean(reads.external)] })
+    if (reads.thread === null && reads.copy === null && reads.external === undefined) return { thread: undefined, copy: undefined }
+    // One statement for all of an event's sync reads: a null probe finds nothing.
+    const [found] = await db.all({
+      text: `select (select data from board_sync_threads where thread = $1) as thread_data,
+  (select data from board_copies where message_id = $2 and target = $3) as copy_data,
+  (select thread from board_external_threads where external = $4) as owner_thread`,
+      values: [
+        reads.thread === null ? null : clean(reads.thread),
+        reads.copy === null ? null : reads.copy[0],
+        reads.copy === null ? null : clean(reads.copy[1]),
+        reads.external === undefined ? null : clean(reads.external),
+      ],
+    })
     return {
-      ...(owner ? { owner: String(owner.thread) } : {}),
-      thread: thread ? (JSON.parse(String(thread.data)) as SyncedThread) : undefined,
-      copy: copy ? (JSON.parse(String(copy.data)) as ExternalCopy) : undefined,
+      ...(found?.owner_thread ? { owner: String(found.owner_thread) } : {}),
+      thread: found?.thread_data ? (JSON.parse(String(found.thread_data)) as SyncedThread) : undefined,
+      copy: found?.copy_data ? (JSON.parse(String(found.copy_data)) as ExternalCopy) : undefined,
     }
   }
 
@@ -441,11 +523,18 @@ export function sqlTables(db: Db): MessageTables {
     const { channel, channels, ...rest } = filter
     if (channel) where.push(channelClause('r', channel, p))
     if (channels) where.push(channels.length ? `r.channel in (${p.list(channels)})` : '1 = 0')
-    const matching = clauses(rest, p)
-    if (matching.length > 0)
-      where.push(`r.id in (select coalesce(m.re, m.id) from board_messages m where ${matching.join(' and ')})`)
+    let matching: string[]
+    if (soleRe(rest)) {
+      // A thread by any message of it: one PK lookup for its root, then the root's PK seek, not a scan of its replies.
+      where.push(`r.id = (select coalesce(m.re, m.id) from board_messages m where m.id = ${p.add(rest.re)})`)
+      matching = []
+    } else {
+      matching = clauses(rest, p, dialect)
+    }
+    if (matching.length > 0) where.push(`r.id in (select coalesce(m.re, m.id) from board_messages m where ${matching.join(' and ')})`)
     if (page.after !== undefined) where.push(`r.at > ${p.add(page.after)}`)
-    if (page.before !== undefined) where.push(`(r.at < ${p.add(page.before.at)} or (r.at = ${p.add(page.before.at)} and r.id < ${p.add(page.before.id)}))`)
+    // A row comparison, so the `(re, at, id)` index seeks to the page instead of scanning every newer thread.
+    if (page.before !== undefined) where.push(`(r.at, r.id) < (${p.add(page.before.at)}, ${p.add(page.before.id)})`)
     const order = page.after !== undefined ? 'asc' : 'desc'
     // Backward, one more than the page: whether it's there says if an older page is.
     const limit = page.after !== undefined ? page.limit : page.limit + 1
@@ -461,7 +550,7 @@ order by r.at ${order}, r.id ${order} limit ${p.add(limit)}`,
   /** Roots that match, each with its summary, by ID: a root's own row holds its reply count and its latest reply. */
   function rootsQuery(filter: MessageFilter, page: Page): Sql {
     const p = new Params()
-    const where = ['m.re is null', ...clauses(filter, p)]
+    const where = ['m.re is null', ...clauses(filter, p, dialect, true)]
     if (page.before !== undefined) where.push(`m.id < ${p.add(page.before)}`)
     if (page.after !== undefined) where.push(`m.id > ${p.add(page.after)}`)
     const order = page.after !== undefined ? 'asc' : 'desc'
@@ -529,7 +618,7 @@ where v.message_id in (${p.list([...new Set(ids)])})
     async messages(filter, page) {
       if (filter.mentions) await mentionsReady()
       const p = new Params()
-      const where = clauses(filter, p)
+      const where = clauses(filter, p, dialect)
       if (page.before !== undefined) where.push(`m.id < ${p.add(page.before)}`)
       if (page.after !== undefined) where.push(`m.id > ${p.add(page.after)}`)
       const order = page.after !== undefined ? 'asc' : 'desc'
@@ -537,6 +626,7 @@ where v.message_id in (${p.list([...new Set(ids)])})
         text: `select m.data as data, m.channel as channel, ${RENAMED_COLUMN} from board_messages m${where.length ? ` where ${where.join(' and ')}` : ''} order by m.id ${order} limit ${p.add(page.limit)}`,
         values: p.values,
       }
+      // Position and rows come from one transaction snapshot, even when the page is empty.
       const [positions, rows] = await db.read([positionSql, query])
       const messages = noted(rows!).map((found) => parse(found)!)
       return { messages: page.after !== undefined ? messages : messages.reverse(), position: position(positions!) }
@@ -618,7 +708,7 @@ where v.message_id in (${p.list([...new Set(ids)])})
     async withAttachment(attachment) {
       const rows = await db.all({
         text: `select m.data as data, m.channel as channel, ${RENAMED_COLUMN} from board_messages m
-where exists (select 1 from board_terms t where t.message_id = m.id and t.term = '${ATTACHMENT}' and t.value = $1)
+where m.id in (select t.message_id from board_terms t where t.term = '${ATTACHMENT}' and t.value = $1)
 order by m.id`,
         values: [clean(attachment)],
       })

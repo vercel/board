@@ -336,9 +336,17 @@ create index if not exists board_messages_by_actor on board_messages (by_actor, 
 --> statement-breakpoint
 create index if not exists board_messages_by_principal on board_messages (by_principal, id);
 --> statement-breakpoint
+create index if not exists board_messages_re_at on board_messages (re, at, id);
+--> statement-breakpoint
+create index if not exists board_messages_from on board_messages ((coalesce(from_key, 'board')), id);
+--> statement-breakpoint
+create index if not exists board_messages_re_live on board_messages (re, id) where deleted = false;
+--> statement-breakpoint
 create index if not exists board_threads_at on board_messages (at) where re is null;
 --> statement-breakpoint
 create index if not exists board_threads_channel on board_messages (channel, at) where re is null;
+--> statement-breakpoint
+create index if not exists board_threads_channel_at on board_messages (channel, at, id) where re is null;
 --> statement-breakpoint
 create table if not exists board_versions (
   log_index bigint primary key,
@@ -356,6 +364,8 @@ create table if not exists board_terms (
 );
 --> statement-breakpoint
 create index if not exists board_terms_term on board_terms (term, value, message_id);
+--> statement-breakpoint
+create index if not exists board_terms_term_c on board_terms (term, (value collate "C"), message_id);
 --> statement-breakpoint
 create table if not exists board_sync_threads (
   thread text primary key,
@@ -386,4 +396,4 @@ create table if not exists board_meta (
   value text not null
 );
 --> statement-breakpoint
-insert into board_meta (key, value) values ('postgres_schema', '1') on conflict (key) do update set value = greatest(board_meta.value::integer, excluded.value::integer)::text;
+insert into board_meta (key, value) values ('postgres_schema', '2') on conflict (key) do update set value = greatest(board_meta.value::integer, excluded.value::integer)::text;
