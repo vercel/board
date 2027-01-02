@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { reducer, type ContractEvent } from 'experimental-a2'
+import { reducer, type A2Telemetry, type ContractEvent } from 'experimental-a2'
 import { createServer, type A2Scheduler, type A2Store } from 'experimental-a2/server'
 import type { RegistrationView } from '../api/routes.ts'
 import { REGISTRY_SESSION, registryContract, type RegistryEvents } from '../contract/contract.ts'
@@ -56,11 +56,12 @@ export const registryReducer = reducer({
 }).fold(foldRegistry)
 
 /** Watchers registered with this board by boards on `http()`. */
-export function createRegistry(options: { store?: A2Store | undefined; scheduler?: A2Scheduler | undefined }) {
+export function createRegistry(options: { store?: A2Store | undefined; scheduler?: A2Scheduler | undefined; telemetry?: A2Telemetry | undefined }) {
   const server = createServer({
     contract: registryContract,
     ...(options.store ? { store: options.store } : {}),
     ...(options.scheduler ? { scheduler: options.scheduler } : {}),
+    ...(options.telemetry ? { telemetry: options.telemetry } : {}),
   })
   const session = server.session(REGISTRY_SESSION)
   const state = async () => (await session.state(registryReducer)).state

@@ -115,6 +115,70 @@ describe('local()', () => {
     }
   })
 
+  it('waits for background consumers when closing, so nothing runs against the closed file', async () => {
+    const dir = await scratch()
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      for (const backend of [local({ memory: true }), local({ dir })]) {
+        const team = board({ backend })
+        for (let round = 0; round < 4; round++) {
+          await team.tasks.createMany(
+            'tasks-extra',
+            Array.from({ length: 100 }, (_, i) => ({ key: `r${round}k${i}`, text: `task ${round} ${i}` })),
+          )
+        }
+        await backend.close()
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(failed.mock.calls.filter(([said]) => String(said).includes('[a2] error'))).toEqual([])
+    } finally {
+      failed.mockRestore()
+    }
+  }, 30_000)
+
+  it("doesn't hold close() for a long watcher, though it still drains fast writes", async () => {
+    const dir = await scratch()
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let cancel = () => {}
+    let started!: () => void
+    const running = new Promise<void>((resolve) => (started = resolve))
+    try {
+      const backend = local({ dir })
+      const team = board({
+        backend,
+        watch: {
+          slow: {
+            tail: 'dev',
+            run: () => {
+              started()
+              return new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 8000)
+                timer.unref?.()
+                cancel = () => clearTimeout(timer)
+              })
+            },
+          },
+        },
+      })
+      await team.post('dev', 'deploy')
+      await running
+      for (let round = 0; round < 2; round++) {
+        await team.tasks.createMany(
+          'tasks-extra',
+          Array.from({ length: 100 }, (_, i) => ({ key: `r${round}k${i}`, text: `task ${round} ${i}` })),
+        )
+      }
+      const closing = Date.now()
+      await backend.close()
+      expect(Date.now() - closing).toBeLessThan(3_000)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(failed.mock.calls.filter(([said]) => String(said).includes('[a2] error'))).toEqual([])
+    } finally {
+      cancel()
+      failed.mockRestore()
+    }
+  }, 30_000)
+
   it('sends a schedule after a restart, though the timer its creation armed went with the process', async () => {
     const dir = await scratch()
     const first = local({ dir })

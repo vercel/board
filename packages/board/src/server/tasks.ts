@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import type { A2Telemetry } from 'experimental-a2'
 import { consumer, createServer, type A2Scheduler, type A2Store, type ConsumerContext } from 'experimental-a2/server'
 import { LEASE_DEFAULT_S, type MessageView, type TaskClaim } from '../api/routes.ts'
 import type { Protocol } from '../api/protocol.ts'
@@ -122,7 +123,7 @@ function ownActor(owner: string, actor: string | null | undefined): string | nul
  * read is still the log's last word, so of writes that race, one lands and the rest look again.
  * A claim's lease is timed outside the board log, which holds only what came of it.
  */
-export function createTasks(options: { store?: A2Store | undefined; scheduler?: A2Scheduler | undefined }) {
+export function createTasks(options: { store?: A2Store | undefined; scheduler?: A2Scheduler | undefined; telemetry?: A2Telemetry | undefined }) {
   let bound: WriteContext | null = null
   const writes = (): WriteContext => {
     if (!bound) throw new Error('tasks used before the board bound them')
@@ -168,6 +169,7 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
     contract: leasesContract,
     ...(options.store ? { store: options.store } : {}),
     ...(options.scheduler ? { scheduler: options.scheduler } : {}),
+    ...(options.telemetry ? { telemetry: options.telemetry } : {}),
     consumers: [expiring],
   })
   const leases = server.session(LEASES_SESSION)

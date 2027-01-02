@@ -332,7 +332,9 @@ checked with `@vercel/board/conformance`.
   what sync pushes to its inbox on `board-inbox`'s platform-thread lanes, so
   both keep the engine's retries. It has no routes of its own, and takes no
   direct uploads (501 `no_direct_uploads`): a file is at most 4 MB, or 25 MB
-  from its own sync. Its extra is `close()`, which closes its file.
+  from its own sync. Its extra is `close()`, which stops its timers, waits
+  for background engine work to drain (at most 5 seconds, and 1 second for a
+  watcher's `run`), and closes its file.
 - **A backend that keeps no schedules or no files** says so with a 501:
   `schedule` answers `no_scheduler`, and `upload`, a post, schedule, or sync
   import that carries `attachments`, and `attachment` answer `no_files`. Sync

@@ -115,8 +115,10 @@ export function local(options: LocalOptions = {}): LocalBackend {
       const opened = opening
       opening = null
       const board = opened && (await opened.catch(() => null))
-      // Its timers first: one that fired after would run against a closed file.
+      // Its timers first: one that fired after would run against a closed file. Then the A2 work
+      // already running in the background (drains, state reads, snapshot writes), before the file closes.
       board?.scheduler.stop()
+      await board?.backend.settle()
       await board?.store.close()
     },
   }

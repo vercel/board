@@ -1,4 +1,4 @@
-import { idempotentId, reducer } from 'experimental-a2'
+import { idempotentId, reducer, type A2Telemetry } from 'experimental-a2'
 import { consumer, createServer, type A2Scheduler, type A2Store, type ConsumerContext } from 'experimental-a2/server'
 import type { ScheduleBodyOutput, ScheduleView, SchedulesQueryOutput, UpdateScheduleBodyOutput } from '../api/routes.ts'
 import { duration } from '../client/client.ts'
@@ -246,7 +246,7 @@ const refused = (error: unknown): null => {
  * Scheduled messages: `schedule.created` arms the first send as an A2 timer, and
  * each `schedule.due` posts as the schedule's creator, then arms the next.
  */
-export function createSchedules(options: { store?: A2Store | undefined; scheduler?: A2Scheduler | undefined }) {
+export function createSchedules(options: { store?: A2Store | undefined; scheduler?: A2Scheduler | undefined; telemetry?: A2Telemetry | undefined }) {
   let writes: WriteContext | null = null
   let accessNow: AccessNow | null = null
   /** Posts as `identity`, through what every post does: the middleware too. */
@@ -394,6 +394,7 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
     contract: schedulesContract,
     ...(options.store ? { store: options.store } : {}),
     ...(options.scheduler ? { scheduler: options.scheduler } : {}),
+    ...(options.telemetry ? { telemetry: options.telemetry } : {}),
     consumers: [arming, sending],
   })
   const session = Object.assign(server.session(SCHEDULES_SESSION), { forSends: server.session(sends) })

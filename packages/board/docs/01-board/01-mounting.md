@@ -284,7 +284,8 @@ export async function POST(request: Request) {
   [sync](../02-sync/01-overview.md) like anyone's.
 
 `POST /watchers` on the route registers its watchers with the board now, and
-`local()`'s backend has `close()`, which closes its file.
+`local()`'s backend has `close()`, which stops its timers, waits briefly for
+background work, and closes its file.
 
 ## A handle on a board elsewhere
 

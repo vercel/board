@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import type { z } from 'zod'
-import { A2Error, idempotentId, reducer } from 'experimental-a2'
+import { A2Error, idempotentId, reducer, type A2Telemetry } from 'experimental-a2'
 import { appendTogether, consumer, createServer, type A2Scheduler, type ConsumerContext } from 'experimental-a2/server'
 import { boardContract, inboxContract, INBOXES_SESSION, inboxSession, SCHEDULES_SESSION, type InboxEvent } from '../contract/contract.ts'
 import { BOARD_SESSION, type BoardEvent, type BoardEvents } from '../contract/events.ts'
@@ -43,6 +43,70 @@ import { VERSION } from '../version.ts'
 
 /** What a board kept here answers a managed sync's routes: it runs none, and Vercel's board does. */
 const noManagedSync = () => new HttpError(501, 'no_managed_sync', "this board runs no syncs of its own: Vercel's board does, and a board kept here syncs what board({ sync }) names")
+
+/**
+ * How long `close()` waits for background A2 work before closing SQLite anyway, and how much of
+ * that a watcher's session gets: a watcher's `run` is user code (an agent, a wait) that can take
+ * minutes, so `close()` stops waiting on it after a short grace while store work drains on.
+ */
+const SETTLE_DEADLINE_MS = 5_000
+const WATCHER_GRACE_MS = 1_000
+
+/**
+ * The A2 work a board starts in the background: drains with their consumer runs, consume loops,
+ * state reads, and snapshot writes. Every server shares this telemetry, so `settle()` can wait
+ * for the actual in-flight promises before `local()` closes SQLite. Errors print as A2's default
+ * telemetry prints them.
+ */
+function backgroundWork() {
+  /** Each active span's promise, and whether it waits on a watcher's `run`. */
+  const active = new Map<Promise<unknown>, boolean>()
+  const telemetry: A2Telemetry = {
+    span(name, attributes, fn) {
+      const work = fn({
+        setAttribute: () => {},
+        recordError: (error) => console.error(`[a2] error in ${name}`, attributes, error),
+      })
+      // A watcher's callback runs in its own session (`watch:<id>`), in that session's drain and event.
+      const watcher = (name === 'a2.drain' || name === 'a2.event' || name === 'a2.consume') && String(attributes['a2.session_id'] ?? '').startsWith('watch:')
+      active.set(work, watcher)
+      const done = () => active.delete(work)
+      work.then(done, done)
+      return work
+    },
+  }
+  /** Waits for the work active now, up to the deadline (and a watcher's grace), then returns anyway. */
+  async function settle(deadlineMs = SETTLE_DEADLINE_MS, watcherGraceMs = WATCHER_GRACE_MS): Promise<void> {
+    const until = Date.now() + deadlineMs
+    const watchersUntil = Date.now() + watcherGraceMs
+    for (;;) {
+      if (active.size === 0) {
+        // A span can queue a startup microtask (a scheduled drain, a snapshot write): let it start.
+        await Promise.resolve()
+        if (active.size === 0) return
+      }
+      const now = Date.now()
+      // Past its grace, a watcher stops holding close() while store work still drains.
+      const pending = [...active].filter(([, watcher]) => !watcher || now < watchersUntil).map(([work]) => work)
+      if (pending.length === 0) return
+      let left = until - now
+      if (left <= 0) return
+      if (watchersUntil > now && [...active.values()].some((watcher) => watcher)) left = Math.min(left, watchersUntil - now)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          Promise.allSettled(pending),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, left)
+          }),
+        ])
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+      }
+    }
+  }
+  return { telemetry, settle }
+}
 
 /**
  * The engine behind `local()`, internal: a board on A2's log, and what runs it. Who may use it,
@@ -243,7 +307,9 @@ function build(options: A2Options, binding: BoardBinding) {
   const { store } = options
   // The same A2 store object for every server: A2 recognizes its own stores by identity.
   const log = store.log
-  const registry = createRegistry({ store: log, scheduler: options.scheduler })
+  const background = backgroundWork()
+  const telemetry = background.telemetry
+  const registry = createRegistry({ store: log, scheduler: options.scheduler, telemetry })
 
   /**
    * Who a caller is, and what it may do now: one board() verified, as it said, its access
@@ -263,11 +329,12 @@ function build(options: A2Options, binding: BoardBinding) {
     run: (id, event, trigger, attempt) => binding.run(id, event, { trigger, attempt }),
     store: log,
     scheduler: options.scheduler,
+    telemetry,
     registered: { state: registry.state, accessNow: (principal) => binding.accessNow(principal) },
   })
-  const schedules = createSchedules({ store: log, scheduler: options.scheduler })
-  const tasks = createTasks({ store: log, scheduler: options.scheduler })
-  const inbox = createInbox({ store: log })
+  const schedules = createSchedules({ store: log, scheduler: options.scheduler, telemetry })
+  const tasks = createTasks({ store: log, scheduler: options.scheduler, telemetry })
+  const inbox = createInbox({ store: log, telemetry })
   const projection = tablesConsumer(store.tables)
 
   /** Sync's delivery in progress here: its receipts are its consumer's appends, fenced by its attempt. */
@@ -303,6 +370,7 @@ function build(options: A2Options, binding: BoardBinding) {
   const server = createServer({
     contract: boardContract,
     store: log,
+    telemetry,
     ...(options.scheduler ? { scheduler: options.scheduler } : {}),
     consumers,
   })
@@ -351,12 +419,14 @@ function build(options: A2Options, binding: BoardBinding) {
   const inboxServer = createServer({
     contract: inboxContract,
     store: log,
+    telemetry,
     ...(options.scheduler ? { scheduler: options.scheduler } : {}),
     consumers: [inbound],
   })
   // Who the board trusts beside its defaults: its grants.
   const access = createTrust({
     store: log,
+    telemetry,
     accessNow: (principal, grants) => binding.accessNow(principal, grants),
     explain: (principal, channel) => binding.explain(principal, channel),
     team: async () => (await binding.project()).teamId,
@@ -364,7 +434,7 @@ function build(options: A2Options, binding: BoardBinding) {
     renames,
   })
   // The schema registry, in a session of its own beside the board's.
-  const schemaRegistry = createSchemas({ store: log })
+  const schemaRegistry = createSchemas({ store: log, telemetry })
   const inboxes = inboxServer.session(INBOXES_SESSION)
   /** The inboxes this instance knows have an `inbox.opened`, so most pushes write nothing more. */
   const opened = new Set<string>()
@@ -1556,6 +1626,7 @@ function build(options: A2Options, binding: BoardBinding) {
     methods,
     agreed,
     schedules,
+    settle: background.settle,
     trust: access.trust,
     /** The scheduler's callback, for every A2 server behind the board. */
     scheduler: options.scheduler
@@ -1625,6 +1696,10 @@ export function a2(options: A2Options) {
       binding = given
       // It builds now, and connects when it's first used.
       built = build(options, given)
+    },
+    /** Waits for background A2 work (drains, state reads, snapshot writes) to finish, before local() closes its store. */
+    async settle(): Promise<void> {
+      if (built) await built.settle()
     },
     /** The scheduler's callback. A board without a scheduler answers 404. */
     scheduler: (request: Request): Promise<Response> => delivery.run(true, async () => (await ready()).scheduler(request)),

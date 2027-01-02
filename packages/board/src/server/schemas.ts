@@ -1,4 +1,4 @@
-import { reducer } from 'experimental-a2'
+import { reducer, type A2Telemetry } from 'experimental-a2'
 import { createServer } from 'experimental-a2/server'
 import type { Protocol } from '../api/protocol.ts'
 import type { SchemaView } from '../api/routes.ts'
@@ -40,8 +40,12 @@ const view = (row: SchemaRow): SchemaView => ({
  * them. Anyone the board let in reads it, and registering takes `manage` at `*`, since a schema is
  * the whole board's.
  */
-export function createSchemas(options: { store: Parameters<typeof createServer>[0]['store'] }) {
-  const session = createServer({ contract: schemasContract, store: options.store }).session(SCHEMAS_SESSION)
+export function createSchemas(options: { store: Parameters<typeof createServer>[0]['store']; telemetry?: A2Telemetry | undefined }) {
+  const session = createServer({
+    contract: schemasContract,
+    store: options.store,
+    ...(options.telemetry ? { telemetry: options.telemetry } : {}),
+  }).session(SCHEMAS_SESSION)
   const read = async () => (await session.state(schemasReducer)).state
   /** The registry as it is now, and the index a conditional write holds it at. */
   const latest = () => session.state(schemasReducer, { through: 'latest' })
