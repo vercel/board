@@ -4,7 +4,7 @@ import type { Link, Origin } from '../contract/external.ts'
 import { actorsReducer } from '../contract/reducers.ts'
 import { foldMessages, type Actor, type ActorsState, type Channel, type Message, type MessagesState, type Task } from '../contract/folds.ts'
 import { own } from '../contract/own.ts'
-import { AUTHOR_LABEL_PREFIX, EDITED_HOLD, isAuthorLabel, type Attachment, type Author, type Labels } from '../contract/schemas.ts'
+import { AUTHOR_LABEL_PREFIX, EDITED_HOLD, isAuthorLabel, isSyncRecord, type Attachment, type Author, type Labels } from '../contract/schemas.ts'
 import { platformProfile } from '../contract/profiles.ts'
 import { wroteAs, type Granted } from './auth.ts'
 import { authorize, FULL_ACCESS, type Access, type Permission, type Proof } from './access.ts'
@@ -818,9 +818,13 @@ export async function writeLabels(
     unset?: string[] | undefined
     /** What its labels must be now: a value, or null for one that mustn't be set. */
     if?: Record<string, string | null> | undefined
+    /** A sync's own write, of a message or thread it names by its platform IDs: it may change the records it keeps there. */
+    bySync?: boolean | undefined
   },
 ) {
   const message = spent(input.authorized, 'label')
+  const record = input.bySync || !message.from ? undefined : [...Object.keys(input.set ?? {}), ...(input.unset ?? [])].find(isSyncRecord)
+  if (record !== undefined) throw forbidden(`${record} is a record of the sync that brought this message in: only the sync changes it`)
   // A label under `board.author.` is its message's author's word: changed only as a message is edited, by who wrote it.
   if ([...Object.keys(input.set ?? {}), ...(input.unset ?? [])].some(isAuthorLabel) && !wroteAs(input.identity, message.by))
     throw forbidden(`only the author can change a message's labels under ${AUTHOR_LABEL_PREFIX}`)

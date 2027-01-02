@@ -410,6 +410,33 @@ export function formatGrants(grants: GrantView[]): string {
   return table(grants.map(grantCells))
 }
 
+/** Whether a grant's pattern reaches a channel: `*`, the channel itself, or a subtree it's in (`dev/` reaches `dev` and `dev/ops`). */
+const reaches = (pattern: string, channel: string) => pattern === '*' || pattern === channel || (pattern.endsWith('/') && (channel === pattern.slice(0, -1) || channel.startsWith(pattern)))
+
+/**
+ * Who reads a channel a repo would sync into, and that they'd see its PRs: each grant that reaches
+ * the channel, with only what it gives there, or, for a caller who can't list grants, the board's
+ * default, said as one.
+ */
+export function formatAudience(channel: string, repo: string, grants: GrantView[] | null, explain: string): string {
+  const reaching = (grants ?? []).flatMap((grant) => {
+    const can = Object.fromEntries(Object.entries(grant.can).filter(([pattern]) => reaches(pattern, channel)))
+    return Object.keys(can).length ? [{ ...grant, can }] : []
+  })
+  const who =
+    grants === null
+      ? [`${channel}  readers not shown: you can't list this board's grants`, "  unless grants say otherwise, the team's people and projects read every channel"]
+      : reaching.length === 0
+        ? [`${channel}  no grant reaches it`]
+        : [`${channel}  read by whoever these grants let in`, ...table(reaching.map(grantCells)).split('\n').map((row) => `  ${row}`), `  ${explain} says what one person gets`]
+  return [
+    ...who,
+    '',
+    `everyone who reads ${channel}, now or later, will see ${repo}'s`,
+    'pull request titles, reviews, and comments without GitHub access.',
+  ].join('\n')
+}
+
 /** One grant as its row: `g3  --everyone  security/=none`. */
 export const grantRow = (grant: GrantView) => grantCells(grant).join('  ')
 
@@ -440,7 +467,9 @@ export function formatManagedSync(sync: ManagedSyncView): string {
     ? `${sync.slack.app}:${sync.slack.name ? `#${sync.slack.name}` : sync.slack.channel}`
     : sync.connect
       ? `${sync.connect.connector}${sync.connect.raw ? ' --raw' : ''}`
-      : sync.source
+      : sync.github
+        ? `${sync.github.app}:${sync.github.repo}`
+        : sync.source
   const held = sync.state === 'active' ? [] : [sync.reason ? `${sync.state}: ${sync.reason}` : sync.state]
   return [sync.id, sync.channel, what, ...held].join('  ')
 }

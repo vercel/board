@@ -428,6 +428,77 @@ describe('the embedded CLI', () => {
     }
   })
 
+  it("has the board sync a repo's pull requests through Vercel's GitHub app, and shows its state", async () => {
+    const home = await isolated()
+    vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')
+    const api = fakeMessageboard({ slug: 'acme', githubSync: true })
+    const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => api.fetch(input, init))
+    const cwd = process.cwd()
+    process.chdir(home)
+    try {
+      const app = createApp({ appName: 'vercel board' })
+      const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
+      expect((await run('channels', 'create', 'prs')).code).toBe(0)
+      const made = await run('sync', 'prs', 'github/vercel:acme/web', '--confirm-audience')
+      const [, id] = /^(syn_\w+)  prs  github\/vercel:acme\/web  pending: waiting for the repo's first event from Vercel's GitHub App\.\n$/.exec(made.stdout) ?? []
+      expect([made.code, made.stderr, typeof id]).toEqual([0, '', 'string'])
+      expect(api.managedSyncs.get(id!)).toMatchObject({ source: 'github', github: { app: 'github/vercel', repoId: 700001, repo: 'acme/web' } })
+      expect(JSON.parse((await run('syncs', '--json')).stdout).syncs).toMatchObject([{ id, channel: 'prs', source: 'github', github: { app: 'github/vercel', repoId: 700001, repo: 'acme/web' }, state: 'pending' }])
+      // Its first event came: it runs. Then the board's list of repos goes stale, then no project links the repo.
+      api.managedSyncs.set(id!, { ...api.managedSyncs.get(id!)!, state: 'active', reason: undefined })
+      expect((await run('syncs')).stdout).toBe(`${id}  prs  github/vercel:acme/web\n`)
+      api.managedSyncs.set(id!, { ...api.managedSyncs.get(id!)!, state: 'degraded', reason: 'it may miss events while its repo list is stale' })
+      expect((await run('syncs')).stdout).toBe(`${id}  prs  github/vercel:acme/web  degraded: it may miss events while its repo list is stale\n`)
+      api.managedSyncs.set(id!, { ...api.managedSyncs.get(id!)!, state: 'paused', reason: 'no project of this team is linked to the repo' })
+      expect(JSON.parse((await run('syncs', '--json')).stdout).syncs).toMatchObject([{ id, state: 'paused', reason: 'no project of this team is linked to the repo' }])
+      // A repo no project of the team is linked to: the board's refusal, in its words.
+      const unlinked = await run('sync', 'prs', 'github/vercel:acme/elsewhere', '--confirm-audience')
+      expect([unlinked.code === 0, unlinked.stdout]).toEqual([false, ''])
+      expect(unlinked.stderr).toContain('`acme/elsewhere`')
+      const posts = () => api.requests.filter((request) => request.startsWith('POST ') && request.includes('/syncs')).length
+      const before = posts()
+      // Vercel's GitHub app with no repo is a usage error, never a connector named github/vercel; nothing is asked of the board.
+      const bare = await run('sync', 'prs', 'github/vercel')
+      expect([bare.code, bare.stdout]).toEqual([2, ''])
+      expect(bare.stderr).toContain('github/vercel:owner/repo')
+      expect((await run('sync', 'prs', 'github/vercel:web')).code).toBe(2)
+      expect((await run('sync', 'prs', 'github/acme:acme/web')).code).toBe(2)
+      expect(posts()).toBe(before)
+      // Any other github/<name> is a Vercel Connect connector, as before.
+      const other = await run('sync', 'prs', 'github/acme')
+      expect(other.code === 0).toBe(false)
+      expect(other.stderr).toContain('github/acme')
+      expect(posts()).toBe(before + 1)
+    } finally {
+      fetching.mockRestore()
+      process.chdir(cwd)
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("says a board's server that doesn't sync GitHub repos doesn't support it", async () => {
+    const home = await isolated()
+    vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')
+    // Vercel's API from before it synced a repo: its request's schema refuses the source, 400.
+    const api = fakeMessageboard({ slug: 'acme' })
+    const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => api.fetch(input, init))
+    const cwd = process.cwd()
+    process.chdir(home)
+    try {
+      const app = createApp({ appName: 'vercel board' })
+      const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
+      expect((await run('channels', 'create', 'prs')).code).toBe(0)
+      const refused = await run('sync', 'prs', 'github/vercel:acme/web', '--confirm-audience')
+      expect([refused.code, refused.stdout]).toEqual([1, ''])
+      expect(refused.stderr).toContain("error: Can't sync prs with github/vercel:acme/web. This board's server doesn't support syncing a GitHub repo.")
+      expect(JSON.parse((await run('sync', 'prs', 'github/vercel:acme/web', '--confirm-audience', '--json')).stderr)).toMatchObject({ reason: 'not_supported' })
+    } finally {
+      fetching.mockRestore()
+      process.chdir(cwd)
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it("lists the board's syncs, every channel's or one's, and removes one, by remove or rm", async () => {
     const home = await isolated()
     vi.stubEnv('VERCEL_AUTH_TOKEN', 'user:u_jb')

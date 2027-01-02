@@ -5,7 +5,7 @@ import type { Actor, ExternalCopy } from '../contract/folds.ts'
 import { ExternalAuthor, externalMessageKey, isThreadTarget, PREVIEW_REMOVED } from '../contract/external.ts'
 import { ExternalEvent, type ExternalFile, type ExternalLink, type ExternalSnapshot, type Origin } from '../contract/external.ts'
 import { fileSize, importedFileName, typeOf } from '../contract/files.ts'
-import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, toStorable, type Attachment } from '../contract/schemas.ts'
+import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, LabelKey, MESSAGE_TEXT_MAX, toStorable, type Attachment } from '../contract/schemas.ts'
 import { ACTORS_BY_ID_MAX, ACTORS_LIMIT_MAX, type BoardEventView, type LeasedSourceEvent, type LinkView, type MessageView, type SyncThreadView } from '../api/routes.ts'
 import type { Method, Protocol } from '../api/protocol.ts'
 import { afterRetry } from '../server/attempts.ts'
@@ -121,6 +121,65 @@ const PULL_MS = 4 * 60_000
 /** A signal that never aborts, for the engine's own calls. */
 const NEVER = new AbortController().signal
 
+/**
+ * The root's label that holds the platform messages deleted before they came, newest last, space-separated: a
+ * message, or an edit of it, that comes after its delete finds itself there and lands nothing. Nothing is posted for such a delete,
+ * so no board holds an empty message for it.
+ */
+const EARLY_DELETES_LABEL = 'sync.deleted'
+/** Vercel's API holds a label value to 256 bytes: the oldest IDs make room for a new one. */
+const ID_SET_BYTES_MAX = 256
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).length
+
+/**
+ * A label that holds a set of platform IDs (`sync.deleted`, `review.dismissed`), newest last, space-separated, with
+ * `id` added: the oldest go to keep it in a label value. Null when `id` can't be one of its words.
+ */
+function withId(value: string | undefined, id: string): string | null {
+  if (id === '' || /[\s\p{Cc}]/u.test(id) || utf8Bytes(id) > ID_SET_BYTES_MAX) return null
+  const ids = [...(value ?? '').split(' ').filter((held) => held !== '' && held !== id), id]
+  while (utf8Bytes(ids.join(' ')) > ID_SET_BYTES_MAX) ids.shift()
+  return ids.join(' ')
+}
+const holdsId = (value: string | undefined, id: string) => (value ?? '').split(' ').includes(id)
+const deletedEarly = (labels: Record<string, string>, id: string) => holdsId(labels[EARLY_DELETES_LABEL], id)
+
+/**
+ * The root's label that says which version each label under `prefix` was written for (`sync.ci.1001-7` for
+ * `ci.1001-7.`), or null when no label key can say it.
+ */
+function versionsKey(prefix: string): string | null {
+  const key = `sync.${prefix.replace(/\.+$/, '')}`
+  return LabelKey.safeParse(key).success ? key : null
+}
+
+/** That label's value, `<version>=<key>,<key> <version>=<key>`, oldest first, as each key's version by the key under the prefix. */
+function versionsOf(value: string | undefined): Map<string, string> {
+  const held = new Map<string, string>()
+  for (const group of (value ?? '').split(' ')) {
+    const at = group.lastIndexOf('=')
+    if (at <= 0) continue
+    for (const key of group.slice(at + 1).split(',')) if (key !== '') held.set(key, group.slice(0, at))
+  }
+  return held
+}
+
+/** The label's value for `held`: the oldest go to keep it in a label value, and their labels count as the root's version's. */
+function versionsLabel(held: Map<string, string>): string {
+  const entries = [...held]
+  const render = () => {
+    const groups = new Map<string, string[]>()
+    for (const [key, version] of entries) groups.set(version, [...(groups.get(version) ?? []), key])
+    return [...groups].map(([version, keys]) => `${version}=${keys.join(',')}`).join(' ')
+  }
+  let text = render()
+  while (utf8Bytes(text) > ID_SET_BYTES_MAX) {
+    entries.shift()
+    text = render()
+  }
+  return text
+}
+
 const jsonSafe = (value: unknown): unknown => {
   try {
     return JSON.parse(JSON.stringify(value ?? null))
@@ -174,6 +233,7 @@ function keyedText(key: string, platform: string, text: string): string {
 function keyedEvent(key: string, platform: string, event: ExternalEvent): ExternalEvent {
   if (!('author' in event)) return event
   const author = { ...event.author, id: keyedId(key, platform, event.author.id) }
+  if (event.kind === 'lifecycle' && event.rootAuthor) return { ...event, author, rootAuthor: { ...event.rootAuthor, id: keyedId(key, platform, event.rootAuthor.id) } }
   if ((event.kind !== 'message' && event.kind !== 'edited') || key === platform) return { ...event, author } as ExternalEvent
   return {
     ...event,
@@ -651,7 +711,9 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     if (said.thread !== received.event.thread) throw new Error(`${platform.platform} completed an event into another thread`)
     // Its author is the key's user, whatever the provider named them, events queued before included.
     const keyed = keyedEvent(key, platform.platform, said)
-    const item = { ...received, event: ('author' in keyed ? { ...keyed, author: await withPerson(key, keyed.author) } : keyed) as ExternalEvent }
+    const persons = 'author' in keyed ? { author: await withPerson(key, keyed.author) } : {}
+    if (keyed.kind === 'lifecycle' && keyed.rootAuthor) Object.assign(persons, { rootAuthor: await withPerson(key, keyed.rootAuthor) })
+    const item = { ...received, event: { ...keyed, ...persons } as ExternalEvent }
     const { event, raw } = item
     const linked = found.thread ?? undefined
     if (event.kind === 'message') {
@@ -795,10 +857,26 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
       if (Object.keys(set).length || unset.length) await setLabels(author, set, unset)
     }
 
+    /** The root the platform has for a thread the board has none of, made here: null when it has none. */
+    const fetchedRoot = async (): Promise<string | null> => {
+      const fetched = await platform.fetchRoot(native(event.thread))
+      if (fetched === null) return null
+      const draft = rootDraft({ ...fetched, raw: fetched.raw ?? null })
+      const root = await post({
+        author: await withPerson(key, { ...fetched.author, id: keyedId(key, platform.platform, fetched.author.id) }), channel,
+        text: clampText(draft.text), labels: labels(draft.labels),
+        origin: { channel: event.channel, thread: event.thread, subthread: null, message: `root:${meta.id}`, context: null },
+        id: await writeId(1),
+      })
+      return root.id
+    }
+
     switch (event.kind) {
       case 'message': {
         const existing = (await find({ thread: event.subthread ?? event.thread, message: event.message })).message
         if (existing !== null) return { root: rootId ?? existing, message: existing }
+        // Deleted before it came: its early delete said so on the root, the one place it could.
+        if (rootId !== undefined && event.updated !== undefined && deletedEarly((await messageOf(rootId))?.labels ?? {}, event.message)) return { root: rootId, message: null }
         const { attachments, notes } = event.files?.length ? await importFiles(platform, event.files, meta.attempt, raw) : { attachments: [], notes: [] }
         const links = await resolveLinks(platform, event.links ?? [], { thread: event.subthread ?? event.thread, message: event.message }, synced?.channel ?? channel, attachments.length)
         const base = {
@@ -816,36 +894,71 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           await setExtraLabels(event.author, rootId)
           return result(await post({ ...reply, re: rootId }))
         }
-        const fetched = await platform.fetchRoot(native(event.thread))
-        if (fetched === null) {
+        const root = await fetchedRoot()
+        if (root === null) {
           const draft = rootDraft({ text: event.text, labels: {}, author: event.author, raw })
           return result(await post({ ...base, channel, text: clampText(withNotes(overrides.text ?? draft.text, notes), attachments.length > 0), labels: labels(draft.labels) }))
         }
-        const draft = rootDraft({ ...fetched, raw: fetched.raw ?? null })
-        const root = await post({
-          author: await withPerson(key, { ...fetched.author, id: keyedId(key, platform.platform, fetched.author.id) }), channel,
-          text: clampText(draft.text), labels: labels(draft.labels),
-          origin: { channel: event.channel, thread: event.thread, subthread: null, message: `root:${meta.id}`, context: null },
-          id: await writeId(1),
-        })
-        return result(await post({ ...reply, re: root.id }))
+        return result(await post({ ...reply, re: root }))
       }
       case 'edited':
       case 'deleted':
       case 'reaction': {
         const id = (await find({ thread: event.subthread ?? event.thread, message: event.message })).message
-        if (id === null) return { root: rootId ?? null, message: null }
         const author: ExternalAuthor = 'author' in event ? event.author : { id: `${key}:system`, handle: platform.platform, name: platform.platform, avatar: null, isBot: true }
         const origin = { thread: event.subthread ?? event.thread, message: event.message }
+        if (id === null) {
+          // A platform that times its events (`updated`) can send an edit or a delete before the message itself. The edit
+          // carries the whole message, so it lands it, edited, where the message goes: under the thread's root, under one
+          // the platform has, or with neither, a root itself. The message, when it comes, finds its copy and lands nothing.
+          if (event.kind === 'reaction' || event.updated === undefined || (event.kind === 'edited' && event.linksOnly)) return { root: rootId ?? null, message: null }
+          if (event.kind === 'deleted') {
+            // A delete posts nothing: a board may refuse a message with no text, and a deleted one would still show.
+            // It adds the message's ID to its root's `sync.deleted`, where the message, when it comes, finds it.
+            // With no root to hold it, or when that write fails, the message lands when it comes: a delete never
+            // stops its thread.
+            try {
+              const re = rootId ?? (await fetchedRoot())
+              if (re === null) return { root: null, message: null }
+              const value = withId((await messageOf(re))?.labels[EARLY_DELETES_LABEL], event.message)
+              if (value !== null) await setLabels(author, { [EARLY_DELETES_LABEL]: value }, [])
+              return { root: re, message: null }
+            } catch (error) {
+              if (error instanceof DroppedError) throw error
+              console.warn(`[board] sync ${key} couldn't keep that ${event.message} was deleted before it came:`, describe(error))
+              return { root: rootId ?? null, message: null }
+            }
+          }
+          // An edit of a message deleted before it came lands nothing either, whether it came before the message or after.
+          if (rootId !== undefined && deletedEarly((await messageOf(rootId))?.labels ?? {}, event.message)) return { root: rootId, message: null }
+          const re = rootId ?? (await fetchedRoot()) ?? undefined
+          const draft = re === undefined ? rootDraft({ text: event.text, labels: {}, author, raw }) : null
+          const where: { re: string } | { channel: string; labels: Record<string, string> } = draft ? { channel, labels: labels(draft.labels) } : { re: re! }
+          const links = await resolveLinks(platform, event.links ?? [], origin, synced?.channel ?? channel, 0)
+          return result(await post({
+            author: event.author, ...where, text: clampText(overrides.text ?? draft?.text ?? event.text), labels: { ...('labels' in where ? where.labels : {}), updated: event.updated },
+            ...(links.length ? { links } : {}), ...(event.mentioned?.length ? { mentioned: event.mentioned } : {}),
+            // A root always syncs, as a message that comes as one does.
+            ...(overrides.noSync && !draft ? { noSync: true } : {}),
+            origin: { channel: event.channel, thread: event.thread, subthread: event.subthread, message: event.message, context: event.context ?? null }, id: await writeId(0),
+          }))
+        }
+        // An edit or a delete older than the edit the message was last written from came late: what it says is gone.
+        const updated = event.kind === 'reaction' ? undefined : event.updated
+        const known = updated === undefined ? undefined : await messageOf(id)
+        if (updated !== undefined && !newer(updated, known?.labels.updated)) return { root: rootId ?? null, message: id }
         if (rootId !== undefined) await setExtraLabels(author, rootId)
         if (event.kind === 'deleted') await call('syncImport', { op: 'delete', author, from: key, origin })
         else if (event.kind === 'edited') {
-          const stored = await messageOf(id)
+          const stored = known === undefined ? await messageOf(id) : known
+          // A deleted message takes no edit: one that comes after its delete is late, whatever its time.
+          if (stored?.deleted) return { root: rootId ?? null, message: id }
           const text = clampText(withNotes(overrides.text ?? event.text, stored ? notesIn(stored.text) : []), (stored?.attachments.length ?? 0) > 0)
           const mentioned = event.mentioned?.length ? { mentioned: event.mentioned } : {}
           if (stored && !event.linksOnly && stored.text !== text) await screened(await call('syncImport', { op: 'edit', author, from: key, origin, text, source: from, ...mentioned }))
           const links = stored ? await resolveLinks(platform, event.links ?? [], origin, stored.channel, stored.attachments.length, stored.links) : []
           if (stored && !sameLinks(links, stored.links)) await call('syncImport', { op: 'links', author, from: key, origin, links: sentLinks(links) })
+          if (stored && updated !== undefined && stored.labels.updated !== updated) await call('syncImport', { op: 'labels', author, from: key, origin, set: { updated } })
         } else {
           if (platform.singleReaction) {
             const emoji = canonicalEmoji(event.emoji)
@@ -863,15 +976,101 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
         if (rootId !== undefined) {
           const root = await messageOf(rootId)
           const createdHere = root?.origin?.message === `lifecycle:${meta.id}`
-          const draft = createdHere ? rootDraft({ text: lifecycleText(event), labels: event.labels, author: event.author, raw }) : null
-          const desired = labels(draft?.labels ?? event.labels)
+          // Platforms send events out of order, so a write goes by when the platform says the thread was as the
+          // event tells it. An event says all the labels it carries as they are then (a GitHub webhook carries the
+          // whole PR: state, draft, labels, assignees, head), so one clock does for them: the root's `updated` is the
+          // newest such event's time, and an older event changes none of them, whichever it changed itself, since
+          // the newer one already said them. Three things go by clocks of their own, since the events that change
+          // them aren't the only ones that move `updated`: the title, in `updated.title`, which a rename or the
+          // event that made the root sets; a part with a time of its own (a review's verdict), in `updated.<name>`;
+          // and an event that carries only part of the thread (`partial`: a comment's issue has no draft or head),
+          // which applies unless it's older and moves no clock, so an older event with the rest still lands.
+          const fresh = newer(event.updated, root?.labels.updated)
+          // The title goes by its own clock: an event that only says it in passing never renames the root.
+          const titleFresh = !event.partial && newer(event.updated, root?.labels['updated.title'])
+          const partFresh = event.part ? partApplies(event.part, root?.labels ?? {}) : true
+          const current = (key: string) => {
+            if (key === 'updated.title') return titleFresh
+            // A label can go by a clock of its own too (`updated.<label>`), which an event that says only part of the thread left.
+            const whole = fresh && newer(event.updated, root?.labels[`updated.${key}`])
+            if (!event.part) return whole
+            const { name, keys } = event.part
+            // That a part was taken back is kept however late it came, so the part itself never lands after it.
+            if (key === `${name}.dismissed`) return true
+            // A part of what every event says, as where a PR stands is, is also as old as the newest of those.
+            return keys.includes(key) || key === `updated.${name}` || key === `${name}.id` ? partFresh && (!event.partial || fresh) : whole
+          }
+          // A part taken back takes its ID with it.
+          const unsets = event.part?.dismissed ? [...event.unset, `${event.part.name}.id`] : event.unset
+          // What the event says only in passing goes where the root has nothing under its key.
+          const filled = { ...Object.fromEntries(Object.entries(event.defaults ?? {}).filter(([key]) => !(key in (root?.labels ?? {})))), ...event.labels, ...clocksOf(event, root?.labels ?? {}, createdHere) }
+          const draft = createdHere ? rootDraft({ text: lifecycleText(event), labels: filled, author: event.rootAuthor ?? event.author, raw }) : null
+          const desired = labels(draft?.labels ?? filled)
           const owned = (key: string) => event.owns?.some((prefix) => key.startsWith(prefix)) ?? false
-          const set = Object.fromEntries(Object.entries(desired).filter(([key, value]) => root?.labels[key] !== value))
-          const unset = Object.keys(root?.labels ?? {}).filter((key) => !(key in desired) && (event.unset.includes(key) || overrides.unset?.includes(key) || owned(key)))
+          // Only what the event itself says can be stale: a sync function's own labels always go.
+          const stale = (key: string) => !(key in (overrides.labels ?? {})) && !current(key) && !(key in (event.defaults ?? {}) && !(key in (root?.labels ?? {})))
+          const set = Object.fromEntries(Object.entries(desired).filter(([key, value]) => root?.labels[key] !== value && !stale(key)))
+          let unset = Object.keys(root?.labels ?? {}).filter(
+            // A sync function's own `unset` goes first: what the event says in passing never keeps a key it takes off.
+            (key) => !(key in desired) && (overrides.unset?.includes(key) || (!(key in (event.defaults ?? {})) && (unsets.includes(key) || owned(key)) && current(key))),
+          )
+          // Labels that belong to a version of the thread (a PR's CI results, to its commit) go with it.
+          if (event.version && root) {
+            const { key: versionKey, value, prefixes, current: now } = event.version
+            for (const prefix of prefixes) {
+              const book = versionsKey(prefix)
+              if (book === null || /\s/.test(value)) continue
+              const held = versionsOf(root.labels[book])
+              const suffix = (key: string) => key.slice(prefix.length)
+              const under = (key: string) => key.startsWith(prefix)
+              // One with no version kept (written before versions were, or dropped to fit) is the version the root was at.
+              const versionOf = (key: string) => held.get(suffix(key)) ?? root.labels[versionKey]
+              // The versions the thread has moved on from, newest last, which only the oldest leave to fit.
+              const pastKey = `${book}.past`
+              const pastNow = root.labels[pastKey] ?? ''
+              let past = pastNow
+              if (now) {
+                // The thread moves to `value`, whichever event says so: what was written for another version is gone.
+                if (set[versionKey] === value) {
+                  for (const key of Object.keys(root.labels)) if (under(key) && !(key in desired) && versionOf(key) !== value && !unset.includes(key)) unset.push(key)
+                  // And the version it was at is past (one it moves back to isn't).
+                  past = past.split(' ').filter((held) => held !== '' && held !== value).join(' ')
+                  const was = root.labels[versionKey]
+                  if (was !== undefined && was !== value) past = withId(past, was) ?? past
+                } else if (root.labels[versionKey] !== undefined && root.labels[versionKey] !== value) {
+                  // An older event came late: its version was past before the board heard of it, with whatever it wrote.
+                  for (const key of Object.keys(root.labels)) if (under(key) && !(key in desired) && held.get(suffix(key)) === value && !unset.includes(key)) unset.push(key)
+                  past = withId(past, value) ?? past
+                }
+              } else if (holdsId(pastNow, value)) {
+                // What a version the thread has moved on from wrote came late: it neither sets nor takes off anything.
+                for (const key of Object.keys(set)) if (under(key) && !(key in (overrides.labels ?? {}))) delete set[key]
+                unset = unset.filter((key) => !under(key) || overrides.unset?.includes(key))
+              } else {
+                // What another version wrote is that one's to take off.
+                unset = unset.filter((key) => !under(key) || overrides.unset?.includes(key) || (held.get(suffix(key)) ?? value) === value)
+                for (const key of Object.keys(desired)) {
+                  if (!under(key) || stale(key)) continue
+                  held.delete(suffix(key))
+                  held.set(suffix(key), value)
+                }
+              }
+              // It says only what the root has after this write.
+              for (const key of [...held.keys()]) if (unset.includes(prefix + key) || !(prefix + key in set || prefix + key in root.labels)) held.delete(key)
+              if (past !== pastNow && LabelKey.safeParse(pastKey).success) {
+                if (past !== '') set[pastKey] = past
+                else unset.push(pastKey)
+              }
+              const kept = versionsLabel(held)
+              if (kept === (root.labels[book] ?? '')) continue
+              if (kept !== '') set[book] = kept
+              else unset.push(book)
+            }
+          }
           if (root && !root.deleted && (Object.keys(set).length || unset.length)) await setLabels(event.author, set, unset)
           // A root this PR or issue made says its new title, as one it made now would, with the labels it has:
           // a root another thread made, which this one joined, keeps its own.
-          if (event.retitled && root && !root.deleted && root.from === key && root.origin?.thread === event.thread) {
+          if (event.retitled && titleFresh && root && !root.deleted && root.from === key && root.origin?.thread === event.thread) {
             const text = clampText(overrides.text ?? rootDraft({ text: lifecycleText(event), labels: root.labels, author: event.author, raw }).text)
             if (root.text !== text)
               await screened(await call('syncImport', { op: 'edit', author: event.author, from: key, origin: { thread: root.origin.thread, message: root.origin.message }, text }))
@@ -880,9 +1079,9 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
           return { root: rootId, message: createdHere ? rootId : null }
         }
         if (!event.createRoot) return { root: null, message: null }
-        const draft = rootDraft({ text: lifecycleText(event), labels: event.labels, author: event.author, raw })
+        const draft = rootDraft({ text: lifecycleText(event), labels: { ...event.defaults, ...event.labels, ...clocksOf(event, {}, true) }, author: event.rootAuthor ?? event.author, raw })
         const root = await post({
-          author: event.author, channel, text: clampText(event.reply ? draft.text : overrides.text ?? draft.text), labels: labels(draft.labels),
+          author: event.rootAuthor ?? event.author, channel, text: clampText(event.reply ? draft.text : overrides.text ?? draft.text), labels: labels(draft.labels),
           origin: { channel: event.channel, thread: event.thread, subthread: null, message: `lifecycle:${meta.id}`, context: null },
           id: await writeId(0),
         })
@@ -1491,6 +1690,46 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
 }
 
 export type SyncEngine = ReturnType<typeof createSyncEngine>
+
+/**
+ * Whether a write from a platform event at `at` goes over one from `than`: not when `than` is
+ * later. Either missing, or one that isn't a time, and it goes, as before there were times.
+ */
+function newer(at: string | undefined, than: string | undefined): boolean {
+  if (at === undefined || than === undefined) return true
+  return !(Date.parse(than) > Date.parse(at))
+}
+
+type Part = NonNullable<Extract<ExternalEvent, { kind: 'lifecycle' }>['part']>
+
+/**
+ * Whether a part's keys go on a root with these labels. One taken back goes only while the root's
+ * keys are still its own. Any other goes unless a newer part wrote them, or it was taken back first.
+ */
+function partApplies(part: Part, labels: Record<string, string>): boolean {
+  if (part.dismissed) return part.id !== undefined && labels[`${part.name}.id`] === part.id
+  if (part.id !== undefined && holdsId(labels[`${part.name}.dismissed`], part.id)) return false
+  return newer(part.updated, labels[`updated.${part.name}`])
+}
+
+/**
+ * What a lifecycle event keeps on a root with `labels` to judge later ones by: `updated`; `updated.title`
+ * when it renames the root or makes it (`making`), which says its title too; its part's `updated.<name>`
+ * and `<name>.id`, or for a part taken back, its ID added to `<name>.dismissed`, which holds every one
+ * taken back that fits. An event that carries only part of its thread keeps no `updated`, but one that
+ * makes the root keeps `updated.title`: whatever else it lacks, it says the title as it was then.
+ */
+function clocksOf(event: Extract<ExternalEvent, { kind: 'lifecycle' }>, labels: Record<string, string>, making = false): Record<string, string> {
+  const part = event.part
+  const dismissed = part?.dismissed && part.id !== undefined ? withId(labels[`${part.name}.dismissed`], part.id) : null
+  const parts =
+    part === undefined ? {}
+    : part.dismissed ? (dismissed === null ? {} : { [`${part.name}.dismissed`]: dismissed })
+    : { [`updated.${part.name}`]: part.updated, ...(part.id === undefined ? {} : { [`${part.name}.id`]: part.id }) }
+  const whole = event.updated && !event.partial ? event.updated : undefined
+  const titled = making ? event.updated : event.retitled ? whole : undefined
+  return { ...(whole ? { updated: whole } : {}), ...(titled ? { 'updated.title': titled } : {}), ...parts }
+}
 
 /** A lifecycle root's text: the title, its link, and what the PR or issue says. */
 function lifecycleText(event: { title: string; url: string | null; body?: string | null }): string {

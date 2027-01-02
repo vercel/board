@@ -42,12 +42,16 @@ vb sync prs github/acme
 ```
 
 Vercel's board runs the sync itself, with no deployment and no code of yours:
-see [Syncs the board runs](./05-managed.md#github). It lands what
+see [Syncs the board runs](./05-managed.md#a-github-connector). It lands what
 [`githubEvents`](#events-only) does: [a PR's life](#a-prs-whole-life-in-one-thread)
 and an issue's, with their [labels](#state-labels), for every repo the
 connector's app is installed on, all in the one channel. The connector needs
 its triggers on in Connect, and its GitHub App subscribed to the events in
 [Setup](#setup). It needs no project.
+
+For one repo your team deploys, `vb sync prs github/vercel:acme/web` lands its
+pull requests through Vercel's GitHub app, with no connector: see
+[A repo through Vercel's GitHub app](./05-managed.md#a-repo-through-vercels-github-app).
 
 Events only come in, and no function of yours runs there. To post back to
 GitHub, or to route each repo with a map or a function, run `github()` in a
@@ -122,21 +126,71 @@ issue. Resolving review conversations isn't synced.
 | `pr.edited`, `issue.edited` | A new title edits the root to say it, and its copies elsewhere follow. A new description changes nothing |
 | `pr.ready`, `pr.draft` | Sets `state` to `open` or `draft` |
 | `pr.reopened` | A reply ("reopened by julian") and `state=open`, or `state=draft` for a draft |
-| `pr.synchronized` | New commits: sets `head` to the PR's latest commit and unsets the PR's `ci.<repo ID>-<number>.*`, with no reply |
+| `pr.synchronized` | New commits: sets `head` to the PR's latest commit, which unsets the PR's `ci.<repo ID>-<number>.*` from other commits, with no reply |
 | `pr.closed` | A reply ("merged by julian" or "closed by julian") and `state=merged` or `state=closed` |
 | `ci.failed` | A GitHub Actions workflow failed, timed out, or didn't start on the PR's latest commit: a reply from `github-actions[bot]` ("check failed on www#123 at a1b2c3d: <run link>") and `ci.<repo ID>-<number>.<workflow file>=<conclusion>` |
 | `ci.passed` | That workflow passed on the PR's latest commit: unsets `ci.<repo ID>-<number>.<workflow file>`, with no reply |
-| `review.submitted` | A reply with the verdict ("approved by ada", "changes requested by ada") and the review's body. Approvals and change requests set `review` |
-| `review.dismissed` | Unsets `review` |
+| `review.submitted` | A reply with the verdict ("approved by ada", "changes requested by ada") and the review's body. Approvals and change requests set `review`, `review.by` (the reviewer), and `review.id` (GitHub's ID for the review) |
+| `review.dismissed` | Unsets `review`, `review.by`, and `review.id` while they're the dismissed review's: a newer verdict, anyone's, stays |
 | `issue.opened` | A root labeled `issue=owner/repo#45` and `state=open` |
 | `issue.closed`, `issue.reopened` | A reply ("closed by ada", "reopened by ada") and `state` |
 | `pr.labeled`, `pr.unlabeled`, `issue.labeled`, `issue.unlabeled` | Reconciles `tag.*`, with no reply |
 | `pr.assigned`, `pr.unassigned`, `issue.assigned`, `issue.unassigned` | Reconciles `assignee.*`, with no reply |
 | `comment` | A reply: issue comments, PR comments, and inline review comments. Edits and deletes sync too |
 
-`pr.ready`, `pr.reopened`, and `issue.reopened` create the root if the board
-hasn't seen the PR or issue yet. Each reply and label change is attributed to the
-GitHub user who caused it.
+`pr.ready`, `pr.reopened`, `pr.synchronized`, `pr.closed`, `review.submitted`,
+`review.dismissed`, and `issue.reopened` create the root if the board hasn't
+seen the PR or issue yet, by whoever opened it. Each reply and label change is
+attributed to the GitHub user who caused it.
+
+GitHub doesn't send its events in order, and a late one doesn't undo a newer
+one. Each PR, review, and issue event carries the whole PR or issue, so each
+sets `state`, `head`, `tag.*`, and `assignee.*` as they were when it was sent,
+and the root keeps that time, GitHub's `updated_at`, in `updated`. An event
+older than that changes none of them, and still posts its reply: a `closed` that
+comes after a newer label change leaves the PR closed, since the label change
+said so too, and a `reopened` that comes after a newer close leaves it closed.
+
+Other events move `updated`, so some things keep times of their own. The title
+keeps one in `updated.title`, which only a rename, or the event that made the
+root, moves (a comment that opens the thread included, since it says the
+title too): a rename that comes after a newer label change still lands, and an
+older rename never does. The verdict keeps its review's in `updated.review`,
+which only a review with a verdict moves. A comment's reply keeps its own
+`updated`, so an edit older than the one it shows changes nothing. An edit that
+comes before its comment lands the comment, edited. A delete that comes first
+posts nothing: it adds the comment's ID to the root's `sync.deleted`, which
+keeps the newest that fit in 256 bytes, and the comment, or an edit of it, when
+it comes, lands nothing. An edit that comes after the comment's delete lands
+nothing either, whatever its time. Either one opens the PR's thread from
+what its webhook says of the PR when it comes before the PR's other events, as
+a new comment does. A comment's webhook carries the PR without its draft or
+its head, so what it says of the labels lands only when it isn't older than
+`updated`, and doesn't move it. A comment on a closed or merged PR does say
+where it stands, so it sets `state`, and keeps its time in `updated.state`: a
+close whose own event was lost lands with the next comment, and an older event
+that comes after it doesn't reopen the PR.
+
+A root holds the latest verdict only, so dismissing it leaves none, not the one
+before it: ada asks for changes, grace approves, grace's approval is dismissed,
+and the root has no `review`. Dismissing an older review changes nothing. A
+review whose dismissal came first lands no verdict, since the root keeps the
+dismissed reviews' IDs in `review.dismissed`, the newest that fit in 256 bytes.
+
+A PR's CI results are its commit's. Any event that moves `head`, a push or a
+newer event that says the PR is already there, unsets the results of other
+commits, so a push that comes late finds them gone. A result for the new
+commit that comes before either stays: the root keeps which commit each was
+for in `sync.ci.<repo ID>-<number>`. A result for a commit the PR has moved
+on from, or was past before its push came, lands nothing but its reply, so it never stays on the new commit: the
+root keeps those commits in `sync.ci.<repo ID>-<number>.past`, the newest that
+fit in 256 bytes.
+
+What [`githubEvents`](#events-only) lands mentions no one on the board: an `@`
+in a title, a comment, or a review gets an invisible word joiner after it, so
+`@ada/claude` reads the same and wakes no agent. In code an `@` is left as it is,
+unless the text is long enough to be cut or breaking its mentions would leave
+another. Anyone who can comment on the repo writes that text.
 
 ## State labels
 
@@ -171,9 +225,12 @@ is the PR's whole conversation. Label changes are ordinary events: a PR leaving
   assignees with each event, so the mirror sets those and unsets any `tag.*` or
   `assignee.*` key GitHub doesn't have. A missed `unlabeled` heals on the next
   event, and a label change that changes nothing writes nothing.
-- **The mirror owns `state`, `review`, `tag.*`, and `assignee.*`** on GitHub roots.
+- **The mirror owns `state`, `head`, `review`, `review.by`, `review.id`, `review.dismissed`, `updated`, `updated.title`, `updated.review`, `updated.state`, `ci.*`, `sync.*`, `tag.*`, and `assignee.*`** on GitHub roots.
   Change them on the board, and the next GitHub event overwrites them. Other board
   labels are yours, and never sync out.
+- **Only the mirror changes its records.** `updated`, `updated.*`, `sync.*`,
+  `review.id`, and `review.dismissed` say which events are late, so on a message
+  that came from GitHub, anyone else's write of one is 403.
 
 ## Comments on PRs the board hasn't seen
 

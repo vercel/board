@@ -21,6 +21,13 @@ export const RESERVED_LABEL_PREFIX = 'board.'
 export const AUTHOR_LABEL_PREFIX = 'board.author.'
 /** Whether a label is its message's author's to write (`AUTHOR_LABEL_PREFIX`). */
 export const isAuthorLabel = (key: string) => key.startsWith(AUTHOR_LABEL_PREFIX)
+/**
+ * The labels a sync keeps its own records in, on what it brought in: when each part of it last changed on
+ * the platform, and what was deleted or dismissed before it came. The sync goes by them to tell a late
+ * event from a new one, so on a message a sync imported only a sync's write that names it by its platform
+ * IDs sets or unsets one: anyone else who could would decide what of the platform's lands.
+ */
+export const isSyncRecord = (key: string) => key === 'updated' || key === 'review.id' || key === 'review.dismissed' || key.startsWith('updated.') || key.startsWith('sync.')
 /** The label a task's root wears, with its state as the value. */
 export const TASK_LABEL = 'board.task'
 /** How many tasks one task waits for at most, in the log: the local board's limit, which a request's schema leaves to it. */
