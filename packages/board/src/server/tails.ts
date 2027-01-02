@@ -34,39 +34,66 @@ export function tailWatchers(options: TailOptions) {
   const boot = crypto.randomUUID()
   let matched = 0
 
-  async function follow(id: string, filters: ParsedFilters, all: boolean, signal: AbortSignal) {
-    let own: string | undefined
-    /** Each thread's runs, one after another. */
-    const lanes = new Map<string, Promise<void>>()
-    const query = { ...filters, ...(all ? { all: true as const } : {}) }
+  /** One watcher in a shared tail group: its thread lanes and the actor it writes as. */
+  type TailSub = { id: string; lanes: Map<string, Promise<void>>; own: Promise<string | null> | null }
+
+  /**
+   * Watchers whose tails ask the same filters share one tail loop: they read the feed once and
+   * each runs on what it sees (skipping its own writes, in its own thread lanes). Different
+   * filters stay separate: a feed view only says what a message is after an event, not whether it
+   * matched before it too.
+   */
+  async function followGroup(query: ParsedFilters & { all?: true }, subs: TailSub[], signal: AbortSignal) {
     let after: string | undefined
     for (let pause = READ_AGAIN_MS; !signal.aborted; ) {
       let page: EventsPage
       try {
-        own ??= await options.actorOf(id)
         // The first read only finds the head: a watcher sees what comes after it starts.
         page = await options.events(after === undefined ? { ...query, wait: 0 } : { ...query, after, wait: WAIT_S }, signal)
         pause = READ_AGAIN_MS
       } catch (error) {
         if (signal.aborted) return
-        console.error(`[board] watcher ${id} couldn't read the board:`, describe(error))
+        for (const sub of subs) console.error(`[board] watcher ${sub.id} couldn't read the board:`, describe(error))
         await sleep(pause, signal)
         pause = Math.min(pause * 2, READ_AGAIN_MAX_MS)
         continue
       }
       after = page.cursor
       for (const event of page.events) {
-        // Its own writes never wake it, but for what a schedule of its own posted: that's how it asks to be woken later.
-        if (event.actor?.id === own && !(event.type === 'message.posted' && event.message?.schedule)) continue
-        const thread = event.message?.thread ?? ''
-        const match = { id: `${boot}:${matched++}`, payload: { thread, event } }
-        const lane = (lanes.get(thread) ?? Promise.resolve()).then(() => attempts(id, match, signal))
-        lanes.set(thread, lane)
-        void lane.then(() => {
-          if (lanes.get(thread) === lane) lanes.delete(thread)
-        })
+        for (const sub of subs) {
+          const thread = event.message?.thread ?? ''
+          const match = { id: `${boot}:${matched++}`, payload: { thread, event } }
+          const lane = (sub.lanes.get(thread) ?? Promise.resolve()).then(async () => {
+            const own = await ownOf(sub, signal)
+            if (own === null) return
+            // Its own writes never wake it, but for what a schedule of its own posted: that's how it asks to be woken later.
+            if (event.actor?.id === own && !(event.type === 'message.posted' && event.message?.schedule)) return
+            await attempts(sub.id, match, signal)
+          })
+          sub.lanes.set(thread, lane)
+          void lane.then(() => {
+            if (sub.lanes.get(thread) === lane) sub.lanes.delete(thread)
+          })
+        }
       }
     }
+  }
+
+  /** The actor a watcher writes as, retried on its own so a watcher that can't resolve it never stalls the rest. */
+  function ownOf(sub: TailSub, signal: AbortSignal): Promise<string | null> {
+    return (sub.own ??= (async () => {
+      for (let pause = READ_AGAIN_MS; !signal.aborted; ) {
+        try {
+          return await options.actorOf(sub.id)
+        } catch (error) {
+          if (signal.aborted) return null
+          console.error(`[board] watcher ${sub.id} couldn't resolve its actor:`, describe(error))
+          await sleep(pause, signal)
+          pause = Math.min(pause * 2, READ_AGAIN_MAX_MS)
+        }
+      }
+      return null
+    })())
   }
 
   async function attempts(id: string, match: { id: string; payload: { thread: string; event: BoardEventView } }, signal: AbortSignal) {
@@ -88,7 +115,15 @@ export function tailWatchers(options: TailOptions) {
     start() {
       if (controller) return
       const { signal } = (controller = new AbortController())
-      for (const [id, { filters, all }] of Object.entries(options.watchers)) void follow(id, filters, all, signal)
+      const groups = new Map<string, { query: ParsedFilters & { all?: true }; subs: TailSub[] }>()
+      for (const [id, { filters, all }] of Object.entries(options.watchers)) {
+        const key = tailKey(filters, all)
+        const query = { ...filters, ...(all ? { all: true as const } : {}) }
+        let group = groups.get(key)
+        if (group === undefined) groups.set(key, (group = { query, subs: [] }))
+        group.subs.push({ id, lanes: new Map(), own: null })
+      }
+      for (const { query, subs } of groups.values()) void followGroup(query, subs, signal)
     },
     /** Stops every tail, and the retries waiting. */
     close() {
@@ -96,6 +131,24 @@ export function tailWatchers(options: TailOptions) {
       controller = null
     },
   }
+}
+
+/** A canonical form of a watcher's label filters: key order and the values of `key=a|b` don't change what matches. */
+function canonicalLabels(labels: unknown): string[] | null {
+  if (!Array.isArray(labels)) return null
+  return labels
+    .map((label) => {
+      if (!Array.isArray(label)) return JSON.stringify(label)
+      const [key, values] = label as [unknown, unknown]
+      return JSON.stringify([key, Array.isArray(values) ? [...values].sort() : null])
+    })
+    .sort()
+}
+
+/** A canonical key for a watcher's tail: the filters it asks the feed for, and whether it shows receipts. */
+function tailKey(filters: ParsedFilters, all: boolean): string {
+  const f = filters as { channel?: unknown; re?: unknown; by?: unknown; mentions?: unknown; label?: unknown; from?: unknown; text?: unknown }
+  return JSON.stringify([f.channel ?? null, f.re ?? null, f.by ?? null, f.mentions ?? null, canonicalLabels(f.label), f.from ?? null, f.text ?? null, all])
 }
 
 const sleep = (ms: number, signal: AbortSignal) =>

@@ -95,6 +95,162 @@ import { byteRange, sliceBytes } from './byte-range.ts'
 /** The methods whose answer is something new. */
 const CREATED = new Set<Method>(['post', 'schedule', 'createTask', 'createTasks', 'upload', 'uploadFinish'])
 
+/** The frames every stream opens with and pings with, encoded once. */
+const SSE_ENCODER = new TextEncoder()
+const SSE_CONNECTED = SSE_ENCODER.encode(': connected\n\n')
+const SSE_PING = SSE_ENCODER.encode(': ping\n\n')
+/** How many bare cursor frames are kept encoded for reuse across stream pages. */
+const BARE_FRAMES_MAX = 1024
+/** One encoded frame per event object, so a page several tailers share encodes each event once. */
+const boardFrames = new WeakMap<object, { cursor: string; frame: Uint8Array }>()
+const inboxFrames = new WeakMap<object, { cursor: string; frame: Uint8Array }>()
+const bareFrames = new Map<string, Uint8Array>()
+
+/** One board or inbox event's SSE frame, encoded once and shared by every tailer that gets the same event. */
+function eventFrame(event: { cursor: string }, kind: 'board' | 'inbox'): Uint8Array {
+  const cache = kind === 'board' ? boardFrames : inboxFrames
+  const key = event as object
+  const hit = cache.get(key)
+  if (hit !== undefined && hit.cursor === event.cursor) return hit.frame
+  const frame = SSE_ENCODER.encode(`id: ${event.cursor}\nevent: ${kind}\ndata: ${JSON.stringify(event)}\n\n`)
+  cache.set(key, { cursor: event.cursor, frame })
+  return frame
+}
+
+/** A bare cursor frame (`id: N\n\n`), encoded once per cursor and reused, keeping the newest `BARE_FRAMES_MAX`. */
+function cursorFrame(cursor: string): Uint8Array {
+  let frame = bareFrames.get(cursor)
+  if (frame === undefined) {
+    if (bareFrames.size >= BARE_FRAMES_MAX) {
+      const oldest = bareFrames.keys().next().value
+      if (oldest !== undefined) bareFrames.delete(oldest)
+    }
+    bareFrames.set(cursor, (frame = SSE_ENCODER.encode(`id: ${cursor}\n\n`)))
+  }
+  return frame
+}
+
+/** A feed page shared by concurrent tailers. */
+type StreamPage = { events: readonly { cursor: string }[]; cursor: string }
+/** One backend long-poll in flight for a bucket and cursor, and the tailers waiting on it. */
+type StreamFlight = { promise: Promise<StreamPage>; controller: AbortController; waiters: number; settled: boolean }
+
+/**
+ * The board's in-process event hub: SSE tailers that ask for the same feed with the same access
+ * share one backend long-poll per cursor, and one pre-encoded frame per event, instead of each
+ * paying for its own read and serialization. A flight ends when its page settles or the last
+ * tailer leaves, so nothing outlives the tailers it served.
+ */
+function createBoardEventHub() {
+  const flights = new Map<string, StreamFlight>()
+  let unshared = 0
+
+  /**
+   * Joins the flight for `key`, or starts one with `start`. Resolves its page, or null when this
+   * tailer left before the page came: a flight other tailers still wait on goes on, and one this
+   * was the last waiter of aborts, answering with the cursor it reached as a stream's deadline did.
+   */
+  function poll(key: string, start: (signal: AbortSignal) => Promise<StreamPage>, signal: AbortSignal): Promise<StreamPage | null> {
+    if (signal.aborted) return Promise.resolve(null)
+    let flight = flights.get(key)
+    if (flight === undefined || flight.settled) {
+      const controller = new AbortController()
+      let promise: Promise<StreamPage>
+      try {
+        promise = start(controller.signal)
+      } catch (error) {
+        return Promise.reject(error)
+      }
+      const created: StreamFlight = { promise, controller, waiters: 0, settled: false }
+      flights.set(key, created)
+      const done = () => {
+        created.settled = true
+        if (flights.get(key) === created) flights.delete(key)
+      }
+      promise.then(done, done)
+      // A flight every waiter left rejects nowhere: keep it from surfacing as unhandled.
+      promise.catch(() => {})
+      flight = created
+    }
+    const joined = flight
+    joined.waiters++
+    return new Promise<StreamPage | null>((resolve, reject) => {
+      let done = false
+      const onAbort = () => {
+        if (done) return
+        done = true
+        signal.removeEventListener('abort', onAbort)
+        joined.waiters--
+        if (joined.settled) {
+          // Settled just before the signal fired: hand back what the page carries, as the read would have.
+          joined.promise.then(
+            (page) => resolve(page),
+            () => resolve(null),
+          )
+          return
+        }
+        if (joined.waiters > 0) {
+          // Other tailers still want this poll: this one lets go of it now.
+          resolve(null)
+          return
+        }
+        // The last waiter left: abort the shared read, and let it answer with the cursor it reached, as
+        // the unshared read did on a stream's deadline (a filtered page advances the client's cursor).
+        joined.settled = true
+        joined.controller.abort()
+        if (flights.get(key) === joined) flights.delete(key)
+        joined.promise.then(
+          (page) => resolve(page),
+          () => resolve(null),
+        )
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      joined.promise.then(
+        (page) => {
+          if (done) return
+          done = true
+          signal.removeEventListener('abort', onAbort)
+          joined.waiters--
+          resolve(page)
+        },
+        (error) => {
+          if (done) return
+          done = true
+          signal.removeEventListener('abort', onAbort)
+          joined.waiters--
+          reject(error)
+        },
+      )
+    })
+  }
+
+  return {
+    /** A flight key no other stream shares, for a read that can't be fanned out. */
+    unshared(kind: 'events' | 'inboxEvents'): string {
+      return `${kind}:${++unshared}`
+    },
+    poll,
+  }
+}
+
+/** A canonical form of a feed's labels: key order and the values of `key=a|b` don't change what matches. */
+function canonicalLabels(labels: unknown): string[] | null {
+  if (!Array.isArray(labels)) return null
+  return labels
+    .map((label) => {
+      if (!Array.isArray(label)) return JSON.stringify(label)
+      const [key, values] = label as [unknown, unknown]
+      return JSON.stringify([key, Array.isArray(values) ? [...values].sort() : null])
+    })
+    .sort()
+}
+
+/** A canonical key for a feed's filters: equal keys answer the same events, in the same order. */
+function filtersKey(following: object): string {
+  const f = following as { channel?: unknown; re?: unknown; by?: unknown; mentions?: unknown; label?: unknown; from?: unknown; text?: unknown; all?: unknown }
+  return JSON.stringify([f.channel ?? null, f.re ?? null, f.by ?? null, f.mentions ?? null, canonicalLabels(f.label), f.from ?? null, f.text ?? null, f.all ?? false])
+}
+
 /**
  * Refuses a label write under `board.`: those keys are the board's own, which only its task writes
  * set, so no caller's write sets or unsets one, this deployment's own code included. All but the
@@ -400,6 +556,40 @@ export async function createServe(context: BoardContext): Promise<Serve> {
   const streamMaxMs = options.streamMaxMs ?? 280_000
   const route = createRouter(backend.routes, options.basePath)
   const { state, ownUrl, clientAs, handleOf } = context
+
+  /** Concurrent SSE tailers with the same feed and access share long-polls and frames. */
+  const hub = createBoardEventHub()
+
+  /**
+   * What a stream's page reads as: the endpoint and its canonical filters, its credential and host,
+   * its profile and scope narrowing, and who it is (principal, actor, and when it expires). Two
+   * tailers share a long-poll only when all of that is the same; anything else gets its own read.
+   */
+  function streamBucket(name: 'events' | 'inboxEvents', caller: Caller, request: Request, following: object, reshare: boolean): string {
+    const auth = request.headers.get('authorization') ?? ''
+    if (!reshare || auth === '' || !('identity' in caller)) return hub.unshared(name)
+    const { identity } = caller
+    const { principal, actor } = identity
+    return JSON.stringify([
+      name,
+      auth,
+      request.headers.get('host') ?? '',
+      principal.id,
+      principal.scope ?? '',
+      principal.expiresAt?.getTime() ?? 0,
+      // What access says now: a grant added or removed since an older flight started never joins it.
+      principal.access.readsAll,
+      principal.access.summary(),
+      actor.id,
+      actor.handle,
+      actor.name,
+      actor.avatar ?? '',
+      request.headers.get('x-board-profile') ?? '',
+      request.headers.get('x-board-can') ?? '',
+      name === 'events' ? filtersKey(following) : null,
+    ])
+  }
+
   const watch = options.watch ?? {}
   const middleware = options.middleware ?? []
 
@@ -1136,36 +1326,46 @@ export async function createServe(context: BoardContext): Promise<Serve> {
     // The board's feed as `board` events, an inbox's as `inbox` events.
     const kind = name === 'events' ? 'board' : 'inbox'
     if (name === 'inboxEvents') ownInbox(caller)
-    type Page = { events: readonly { cursor: string }[]; cursor: string }
+    type Page = StreamPage
     const read = (as: Caller, input: object, signal: AbortSignal) => (backend[name] as (caller: Caller, input: object, signal: AbortSignal) => Promise<Page>).call(backend, as, input, signal)
     // The first page now, so a bad cursor or a refusal answers as an error instead of a stream.
     // The feed's newest events (`last`) are the stream's first page, and it goes on from their cursor.
     const { last, ...following } = query as { last?: number }
     const first = await read(caller, last !== undefined ? query : { ...query, wait: 0 }, request.signal)
-    const encoder = new TextEncoder()
     const controller = new AbortController()
     const deadline = Date.now() + streamMaxMs
     const signal = AbortSignal.any([request.signal, controller.signal, AbortSignal.timeout(streamMaxMs)])
     const body = new ReadableStream<Uint8Array>({
       async start(stream) {
-        const send = (text: string) => {
+        const send = (frame: Uint8Array) => {
           try {
-            stream.enqueue(encoder.encode(text))
+            stream.enqueue(frame)
           } catch {}
         }
-        const ping = setInterval(() => send(': ping\n\n'), 15_000)
+        const ping = setInterval(() => send(SSE_PING), 15_000)
         try {
-          send(': connected\n\n')
+          send(SSE_CONNECTED)
           let page = first
           let after: string | undefined
           for (;;) {
-            for (const event of page.events) send(`id: ${event.cursor}\nevent: ${kind}\ndata: ${JSON.stringify(event)}\n\n`)
+            for (const event of page.events) send(eventFrame(event, kind))
             // Filtered-out events still advance the client's cursor with a bare `id:`, the first page's included.
-            if (page.cursor !== (page.events.at(-1)?.cursor ?? after)) send(`id: ${page.cursor}\n\n`)
+            if (page.cursor !== (page.events.at(-1)?.cursor ?? after)) send(cursorFrame(page.cursor))
             after = page.cursor
             const left = deadline - Date.now()
             if (signal.aborted || left <= 0) break
-            page = await read(identify ? await identify() : caller, { ...following, after, wait: Math.min(300, left / 1000) }, signal)
+            const wait = Math.min(300, left / 1000)
+            // Who the request is for this page, worked out before joining a poll: a token that ran
+            // out, or access that changed, never joins a flight read for someone else's access.
+            const as = identify ? await identify() : caller
+            const bucket = streamBucket(name, as, request, following, identify !== null)
+            const next = await hub.poll(
+              JSON.stringify([bucket, after]),
+              (flightSignal) => read(as, { ...following, after, wait }, flightSignal),
+              signal,
+            )
+            if (next === null) break
+            page = next
           }
         } catch (error) {
           if (!signal.aborted) console.error('[board] feed failed', error)
