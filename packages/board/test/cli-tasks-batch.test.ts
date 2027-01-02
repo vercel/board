@@ -67,6 +67,20 @@ describe('vb tasks create --file', () => {
     ])
   }, 60_000)
 
+  it("makes one task of a file that isn't JSON, with its text and the options one task takes", async () => {
+    const words = '# fix the flaky test\n\nit fails one run in ten'
+    const notes = await planFile(`${words}\n`, 'notes.md')
+    const log = await planFile('run 7 failed', 'run.log')
+    const made = (await ok(['tasks', 'create', 'prose', '--file', notes, '--label', 'step=fix', '--attach', log])).trim()
+    expect(await task(made)).toMatchObject({ text: words, labels: { step: 'fix' }, attachments: [{ name: 'run.log' }], task: { state: 'ready' } })
+    const piped = (await ok(['tasks', 'create', 'prose', '--file', '-', '--needs', made], {}, 'review the fix')).trim()
+    expect(await task(piped)).toMatchObject({ text: 'review the fix', task: { state: 'waiting', needs: [made] } })
+    expect(rows(await ok(['tasks', 'prose']))).toHaveLength(2)
+    // A file with nothing in it makes no task.
+    expect((await vb(['tasks', 'create', 'prose', '--file', await planFile('', 'empty.md')])).code).not.toBe(0)
+    expect(rows(await ok(['tasks', 'prose']))).toHaveLength(2)
+  }, 60_000)
+
   it('refuses what is no plan as misuse, before the board is asked', async () => {
     const misused = async (args: string[], stdin?: string) => {
       const ran = await vb(['tasks', 'create', ...args], {}, stdin)
@@ -75,33 +89,23 @@ describe('vb tasks create --file', () => {
     }
     const plan = await planFile([{ text: 'one task' }])
     expect(await misused(['none', '--file', '/nowhere/plan.json'])).toBe("error: Can't read /nowhere/plan.json. There's no such file.")
-    // A file of prose is the likeliest slip, --file carried over from post: it says what --file is here.
-    expect(await misused(['none', '--file', await planFile('not json', 'notes.txt')])).toMatch(/^error: \S+notes\.txt isn't JSON: --file on tasks create is a plan of tasks\.$/)
-    // With one task's options too, it's still the file that's wrong: the way out is the same command, the file on stdin as its text.
-    const notes = await planFile('# fix the flaky test\n\nit fails one run in ten', 'notes.md')
-    const prose = await vb(['tasks', 'create', 'prose', '--file', notes, '--label', 'step=fix'])
-    expect([prose.code, prose.stdout]).toEqual([2, ''])
-    expect(prose.stderr.replaceAll(notes, 'notes.md').split('\n').slice(0, 3)).toEqual([
-      "error: notes.md isn't JSON: --file on tasks create is a plan of tasks.",
-      '',
-      "  One task's text goes on stdin, as -: vb tasks create prose --label step=fix - < notes.md",
-    ])
-    const piped = await vb(['tasks', 'create', 'prose', '--file', '-', '--label', 'step=fix'], {}, 'fix it')
-    expect(piped.stderr.split('\n')[2]).toBe("  One task's text goes on stdin, as -: vb tasks create prose --label step=fix -")
-    // That command makes the one task, with the file's text and the label.
-    const made = (await ok(['tasks', 'create', 'prose', '--label', 'step=fix', '-'], {}, '# fix the flaky test\n\nit fails one run in ten')).trim()
-    expect(await task(made)).toMatchObject({ text: '# fix the flaky test\n\nit fails one run in ten', labels: { step: 'fix' }, task: { state: 'ready' } })
+    // A plan with a typo is no task's text: it fails, and says how text that starts like one goes in.
+    const typo = await planFile('[{"text": "fix it",}]', 'typo.json')
+    const broken = await vb(['tasks', 'create', 'none', '--file', typo, '--label', 'step=fix'])
+    expect([broken.code, broken.stdout]).toEqual([2, ''])
+    expect(broken.stderr.replaceAll(typo, 'typo.json')).toContain('vb tasks create none --label step=fix - < typo.json')
+    expect((await vb(['tasks', 'create', 'none', '--file', '-'], {}, '\n  {"text": ')).code).toBe(2)
     expect(await misused(['none', '--file', '-'], '{"text": "one task"}')).toBe('error: stdin holds no tasks. A plan is a JSON array of tasks: [{"key": "fix", "text": "…"}, {"text": "…", "needs": [{"key": "fix"}]}].')
     expect(await misused(['none', '--file', await planFile([])])).toMatch(/ holds no tasks\. A plan is a JSON array of tasks/)
     expect(await misused(['none', '--file', await planFile(['a task'])])).toMatch(/ holds no tasks\. A plan is a JSON array of tasks/)
     // What says one task's own text, labels, or needs goes in the file.
-    expect(await misused(['none', 'a task of its own', '--file', plan])).toBe("error: Text is one task's: with --file, each task in the file has its own.")
+    expect(await misused(['none', 'a task of its own', '--file', plan])).toBe("error: Can't use --file with text: a task's whole text comes from one or the other.")
     for (const [flag, key] of [[['--label', 'step=fix'], '"labels": {…}'], [['--needs', '812'], '"needs": […]'], [['--for', 'fixer'], '"for": "…"']] as const)
-      expect(await misused(['none', '--file', plan, ...flag])).toBe(`error: ${flag[0]} is one task's: with --file, set ${key} on each task in the file.`)
-    expect(await misused(['none', '--file', plan, '--claim'])).toBe("error: --claim is one task's: with --file, each task in the file has its own.")
+      expect(await misused(['none', '--file', plan, ...flag])).toBe(`error: ${flag[0]} is one task's: in a plan, set ${key} on each task.`)
+    expect(await misused(['none', '--file', plan, '--claim'])).toBe("error: --claim is one task's: in a plan, each task has its own.")
     // The options' old names say what they are now, and make nothing.
     expect(await misused(['none', '--tasks-file', plan])).toBe('error: --tasks-file is --file now.')
-    expect(await misused(['none', '--text-file', plan])).toBe('error: --text-file is gone from tasks create.')
+    expect(await misused(['none', '--text-file', plan])).toBe('error: --text-file is --file now.')
     // Only where they were: a claim never took either, and a grant's --file is its grants, not a plan.
     const first = async (args: string[]) => (await vb(args)).stderr.split('\n')[0]
     expect(await first(['tasks', 'claim', '1', '--tasks-file', plan])).toBe('error: Unknown option --tasks-file for vb tasks.')
@@ -109,7 +113,7 @@ describe('vb tasks create --file', () => {
     expect(await first(['grants', 'create', '--tasks-file', plan])).toBe('error: Unknown option --tasks-file for vb grants.')
     expect(await first(['grants', 'create', '--text-file', plan])).toBe('error: Unknown option --text-file for vb grants.')
     const thread = await create('elsewhere', 'a thread that is there')
-    expect(await misused([thread, '--file', plan])).toBe(`error: --file holds a plan, which starts threads in a channel, and #${thread} is a thread.`)
+    expect(await misused([thread, '--file', plan])).toBe(`error: --file is for new tasks in a channel, and #${thread} is a thread.`)
     expect(await ok(['channels'])).not.toMatch(/^none\b/m)
     // What the board refuses of a plan is said by what the command was doing, with its words under it.
     const cycle = await planFile([{ key: 'a', text: 'a', needs: [{ key: 'b' }] }, { key: 'b', text: 'b', needs: [{ key: 'a' }] }])

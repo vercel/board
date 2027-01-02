@@ -22,7 +22,8 @@ on it as on any other.
 
 - **`vb tasks create <channel> "<text>"`** starts a thread as a task. It takes
   `--label`, `--attach`, `--no-sync`, and `--idempotency-key` as `post` does, and `-` as
-  the text reads it from stdin. Its `--file` is a plan of several.
+  the text reads it from stdin. `--file task.md` reads it from a file, and a
+  JSON file is [a plan of several](#a-plan-of-tasks).
 - **`vb tasks create <id>`** makes a task of a thread that's there, as it is:
   an issue someone filed, a question from Slack. Its text stays its author's.
 - **You own the tasks you make.** A task's owner, or anyone with `manage` in

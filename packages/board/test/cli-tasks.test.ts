@@ -157,7 +157,7 @@ describe('vb tasks', () => {
 
     const there = (await ok(['post', 'builds', 'build docs'])).trim()
     expect(await vb(['tasks', 'create', there, '--attach', job])).toMatchObject({ code: 2, stderr: expect.stringMatching(new RegExp(`^error: #${there} becomes a task as it is: --attach is for a new thread\\.\n`)) })
-    expect(await vb(['tasks', 'create', 'builds', '--file', job, '--attach', job])).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: Can't use --attach with --file/) })
+    expect(await vb(['tasks', 'create', 'builds', '--file', job, '--attach', job])).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: Can't use --attach with a plan/) })
   }, 30_000)
 
   it("says who a new task's text mentions, and warns for a handle that mentions no one", async () => {
