@@ -463,10 +463,10 @@ can     ci/  read post
 
 On a team's board in Vercel's API, what you can do is what Vercel's API says
 for that board: your team role, within what the board's grants give you. A
-person's role lets them do everything as an owner, a member, or a developer,
-which `whoami` doesn't spell out, and read as a viewer. A project may do what
-the board's grants give it, and a new board's let every project read, post,
-react, label, and sync everywhere:
+person's role lets them do everything as an owner, a member, a developer, or a
+contributor, which `whoami` doesn't spell out, and read as a viewer. A project
+may do what the board's grants give it, and a new board's let every project
+read, post, react, label, and sync everywhere:
 
 ```text
 $ vb whoami --scope test
