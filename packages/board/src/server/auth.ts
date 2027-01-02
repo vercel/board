@@ -163,9 +163,9 @@ export type GrantPrincipal =
 export type StoredGrant = { id: string; principals: readonly GrantPrincipal[]; can: WrittenCan }
 
 /**
- * What a grant left without `can` gives: what Vercel's API gives a project it lets use a
- * board. Frozen all the way down: board reads it for every such grant, and @vercel/board/access
- * exports it, so code that imports it can't widen them.
+ * What a sandbox's policy without `can` gives: what Vercel's API gives a project it lets use a
+ * board. A grant has no default: it always names its own `can`. Frozen all the way down, since
+ * @vercel/board/access exports it, so code that imports it can't widen it.
  */
 export const DEFAULT_CAN: Can = Object.freeze({ '*': Object.freeze(['read', 'post', 'react', 'label'] as const) })
 const GRANT_CLAIMS_MAX = 32

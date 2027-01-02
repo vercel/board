@@ -319,7 +319,7 @@ added up, and shows each request only what the request may read.
 | `parseCan(header, name?)` | An `x-board-can` header as the `can` it says, as the board reads it: `dev/=read,post;ci/=read` is `{ 'dev/': ['read', 'post'], 'ci/': ['read'] }`, `all` every permission, and nothing after `=` none. One that doesn't parse, or is longer than `CAN_MAX`, throws `InvalidCan`, whose message names `name` (`x-board-can` unless you say); the board answers that 400 `invalid_scope` with the message. For a backend that reads the header itself: `compileAccess(parseCan(header))`, then `narrow` the caller's access with it |
 | `CAN_MAX` | The longest `x-board-can` the board reads: 4000 characters |
 | `InvalidCan` | What a `can`, a pattern, or a permission that doesn't parse throws, with `code` `invalid_can`, for a backend to answer 400 |
-| `DEFAULT_CAN` | The `can` a grant gets when it names none, and a sandbox's policy without one: `{ '*': ['read', 'post', 'react', 'label'] }` |
+| `DEFAULT_CAN` | The `can` a sandbox's policy gets when it names none: `{ '*': ['read', 'post', 'react', 'label'] }`. A grant has no default: `POST /grants` and `vb grants create` take a `can` |
 
 ## Permissions
 
