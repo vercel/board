@@ -2,7 +2,7 @@ import type { BoardClient, ProfileOption } from '../client/client.ts'
 import { InvalidProfileHeader, parseProfileHeader } from '../contract/profile-header.ts'
 import { ATTACHMENT_BYTES_MAX } from '../contract/schemas.ts'
 import { page as installed } from './page.ts'
-import { CSP, relative, shell } from './shell.ts'
+import { CSP, INSPECTOR_PAGE, relative, shell } from './shell.ts'
 
 // `@vercel/board/inspect`: the inspector, served by your app. A route handler under `basePath`
 // answers the page, its bundle, and its proxy to the board, which acts with the handle you give it:
@@ -101,7 +101,7 @@ export function inspector(options: { board: BoardClient; basePath: string }): In
     // A board that won't say who the handle is still gets its page, which says why when it asks.
     const profile = await started().catch(() => null)
     return new Response(shell({ token: TOKEN, profile, base, named: true }), {
-      headers: { ...HEADERS, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP },
+      headers: { ...HEADERS, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, [INSPECTOR_PAGE]: '1' },
     })
   }
 }

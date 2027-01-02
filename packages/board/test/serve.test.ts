@@ -263,6 +263,25 @@ describe('vb serve', () => {
     expect(await serving.exited).toBe(0)
   })
 
+  it("says a local page at a path isn't a board, not that it's behind Deployment Protection", async () => {
+    const { project, env } = await setup()
+    const serving = serveIn(project, env, ['--no-open'])
+    const url = await serving.url
+    const origin = new URL(url).origin
+    await expect.poll(serving.output, { timeout: 10_000 }).toContain(`inspector at ${origin}\n`)
+    // The page answers every path outside the board's mount, as vb inspect's answers /api/board.
+    const read = await vb(project, env, ['read', 'local', '--url', `${origin}/tasks`, '--json'])
+    expect(read.code).not.toBe(0)
+    expect(JSON.parse(read.stderr)).toMatchObject({
+      status: 'error',
+      reason: 'wrong_url',
+      message: `${origin}/tasks answered with the inspector's page, not a board's API.`,
+      hint: expect.stringContaining('Drop --url'),
+    })
+    serving.child.kill('SIGINT')
+    expect(await serving.exited).toBe(0)
+  })
+
   it('keeps serving after a path the page can\'t parse', async () => {
     const { project, env } = await setup()
     const serving = serveIn(project, env, ['--no-open'])

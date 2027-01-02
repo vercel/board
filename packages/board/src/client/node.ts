@@ -9,6 +9,7 @@ import { decodeJwt } from 'jose'
 import { exchangeVercelOidcToken, getVercelOidcToken, getVercelToken } from '@vercel/oidc'
 import type { Discovery } from '../api/routes.ts'
 import { BoardError, type ProfileOption, type Resolvable } from './client.ts'
+import { INSPECTOR_PAGE } from '../inspect/shell.ts'
 
 export const configDir = () =>
   join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'board')
@@ -485,6 +486,15 @@ class Wall extends Error {
   }
 }
 
+/** The inspector's page (`INSPECTOR_PAGE` on it), which no credential gets past because it isn't a wall. */
+class Inspector extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super('inspector')
+    this.status = status
+  }
+}
+
 /**
  * A wall reached after a redirect to another origin, which none of a request's credentials follow,
  * by design: no bypass or token gets through it from here, so none is looked for.
@@ -560,6 +570,11 @@ function guarded(url: string, doFetch: typeof fetch, suppliedToken?: Resolvable<
   // A board that moved to another origin says where, instead of that its bypass didn't get through.
   return (input, init) =>
     attempt(input, init).catch((error: unknown) => {
+      // The inspector's own page, like vb inspect's, which answers every path: a page showing a board, not one.
+      if (error instanceof Inspector)
+        throw new BoardError('not_a_board', `${url} answered with the inspector's page, not a board's API.`, error.status, {
+          hint: "Drop --url to use the board the page shows, or use the URL its board() answers at.",
+        })
       if (!(error instanceof Moved)) throw error
       const there = shown(`${error.origin}${new URL(url).pathname}`, URL_SHAPE)
       throw new BoardError(
@@ -576,7 +591,7 @@ function guarded(url: string, doFetch: typeof fetch, suppliedToken?: Resolvable<
     const { hostname, pathname, origin } = new URL(url)
     if (LOOPBACK.has(hostname) && pathname === '/')
       return through(doFetch, input, init, null).catch((error) => {
-        if (!(error instanceof Wall)) throw error
+        if (!(error instanceof Wall || error instanceof Inspector)) throw error
         throw new BoardError('not_a_board', `${url} answered with a web page, not a board's API.`, error.status, {
           hint: `Use ${origin}/api/board, where vb serve and an app's board() answer.`,
         })
@@ -689,6 +704,7 @@ async function through(doFetch: typeof fetch, input: RequestInfo | URL, init: Re
     }
     const { status } = response
     const page = /^text\/html\b/i.test(response.headers.get('content-type') ?? '') && !response.headers.has('content-disposition')
+    if (page && response.headers.has(INSPECTOR_PAGE)) throw new Inspector(status)
     if (page && ((status >= 200 && status < 300) || status === 401 || status === 403)) throw wall(status)
     // The board's own 401 has no `x-vercel-error`: Vercel sets it only on errors it answers itself.
     if (status === 401 && response.headers.has('x-vercel-error')) throw wall(status)

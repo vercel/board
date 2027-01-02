@@ -29,6 +29,9 @@ ${named ? '<meta name="inspect-named" content="1">\n' : ''}<title>board</title>
 </body>
 </html>`
 
+/** On every inspector page, so a CLI pointed at one says it's the page, not a board behind Deployment Protection. */
+export const INSPECTOR_PAGE = 'x-board-inspector'
+
 export const CSP = [
   "default-src 'none'",
   // Attachments arrive as `blob:` URLs: the page fetches them through the proxy, with its token.
