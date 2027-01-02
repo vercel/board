@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkGrantChange, explainGrants, grantAccess, subPrefix, type DecidingGrant, type GrantFacts, type GrantShape } from '../src/access/index.ts'
+import { checkGrantChange, explainGrants, grantAccess, PERMISSIONS, subPrefix, type DecidingGrant, type GrantFacts, type GrantShape } from '../src/access/index.ts'
 
 // The grant decision as Vercel's API makes it with board's code: plain data in, accesses out.
 
@@ -190,6 +190,32 @@ describe('grantAccess', () => {
     const narrowed = grantAccess({ ...app, grants: [g3, manages, reads], can: { '*': 'all', 'open/': [] } })!
     expect(checkGrantChange({ ...narrowed, after, changed })).toEqual({ reason: 'admission', pattern: 'open/', permission: 'read' })
     expect(checkGrantChange({ ...grantAccess({ ...app, grants: [g3, manages, reads] })!, after, changed })).toBeNull()
+  })
+
+  it('decides for a board with 20,000 private folders, and answers in each, in time that grows with the folders and not with their square', { timeout: 120_000 }, () => {
+    // Each folder is closed to everyone and open to its owner: 40,003 grants, with a subtree pattern a folder.
+    const folders = 20_000
+    const grants: DecidingGrant[] = [g1, g2, g3]
+    for (let n = 0; n < folders; n++) {
+      grants.push({ principals: [{ kind: 'everyone' }], can: { [`person-${n}/private/`]: [] } })
+      grants.push({ principals: [{ kind: 'user', userId: `u_${n}` }], can: { [`person-${n}/private/`]: 'all' } })
+    }
+    // As a request is decided: a member's role caps it, and its token narrows it.
+    const started = performance.now()
+    const decided = grantAccess({ caller: { kind: 'user', userId: 'u_7' }, member: true, grants, cap: ['read', 'post', 'react', 'label'], can: { '*': ['read', 'post'] } })!
+    const deciding = performance.now() - started
+    let closed = 0
+    for (let n = 0; n < folders; n++) if (!decided.caller.can('read', `person-${n}/private/notes`)) closed++
+    const asking = performance.now() - started - deciding
+
+    // Every folder but its own is closed to it, and none by its own grants alone.
+    expect(closed).toBe(folders - 1)
+    expect(PERMISSIONS.filter((permission) => decided.caller.can(permission, 'person-7/private/notes'))).toEqual(['read', 'post'])
+    expect(decided.caller.can('read', 'general')).toBe(true)
+    expect(decided.own.can('read', 'person-8/private/notes')).toBe(true)
+    // About 60 ms and 5 ms on a laptop. Scanning every pattern for each took 45 s and 9 s there.
+    expect(deciding, 'ms to decide').toBeLessThan(2000)
+    expect(asking, 'ms to ask in every folder').toBeLessThan(1000)
   })
 })
 

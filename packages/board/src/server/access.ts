@@ -90,8 +90,10 @@ const NOTHING: ReadonlySet<Permission> = new Set()
 type Rules = {
   all: ReadonlySet<Permission> | null
   exact: ReadonlyMap<string, ReadonlySet<Permission>>
-  /** Longest path first. */
-  subtrees: readonly (readonly [string, ReadonlySet<Permission>])[]
+  /** By path, each once, and listed longest path first. */
+  subtrees: ReadonlyMap<string, ReadonlySet<Permission>>
+  /** How long the longest subtree's path is. */
+  longest: number
 }
 
 type Entry = readonly [Pattern, ReadonlySet<Permission>]
@@ -100,16 +102,37 @@ function compile(entries: Iterable<Entry>): Rules {
   let all: ReadonlySet<Permission> | null = null
   const exact = new Map<string, ReadonlySet<Permission>>()
   const subtrees: [string, ReadonlySet<Permission>][] = []
+  let longest = 0
   for (const [pattern, permissions] of entries) {
     if (pattern.kind === 'all') all = permissions
     else if (pattern.kind === 'exact') exact.set(pattern.path, permissions)
-    else subtrees.push([pattern.path, permissions])
+    else {
+      subtrees.push([pattern.path, permissions])
+      longest = Math.max(longest, pattern.path.length)
+    }
   }
   subtrees.sort((a, b) => b[0].length - a[0].length)
-  return { all, exact, subtrees }
+  return { all, exact, subtrees: new Map(subtrees), longest }
 }
 
 const under = (channel: string, path: string) => channel === path || channel.startsWith(`${path}/`)
+
+/**
+ * What the longest subtree `channel` is `under` gives, or null when it's under none; with `above`,
+ * leaving out a subtree at `channel` itself. A channel is under itself and each path above it
+ * (`a/b/c`, `a/b`, `a`), and nothing else, so those are looked up: one lookup a segment, however
+ * many subtrees there are, and none of a path longer than the longest subtree's, however long
+ * the channel is.
+ */
+function subtreeOver(rules: Rules, channel: string, above = false): ReadonlySet<Permission> | null {
+  if (rules.subtrees.size === 0) return null
+  let found: ReadonlySet<Permission> | null = null
+  // Shortest first, so the last one found is the longest.
+  for (let cut = channel.indexOf('/'); cut >= 0 && cut <= rules.longest; cut = channel.indexOf('/', cut + 1))
+    found = rules.subtrees.get(channel.slice(0, cut)) ?? found
+  if (!above && channel.length <= rules.longest) found = rules.subtrees.get(channel) ?? found
+  return found
+}
 
 /** What the most specific pattern covering `channel` gives; with `subtreeOnly`, ignoring an exact rule for it. */
 function resolve(rules: Rules, channel: string, subtreeOnly = false): ReadonlySet<Permission> {
@@ -117,8 +140,7 @@ function resolve(rules: Rules, channel: string, subtreeOnly = false): ReadonlySe
     const exact = rules.exact.get(channel)
     if (exact) return exact
   }
-  for (const [path, permissions] of rules.subtrees) if (under(channel, path)) return permissions
-  return rules.all ?? NOTHING
+  return subtreeOver(rules, channel) ?? rules.all ?? NOTHING
 }
 
 /**
@@ -136,10 +158,7 @@ const equal = (a: ReadonlySet<Permission>, b: ReadonlySet<Permission>) =>
 /** The answer of the pattern next less specific than `pattern` in `rules`. */
 function parent(rules: Rules, pattern: Pattern): ReadonlySet<Permission> {
   if (pattern.kind === 'exact') return resolve(rules, pattern.path, true)
-  if (pattern.kind === 'subtree')
-    for (const [path, permissions] of rules.subtrees)
-      if (path !== pattern.path && under(pattern.path, path)) return permissions
-  return rules.all ?? NOTHING
+  return (pattern.kind === 'subtree' ? subtreeOver(rules, pattern.path, true) : null) ?? rules.all ?? NOTHING
 }
 
 /** Drops rules that say what their parent says, and an empty `*`, so equal access has one summary. */
@@ -159,7 +178,7 @@ function entriesOf(can: Can): Entry[] {
 
 const entriesIn = (rules: Rules): Entry[] => [
   ...(rules.all ? [[{ kind: 'all' }, rules.all] as const] : []),
-  ...rules.subtrees.map(([path, permissions]) => [{ kind: 'subtree', path }, permissions] as const),
+  ...[...rules.subtrees].map(([path, permissions]) => [{ kind: 'subtree', path }, permissions] as const),
   ...[...rules.exact].map(([path, permissions]) => [{ kind: 'exact', path }, permissions] as const),
 ]
 
@@ -198,7 +217,7 @@ function fromRules(rules: Rules): Access {
   // One that names nothing but `*` answers the same everywhere, so it remembers nothing; another
   // remembers at most READABLE_MAX channels, starting over when it's full, so a long-lived one
   // (FULL_ACCESS, a rule's) doesn't keep every channel name it was ever asked about.
-  const uniform = rules.exact.size === 0 && rules.subtrees.length === 0 ? (rules.all?.has('read') ?? false) : null
+  const uniform = rules.exact.size === 0 && rules.subtrees.size === 0 ? (rules.all?.has('read') ?? false) : null
   const readable = new Map<string, boolean>()
   const compiled: Compiled = {
     [RULES]: rules,
