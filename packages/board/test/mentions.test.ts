@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractMentions, mentionedActors, replaceMentions, settleMentions } from '../src/contract/mentions.ts'
+import { extractMentions, mentionedActors, mentionsIn, mentionTerms, replaceMentions, settleMentions } from '../src/contract/mentions.ts'
 import { importedHandle, typableHandle } from '../src/contract/profiles.ts'
 import type { ActorsState, Message } from '../src/contract/folds.ts'
 import { compileFilter } from '../src/server/feed.ts'
@@ -49,6 +49,23 @@ describe('extractMentions', () => {
     expect(replaceMentions('@[slack:T0123 @[slack:T0123:U0456] @[(@bob', (token) => (token.kind === 'actor' ? `<${token.actor}>` : `<@${token.handle}>`))).toBe(
       '@[slack:T0123 <slack:T0123:U0456> @[(<@bob>',
     )
+  })
+
+  it('keeps an unclosed fence as prose, as a closed fence or inline code is code', () => {
+    expect(extractMentions('```\n@ada')).toEqual([{ kind: 'handle', handle: 'ada' }])
+    expect(mentionedActors('```\n@[vercel:user:u_ada]')).toEqual(['vercel:user:u_ada'])
+    expect(replaceMentions('```\n@ada', () => '@x')).toBe('```\n@x')
+    expect(extractMentions('```\n@ada\n```')).toEqual([])
+  })
+
+  it('finds, replaces and settles nothing in text without an @', () => {
+    const text = 'plain text with `code` and ```json#sandbox\n{}\n```'
+    expect(extractMentions(text)).toEqual([])
+    expect(mentionedActors(text)).toEqual([])
+    expect(mentionTerms(text)).toEqual([])
+    expect(mentionsIn(text, { terms: ['ada'], prefixes: ['ada/'] })).toBe(false)
+    expect(replaceMentions(text, () => '@x')).toBe(text)
+    expect(settleMentions(text, [{ id: 'vercel:user:u_ada', handle: 'ada', name: 'Ada' }])).toEqual({ text, mentions: [] })
   })
 
   it('reads a text of exact mentions left open in one pass, however long it is', () => {
@@ -149,6 +166,19 @@ describe('settleMentions', () => {
   it('leaves exact mentions, emails, code, and addresses alone', () => {
     const text = 'cc @[vercel:user:u_x] and @[ada@acme.com], run `@ada` or mail ada@acme.com'
     expect(settleMentions(text, [ada])).toEqual({ text, mentions: [] })
+  })
+
+  it('does not take an actor with more than one / as a candidate for the bare name after its first /', () => {
+    const deep = { id: 'vercel:user:u_ada+claude', handle: 'ada/claude/812', name: 'deep' }
+    const settled = settleMentions('@claude @812 @ada/claude/812', [deep])
+    expect(settled).toEqual({
+      text: `@claude @812 @[${deep.id}]`,
+      mentions: [
+        { written: '@claude', actor: null, candidates: [] },
+        { written: '@812', actor: null, candidates: [] },
+        { written: '@ada/claude/812', actor: deep, candidates: [] },
+      ],
+    })
   })
 
   it('settles a handle after an exact mention left open, which stays as typed', () => {

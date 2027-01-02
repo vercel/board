@@ -16,14 +16,16 @@ const MENTION = new RegExp(
 const EXACT = /(?<![\w@.-])@\[([^\]\s]+)(\]?)/g
 
 /** `prose` with each exact mention blanked out, so nothing inside one reads as a handle. */
-const withoutExact = (prose: string): string => prose.replace(EXACT, (match, _actor, closed) => (closed ? ' '.repeat(match.length) : match))
+const withoutExact = (prose: string): string =>
+  prose.indexOf('@[') < 0 ? prose : prose.replace(EXACT, (match, _actor, closed) => (closed ? ' '.repeat(match.length) : match))
 
 /**
  * Blanks out code so mentions inside it never count. A block's fence is code whatever it's fenced
  * with and whatever its JSON holds, so nothing that reads or rewrites mentions touches its data.
  */
 function proseOnly(text: string): string {
-  let prose = text.replace(FENCED_CODE, (match) => ' '.repeat(match.length)).replace(INLINE_CODE, (match) => ' '.repeat(match.length))
+  // Code is only ever backticked or a json# block: skip each scan when its marker is absent.
+  let prose = text.indexOf('`') < 0 ? text : text.replace(FENCED_CODE, (match) => ' '.repeat(match.length)).replace(INLINE_CODE, (match) => ' '.repeat(match.length))
   if (text.includes('json#'))
     for (const { start, end } of findBlocks(text)) prose = `${prose.slice(0, start)}${' '.repeat(end - start)}${prose.slice(end)}`
   return prose
@@ -35,31 +37,36 @@ export type MentionToken =
 
 /** Mentions in prose order, deduplicated. Handles are lowercased. */
 export function extractMentions(text: string): MentionToken[] {
+  if (text.indexOf('@') < 0) return []
   const prose = proseOnly(text)
   const found: { index: number; token: MentionToken; key: string }[] = []
-  for (const match of prose.matchAll(EXACT)) {
-    const actor = match[1]
-    if (actor !== undefined && match[2])
-      found.push({
-        index: match.index,
-        token: { kind: 'actor', actor },
-        key: `actor:${actor}`,
-      })
+  if (prose.indexOf('@[') >= 0) {
+    for (const match of prose.matchAll(EXACT)) {
+      const actor = match[1]
+      if (actor !== undefined && match[2])
+        found.push({
+          index: match.index,
+          token: { kind: 'actor', actor },
+          key: `actor:${actor}`,
+        })
+    }
   }
-  for (const match of withoutExact(prose).matchAll(MENTION)) {
-    const handle = match[1]?.toLowerCase()
-    if (handle !== undefined)
-      found.push({
-        index: match.index,
-        token: { kind: 'handle', handle },
-        key: `handle:${handle}`,
-      })
+  const cleaned = withoutExact(prose)
+  if (cleaned.indexOf('@') >= 0) {
+    for (const match of cleaned.matchAll(MENTION)) {
+      const handle = match[1]?.toLowerCase()
+      if (handle !== undefined)
+        found.push({
+          index: match.index,
+          token: { kind: 'handle', handle },
+          key: `handle:${handle}`,
+        })
+    }
   }
+  if (found.length <= 1) return found.map(({ token }) => token)
+  found.sort((a, b) => a.index - b.index)
   const seen = new Set<string>()
-  return found
-    .sort((a, b) => a.index - b.index)
-    .filter(({ key }) => !seen.has(key) && seen.add(key))
-    .map(({ token }) => token)
+  return found.filter(({ key }) => !seen.has(key) && seen.add(key)).map(({ token }) => token)
 }
 
 /** An email, as `@[ada@vercel.com]` names one: no actor ID has an `@` without a `:`. */
@@ -70,13 +77,27 @@ export const isEmail = (value: string) => /^[^\s@:]+@[^\s@:]+$/.test(value)
  * written to, as an inbox takes it. A handle as typed and an email name no actor, and nothing in
  * code or in a block's data counts.
  */
-export const mentionedActors = (text: string): string[] => extractMentions(text).flatMap((token) => (token.kind === 'actor' && !isEmail(token.actor) ? [token.actor] : []))
+export const mentionedActors = (text: string): string[] => {
+  if (text.indexOf('@[') < 0) return []
+  return extractMentions(text).flatMap((token) => (token.kind === 'actor' && !isEmail(token.actor) ? [token.actor] : []))
+}
 
 /** A mention as filters match it: an actor ID (it has a colon) as written, anything else (a handle, an email) lowercased. */
 export const mentionTerm = (name: string): string => (name.includes(':') ? name : name.toLowerCase())
 
 /** What `text` mentions, as filters match it: each `@handle` and `@[…]`, as `mentionTerm` has it. */
-export const mentionTerms = (text: string): string[] => [...new Set(extractMentions(text).map((token) => mentionTerm(token.kind === 'handle' ? token.handle : token.actor)))]
+export const mentionTerms = (text: string): string[] => {
+  if (text.indexOf('@') < 0) return []
+  const tokens = extractMentions(text)
+  if (tokens.length === 0) return []
+  if (tokens.length === 1) {
+    const token = tokens[0]!
+    return [mentionTerm(token.kind === 'handle' ? token.handle : token.actor)]
+  }
+  const terms = new Set<string>()
+  for (const token of tokens) terms.add(mentionTerm(token.kind === 'handle' ? token.handle : token.actor))
+  return [...terms]
+}
 
 /** What `--mentions me` matches: the caller's actor ID and handle, where it has one, and none of their profiles. */
 export const meTerms = (me: { id: string; handle?: string | null | undefined }): string[] => [me.id, ...(me.handle ? [mentionTerm(me.handle)] : [])]
@@ -89,8 +110,14 @@ export type MentionMatch = { terms: readonly string[]; prefixes: readonly string
  * (`leads`): under a profile are only the profiles its name leads, so a platform user's ID is under
  * none, whatever its sync key holds.
  */
-export const mentionsIn = (text: string, match: MentionMatch): boolean =>
-  mentionTerms(text).some((term) => match.terms.includes(term) || match.prefixes.some((prefix) => leads(prefix, term)))
+export const mentionsIn = (text: string, match: MentionMatch): boolean => {
+  if (text.indexOf('@') < 0 || (match.terms.length === 0 && match.prefixes.length === 0)) return false
+  for (const term of mentionTerms(text)) {
+    if (match.terms.includes(term)) return true
+    for (const prefix of match.prefixes) if (leads(prefix, term)) return true
+  }
+  return false
+}
 
 /** Whether `text` mentions the caller, as `--mentions me` matches. */
 export const mentionsMe = (text: string, me: { id: string; handle: string }): boolean => mentionsIn(text, { terms: meTerms(me), prefixes: [] })
@@ -101,15 +128,21 @@ export const mentionsMe = (text: string, me: { id: string; handle: string }): bo
  * Code is left alone, as in `extractMentions`.
  */
 export function replaceMentions(text: string, replace: (token: MentionToken, written: string) => string | null): string {
+  if (text.indexOf('@') < 0) return text
   const prose = proseOnly(text)
   const found: { index: number; length: number; token: MentionToken }[] = []
-  for (const match of prose.matchAll(EXACT))
-    if (match[2]) found.push({ index: match.index, length: match[0].length, token: { kind: 'actor', actor: match[1]! } })
-  for (const match of withoutExact(prose).matchAll(MENTION))
-    found.push({ index: match.index, length: match[0].length, token: { kind: 'handle', handle: match[1]!.toLowerCase() } })
+  if (prose.indexOf('@[') >= 0)
+    for (const match of prose.matchAll(EXACT))
+      if (match[2]) found.push({ index: match.index, length: match[0].length, token: { kind: 'actor', actor: match[1]! } })
+  const cleaned = withoutExact(prose)
+  if (cleaned.indexOf('@') >= 0)
+    for (const match of cleaned.matchAll(MENTION))
+      found.push({ index: match.index, length: match[0].length, token: { kind: 'handle', handle: match[1]!.toLowerCase() } })
+  if (found.length === 0) return text
+  if (found.length > 1) found.sort((a, b) => a.index - b.index)
   let out = ''
   let at = 0
-  for (const { index, length, token } of found.sort((a, b) => a.index - b.index)) {
+  for (const { index, length, token } of found) {
     const written = text.slice(index, index + length)
     out += text.slice(at, index) + (replace(token, written) ?? written)
     at = index + length
@@ -150,20 +183,46 @@ const HOLDABLE = /^[^\]\s]+$/
  * `support/malte`, whom a project could import to take the name, so they're only a candidate.
  * `@[…]` is exact already, and is left alone.
  */
+/**
+ * Who goes by each handle, built once per settle so each typed handle is a lookup, not a scan of
+ * every actor. `full` holds actors by their whole lowercased handle; `under` holds those with a
+ * `/` under the name after their first `/`, for a bare `@name` to find as a candidate.
+ */
+function actorIndex(actors: readonly MentionedActor[]): { full: Map<string, MentionedActor[]>; under: Map<string, MentionedActor[]> } {
+  const full = new Map<string, MentionedActor[]>()
+  const under = new Map<string, MentionedActor[]>()
+  for (const actor of actors) {
+    if (!HOLDABLE.test(actor.id)) continue
+    const handle = actor.handle.toLowerCase()
+    const list = full.get(handle)
+    if (list) list.push(actor)
+    else full.set(handle, [actor])
+    const slash = handle.indexOf('/')
+    const name = slash === -1 ? '' : handle.slice(slash + 1)
+    if (slash !== -1 && name !== '' && !name.includes('/')) {
+      const named = under.get(name)
+      if (named) named.push(actor)
+      else under.set(name, [actor])
+    }
+  }
+  return { full, under }
+}
+
 export function settleMentions(
   text: string,
   actors: readonly MentionedActor[],
   prefer: (candidates: readonly MentionedActor[]) => MentionedActor | null = () => null,
 ): { text: string; mentions: Mentioned[] } {
   const found = new Map<string, Mentioned>()
+  let index: ReturnType<typeof actorIndex> | null = null
   const settled = replaceMentions(text, (token, written) => {
     if (token.kind !== 'handle') return null
     let mention = found.get(token.handle)
     if (!mention) {
-      const named = (of: (handle: string) => string) => actors.filter((actor) => of(actor.handle.toLowerCase()) === token.handle && HOLDABLE.test(actor.id))
-      const full = named((handle) => handle)
+      const byHandle = index ?? (index = actorIndex(actors))
+      const full = byHandle.full.get(token.handle) ?? []
       const actor = full.length === 1 ? full[0]! : full.length > 1 ? prefer(full) : null
-      const under = full.length > 0 || token.handle.includes('/') ? full : named((handle) => handle.slice(handle.indexOf('/') + 1))
+      const under = full.length > 0 || token.handle.includes('/') ? full : (byHandle.under.get(token.handle) ?? [])
       mention = { written, actor, candidates: actor ? [] : under }
       found.set(token.handle, mention)
     }

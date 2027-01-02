@@ -23,7 +23,40 @@ export type Match = {
   root?: true
 }
 
-type Pattern = { method: string; pattern: RegExp; names: string[]; target: Target; segments: number; literals: number; own: boolean }
+/** A route's path split into parts: a literal segment, or `null` for a `:param` segment. */
+type Part = string | null
+
+type Pattern = {
+  method: string
+  target: Target
+  parts: readonly Part[]
+  /** Index in `parts` of each param segment, in order. */
+  paramAt: readonly number[]
+  names: readonly string[]
+  segments: number
+  literals: number
+  own: boolean
+  /** Original order, the last tie-breaker: the route table's order, as the regex list sorted stably. */
+  order: number
+}
+
+type TrieNode = {
+  lit: Map<string, TrieNode> | null
+  param: TrieNode | null
+  ends: Map<string, Pattern> | null
+}
+
+const EMPTY_PARAMS: Readonly<Record<string, string>> = Object.freeze({})
+
+/** Whether route `a` is more specific than `b`, as the patterns were sorted: segments, literals, own, order. */
+const moreSpecific = (a: Pattern, b: Pattern) =>
+  a.segments !== b.segments
+    ? a.segments > b.segments
+    : a.literals !== b.literals
+      ? a.literals > b.literals
+      : a.own !== b.own
+        ? a.own
+        : a.order < b.order
 
 /** Every protocol method, by the route it's served at. */
 export const METHODS: readonly Method[] = [
@@ -39,64 +72,132 @@ export const METHODS: readonly Method[] = [
 /** The task methods: a backend that keeps no tasks answers each with 501 `no_tasks`. */
 export const TASK_METHODS = METHODS.filter((name) => name === 'tasks' || name.includes('Task'))
 
-const escape = (literal: string) => literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-function compile(method: string, path: string, target: Target, own: boolean): Pattern {
-  const parts = path.split('/').filter(Boolean)
-  const source = parts.map((part) => (part.startsWith(':') ? '/([^/]+)' : `/${escape(part)}`)).join('')
-  return {
-    method,
-    pattern: new RegExp(`${source}$`),
-    names: parts.filter((part) => part.startsWith(':')).map((part) => part.slice(1)),
-    target,
-    segments: parts.length,
-    literals: parts.filter((part) => !part.startsWith(':')).length,
-    own,
+function compile(method: string, path: string, target: Target, own: boolean, order: number): Pattern {
+  const raw = path.split('/').filter(Boolean)
+  const parts: Part[] = []
+  const paramAt: number[] = []
+  const names: string[] = []
+  let literals = 0
+  for (const part of raw) {
+    if (part.startsWith(':')) {
+      paramAt.push(parts.length)
+      names.push(part.slice(1))
+      parts.push(null)
+    } else {
+      literals++
+      parts.push(part)
+    }
   }
+  return { method, target, parts, paramAt, names, segments: parts.length, literals, own, order }
+}
+
+const newNode = (): TrieNode => ({ lit: null, param: null, ends: null })
+
+/** Visits the reversed-segment trie, keeping the most specific pattern for `method` whose depth is within [minDepth, maxDepth]. */
+function findPattern(root: TrieNode, method: string, segments: readonly string[], minDepth: number, maxDepth: number): { pattern: Pattern; depth: number } | null {
+  let best: Pattern | null = null
+  let bestDepth = 0
+  const len = segments.length
+  const visit = (node: TrieNode, at: number): void => {
+    if (node.ends !== null) {
+      const end = node.ends.get(method)
+      if (end !== undefined) {
+        const depth = len - 1 - at
+        if (depth >= minDepth && depth <= maxDepth && (best === null || moreSpecific(end, best))) {
+          best = end
+          bestDepth = depth
+        }
+      }
+    }
+    if (at < 0) return
+    const seg = segments[at]!
+    if (seg === '') return
+    if (node.lit !== null) {
+      const lit = node.lit.get(seg)
+      if (lit !== undefined) visit(lit, at - 1)
+    }
+    if (node.param !== null) visit(node.param, at - 1)
+  }
+  visit(root, len - 1)
+  return best === null ? null : { pattern: best, depth: bestDepth }
+}
+
+function matched(pattern: Pattern, base: string, segments: readonly string[], depth: number): Match | null {
+  const { names, paramAt } = pattern
+  if (names.length === 0) return { target: pattern.target, base, param: null, params: EMPTY_PARAMS }
+  const params: Record<string, string> = {}
+  const start = segments.length - depth
+  let first: string | null = null
+  for (let i = 0; i < names.length; i++) {
+    let value: string
+    try {
+      value = decodeURIComponent(segments[start + paramAt[i]!]!)
+    } catch {
+      return null
+    }
+    if (i === 0) first = value
+    params[names[i]!] = value
+  }
+  return { target: pattern.target, base, param: first, params }
 }
 
 /**
  * The routes a board answers, most specific first: each is matched as a suffix of the request's
  * path, so `/api/board/messages/12` is `GET /messages/:id` under `/api/board`. A backend's own
  * route at a protocol path takes its place. Discovery is the mount itself.
+ *
+ * A compiled reversed-segment trie: no regular expressions are built or run per request.
  */
 export function createRouter(backendRoutes: readonly BackendRoute[], basePath?: string) {
-  const patterns: Pattern[] = [
-    ...BOARD_ROUTES.map((name) => compile(routes[name].method, routes[name].path, { kind: 'board', name }, false)),
-    ...METHODS.filter((name) => name !== 'discovery').map((name) => compile(routes[name].method, routes[name].path, { kind: 'protocol', name }, false)),
-    ...backendRoutes.map((route) => compile(route.method, route.path, { kind: 'backend', route }, true)),
-  ].sort((a, b) => b.segments - a.segments || b.literals - a.literals || Number(b.own) - Number(a.own))
+  const all: Pattern[] = []
+  let order = 0
+  for (const name of BOARD_ROUTES) all.push(compile(routes[name].method, routes[name].path, { kind: 'board', name }, false, order++))
+  for (const name of METHODS) if (name !== 'discovery') all.push(compile(routes[name].method, routes[name].path, { kind: 'protocol', name }, false, order++))
+  for (const route of backendRoutes) all.push(compile(route.method, route.path, { kind: 'backend', route }, true, order++))
 
-  /** A segment that isn't URI-encoded names nothing: no route. */
-  const found = (candidate: Pattern, base: string, values: string[]): Match | null => {
-    const params: Record<string, string> = {}
-    try {
-      candidate.names.forEach((name, i) => (params[name] = decodeURIComponent(values[i]!)))
-    } catch {
-      return null
+  const root = newNode()
+  for (const pattern of all) {
+    let node = root
+    const { parts } = pattern
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const part = parts[i]
+      if (part === null) {
+        if (node.param === null) node.param = newNode()
+        node = node.param
+      } else {
+        const lit = (node.lit ??= new Map())
+        let next = lit.get(part)
+        if (next === undefined) lit.set(part, (next = newNode()))
+        node = next
+      }
     }
-    const first = candidate.names[0]
-    return { target: candidate.target, base, param: first === undefined ? null : params[first]!, params }
+    const ends = (node.ends ??= new Map())
+    const existing = ends.get(pattern.method)
+    // Same node and method: the same shape, so own (then order) decides which one the regex list picked.
+    if (existing === undefined || moreSpecific(pattern, existing)) ends.set(pattern.method, pattern)
   }
-  const discovery = (base: string): Match => ({ target: { kind: 'protocol', name: 'discovery' }, base, param: null, params: {}, root: true })
+
+  const strip = basePath === undefined ? undefined : basePath.replace(/\/+$/, '')
+  const stripSlash = strip === undefined ? undefined : `${strip}/`
+  const discovery = (base: string): Match => ({ target: { kind: 'protocol', name: 'discovery' }, base, param: null, params: EMPTY_PARAMS, root: true })
 
   return function route(method: string, pathname: string): Match | null {
-    const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
-    if (basePath !== undefined) {
-      const base = basePath.replace(/\/+$/, '')
-      if (path !== base && !path.startsWith(`${base}/`)) return null
-      const rest = path.slice(base.length) || '/'
-      if (rest === '/') return method === 'GET' ? discovery(base) : null
-      for (const candidate of patterns) {
-        const hit = candidate.method === method ? rest.match(new RegExp(`^${candidate.pattern.source}`)) : null
-        if (hit) return found(candidate, base, hit.slice(1))
-      }
-      return null
+    const path = pathname.length > 1 && pathname.charCodeAt(pathname.length - 1) === 47 ? pathname.replace(/\/+$/, '') : pathname
+    if (strip !== undefined) {
+      if (path !== strip && !path.startsWith(stripSlash!)) return null
+      const rest = path.slice(strip.length) || '/'
+      if (rest === '/') return method === 'GET' ? discovery(strip) : null
+      const segments = rest.split('/')
+      const depth = segments.length - 1
+      const hit = findPattern(root, method, segments, depth, depth)
+      return hit === null ? null : matched(hit.pattern, strip, segments, hit.depth)
     }
-    for (const candidate of patterns) {
-      if (candidate.method !== method) continue
-      const hit = path.match(candidate.pattern)
-      if (hit) return found(candidate, path.slice(0, hit.index), hit.slice(1))
+    const segments = path.split('/')
+    const maxDepth = segments.length - 1
+    const hit = findPattern(root, method, segments, 0, maxDepth)
+    if (hit !== null) {
+      const start = segments.length - hit.depth
+      return matched(hit.pattern, segments.slice(0, start).join('/'), segments, hit.depth)
     }
     return method === 'GET' ? discovery(path === '/' ? '' : path) : null
   }

@@ -96,7 +96,10 @@ export const viewLinkedIds = (view: BoardEventView): number[] =>
  */
 export function viewedBy(view: BoardEventView, reader: Reader): BoardEventView {
   if (reader.access.readsAll) return view
-  const shown = structuredClone(view) as BoardEventView & { payload?: { links?: LinkView[] }; message?: MessageView; before?: MessageView }
+  const source = view as BoardEventView & { payload?: { links?: LinkView[] }; message?: MessageView; before?: MessageView }
+  // No links anywhere: there is nothing a reader could be shown differently. Event views are read-only.
+  if (!source.payload?.links?.length && !source.message?.links?.length && !source.before?.links?.length) return view
+  const shown = structuredClone(view) as typeof source
   // A ref that names nothing here (0) has no channel, so it hides too.
   const reread = (links: LinkView[]) => readableLinks(links.map((link) => ({ ...link, message: link.message === null ? null : (indexOf(link.message) ?? 0) })), reader)
   if (shown.payload?.links) shown.payload.links = reread(shown.payload.links)
@@ -570,11 +573,18 @@ export async function lastFeed(options: FeedOptions, last: number, signal: Abort
   const { index: head, state } = await options.reads.channels()
   const renamed = wasRenamed(state)
   let events: BoardEventView[] = []
-  for (let to = head, pages = 0; to >= 1 && events.length < last && pages < LAST_PAGES; pages++) {
-    const from = Math.max(1, to - PAGE + 1)
+  const small = options.access.readsAll && !hasCriteria(options.filters)
+  const maxLookback = PAGE * LAST_PAGES
+  const actors = structuredClone(options.actors)
+  let lookback = 0
+  let window = small ? Math.min(Math.max(last, 1), 64) : PAGE
+  for (let to = head; to >= 1 && events.length < last && lookback < maxLookback; ) {
+    const size = Math.min(window, maxLookback - lookback, to)
+    const from = to - size + 1
     const stretch = (await options.session.history({ gte: from, lte: to })) as BoardEvent[]
-    // Each stretch is read as a feed that starts right before it would be.
-    const feed = new FeedProjection(options, renamed)
+    // Each stretch is read as a feed that starts right before it would be, on its own copy of who actors
+    // are now, so an older `actor.seen` never overwrites a newer name, handle or avatar.
+    const feed = new FeedProjection({ ...options, actors: structuredClone(actors) }, renamed)
     await feed.preload(stretch, from - 1)
     const found: BoardEventView[] = []
     for (const event of stretch) {
@@ -582,9 +592,11 @@ export async function lastFeed(options: FeedOptions, last: number, signal: Abort
       if (view) found.push(view)
     }
     events = [...found, ...events]
+    lookback += size
     to = from - 1
+    if (small) window = Math.min(window * 2, PAGE)
   }
-  return { events: await asNow(options, events.slice(-last), head, signal), cursor: head }
+  return { events: await asNow({ ...options, actors }, events.slice(-last), head, signal), cursor: head }
 }
 
 /** What an event's payload says of its message: answered as the message has it now. */
@@ -597,19 +609,40 @@ const CONTENT = ['text', 'blocks', 'attachments', 'links', 'labels'] as const
  */
 async function asNow(options: FeedOptions, events: BoardEventView[], head: number, signal: AbortSignal): Promise<BoardEventView[]> {
   const idOf = (event: BoardEventView) => (event.message ? indexOf(event.message.id) : null)
-  const ids = [...new Set(events.flatMap((event) => idOf(event) ?? []))]
-  if (ids.length === 0) return events
-  const now = await options.reads.messagesAt(ids, head, signal)
-  const reader = await options.reads.reader(options.access, now.values())
+  const readsAll = options.access.readsAll
+  const headRef = ref(head)
+  // An event at the head is its message as it is now already: no read of the message is needed for it.
+  const atHead = (event: BoardEventView) => readsAll && event.cursor === headRef
+  const ids: number[] = []
+  const seen = new Set<number>()
+  for (const event of events) {
+    const id = idOf(event)
+    if (id !== null && !atHead(event) && !seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  const now = ids.length === 0 ? new Map<number, Message>() : await options.reads.messagesAt(ids, head, signal)
+  const reader = ids.length === 0 ? OWN_CODE : await options.reads.reader(options.access, now.values())
   const said = options.filters as { text?: unknown; mentions?: unknown }
   const byWords = said.text !== undefined || said.mentions !== undefined
-  return events.flatMap((event) => {
+  const out: BoardEventView[] = []
+  for (const event of events) {
     const id = idOf(event)
-    if (id === null || !event.message) return [event]
-    const current = now.get(id)
-    if (!current || !options.access.readable(current.channel)) return []
-    const message = view(current, options.actors, reader)
-    if (byWords && (message.deleted || message.text !== event.message.text)) return []
+    if (id === null || !event.message) {
+      out.push(event)
+      continue
+    }
+    let message: MessageView
+    if (atHead(event)) {
+      if (!options.access.readable(event.message.channel)) continue
+      message = event.message
+    } else {
+      const current = now.get(id)
+      if (!current || !options.access.readable(current.channel)) continue
+      message = view(current, options.actors, reader)
+    }
+    if (byWords && (message.deleted || message.text !== event.message.text)) continue
     const payload: Record<string, unknown> = { ...(event.payload as Record<string, unknown>) }
     for (const key of CONTENT) {
       if (!(key in payload)) continue
@@ -619,8 +652,9 @@ async function asNow(options: FeedOptions, events: BoardEventView[], head: numbe
     }
     // And with nothing else the message no longer carries: a label's value, a reaction, a hold's reason.
     const settled = carried({ ...event, payload, message } as BoardEventView)
-    return settled ? [settled] : []
-  })
+    if (settled) out.push(settled)
+  }
+  return out
 }
 
 /**
