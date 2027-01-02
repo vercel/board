@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSlackAdapter } from '@chat-adapter/slack'
 import { slack, type SlackClient } from '../src/sync/slack.ts'
 import { github, repos } from '../src/sync/github.ts'
+import { chatSdk } from '../src/sync/chat-sdk.ts'
 import { channels, mirror } from '../src/sync/fn.ts'
 import { fakePlatform } from './sync-fixtures.ts'
 import { BOARD_URL, caller, personToken, testBoard } from './harness.ts'
@@ -80,7 +81,7 @@ describe('a board with more actors than a page of them lists', () => {
 
     expect((await as('a0')('POST', '/messages', { channel: 'firehose', text: `over to @[${id}]` })).status).toBe(201)
     await vi.waitFor(() => expect(sent).toHaveLength(1))
-    expect(sent[0]).toBe('**a0 via julian**: over to zed')
+    expect(sent[0]).toBe('**a0 via julian**: over to `@julian/zed`')
 
     expect((await zed('POST', '/messages', { channel: 'firehose', text: 'on it' })).status).toBe(201)
     await vi.waitFor(() => expect(sent).toHaveLength(2))
@@ -98,11 +99,67 @@ describe('a board with more actors than a page of them lists', () => {
 
     expect((await as('claude')('POST', '/messages', { channel: 'firehose', text: `over to @[${id}]` })).status).toBe(201)
     await vi.waitFor(() => expect(sent).toHaveLength(1))
-    expect(sent[0]).toBe('**claude via julian**: over to claude')
+    expect(sent[0]).toBe('**claude via julian**: over to `@julian/claude`')
 
     expect((await under('POST', '/messages', { channel: 'firehose', text: 'on it' })).status).toBe(201)
     await vi.waitFor(() => expect(sent).toHaveLength(2))
     expect(sent[1]).toBe('**claude via julian**: on it')
+  })
+})
+
+describe('a mention of someone the platform has no mention for', () => {
+  const JULIAN = 'vercel:user:u_julian'
+
+  it('is the handle to mention them by on the board, as code, an agent that has never written included', async () => {
+    const { adapter, sent } = slackApi()
+    const board = testBoard({ sync: { slack: slack({ adapter }, channels({ C1: mirror('firehose') })) } })
+    const julian = caller(board.fetch, await personToken('u_julian'), {})
+    const { handle } = (await julian('GET', '/me')).body as { handle: string }
+    // Neither `claude`, as an agent is right after it's renamed, nor a session of it has written here.
+    const text = `cc @[${JULIAN}], @[${JULIAN}+claude], and @[${JULIAN}+claude/msg_1]`
+    expect((await julian('POST', '/messages', { channel: 'firehose', text })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toContain(`cc \`@${handle}\`, \`@${handle}/claude\`, and \`@${handle}/claude\``)
+  })
+
+  it("names a new agent by its person's handle where only their other agents have written", async () => {
+    const { adapter, sent } = slackApi()
+    const board = testBoard({ sync: { slack: slack({ adapter }, channels({ C1: mirror('firehose') })) } })
+    const claudio = caller(board.fetch, await personToken('u_julian'), { 'x-board-profile': 'claudio' })
+    expect((await claudio('POST', '/messages', { channel: 'firehose', text: `now @[${JULIAN}+claude]` })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatch(/: now `@[\w.-]+\/claude`$/)
+  })
+
+  it("stays as written when the ID isn't one an agent could have, or no one knows whose it is", async () => {
+    const { adapter, sent } = slackApi()
+    const board = testBoard({ sync: { slack: slack({ adapter }, channels({ C1: mirror('firehose') })) } })
+    const julian = caller(board.fetch, await personToken('u_julian'), {})
+    const text = `cc @[${JULIAN}+<!channel>] and @[vercel:user:u_nobody+claude]`
+    expect((await julian('POST', '/messages', { channel: 'firehose', text })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toContain(text)
+  })
+
+  it("can't notify whoever has that login on GitHub, whatever a platform user's name holds", async () => {
+    const hub = fakePlatform('github')
+    const chat = fakePlatform('chat')
+    const board = testBoard({ sync: { github: github({ adapter: hub.adapter }, repos({ 'acme/web': mirror('prs') })), chat: chatSdk({ adapter: chat.adapter }, channels({ C1: 'chat' })) } })
+    const julian = caller(board.fetch, await personToken('u_julian'), {})
+    const { handle } = (await julian('GET', '/me')).body as { handle: string }
+    const receive = (key: string, body: object, headers: Record<string, string> = {}) =>
+      board.fetch(new Request(`${BOARD_URL}/webhooks/${key}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }))
+    await receive('chat', { type: 'message', threadId: 'chat:C1:100', id: '100', text: 'hi', user: 'U1', name: 'ada` @octocat `' })
+    await receive('github', { action: 'opened', repository: { full_name: 'acme/web' }, sender: { id: 42, login: 'ada' }, pull_request: { number: 7, title: 'Add sync', html_url: 'https://github.com/acme/web/pull/7', user: { id: 42, login: 'ada' }, draft: false, merged: false, state: 'open', body: '' } }, { 'x-github-event': 'pull_request', 'x-github-delivery': 'd1' })
+    await vi.waitFor(async () => expect((await julian('GET', '/messages?channel=prs')).body.messages).toHaveLength(1))
+    await vi.waitFor(async () => expect((await julian('GET', '/messages?channel=chat')).body.messages).toHaveLength(1))
+    const [opened] = (await julian('GET', '/messages?channel=prs')).body.messages as { id: string }[]
+    expect((await julian('POST', '/messages', { re: opened!.id, text: `cc @[${JULIAN}] and @[chat:user:U1]` })).status).toBe(201)
+    await vi.waitFor(() => expect(hub.posts).toHaveLength(1))
+    const { markdown } = JSON.parse(hub.posts[0]!.text) as { markdown: string }
+    // Outside code is where GitHub reads a mention.
+    expect(markdown).toContain(`cc \`@${handle}\` and \`@ada`)
+    expect(markdown.replace(/`[^`]*`/g, '')).not.toContain('@')
   })
 })
 

@@ -359,8 +359,9 @@ renders to, board edits that copy, so a PR's root in Slack can show its state:
 ```
 
 `mentionOf(actor)` returns how the platform mentions one of its own actors
-(`<@U0456>` in Slack), or null for anyone else, a platform user another sync
-speaks for included: only that sync mentions them natively. The default label is
+(`<@U0456>` in Slack), or a person the entry says one of them is, and null for
+anyone else, a platform user another sync speaks for included: only that sync
+mentions them natively. The default label is
 the author's name, so nobody gets pinged unless a renderer asks:
 
 ```ts

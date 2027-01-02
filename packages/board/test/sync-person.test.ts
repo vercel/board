@@ -37,11 +37,17 @@ describe('a sync that says which person a platform user is', () => {
    */
   function mirrored(person: PersonOf, { key = 'slack', middleware = [], sync = 'firehose' }: { key?: string; middleware?: Middleware[]; sync?: string | SyncFn<SlackEvent> } = {}) {
     const config = { botToken: 'xoxb-test', botUserId: 'U_BOT', signingSecret: 'test-secret' }
+    const sent: string[] = []
     vi.spyOn(Object.getPrototypeOf(createSlackAdapter(config).webClient), 'apiCall').mockImplementation(async (method: unknown, options: unknown) => {
       const given = (options ?? {}) as { user?: string }
       if (method === 'users.info') return USERS[given.user ?? ''] ? { ok: true, user: USERS[given.user!] } : Promise.reject(new Error('user_not_found'))
       if (method === 'auth.test') return { ok: true, user_id: 'U_BOT', bot_id: 'B_BOT', team_id: 'T1' }
       if (method === 'conversations.replies') return { ok: true, messages: [] }
+      if (method === 'chat.postMessage') {
+        const post = given as { markdown_text?: string; text?: string }
+        sent.push(post.markdown_text ?? post.text ?? '')
+        return { ok: true, ts: `900.${sent.length}`, channel: 'C1' }
+      }
       throw new Error(`Unexpected Slack API call: ${method}`)
     })
     const board = testBoard({ sync: { [key]: slack({ adapter: createSlackAdapter(config), person }, channels({ C1: sync })) }, middleware })
@@ -53,8 +59,44 @@ describe('a sync that says which person a platform user is', () => {
       const response = await board.fetch(new Request(`${BOARD_URL}/webhooks/${key}`, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-slack-request-timestamp': timestamp, 'x-slack-signature': `v0=${signature}` } }))
       expect(response.status).toBe(200)
     }
-    return { board, says }
+    return { board, says, sent }
   }
+
+  it.each(['slack', 'slack-eu'])("mentions the person in Slack as the Slack user they are under key %s, and as their handle once the sync says they're no one", async (key) => {
+    const linked = new Map([['slack:user:U_ADA', JULIAN]])
+    const { board, says, sent } = mirrored((user) => linked.get(user.id) ?? null, { key })
+    const julian = await julianOn(board.fetch)
+    await says('U_ADA', '500.1', 'merge both')
+    await vi.waitFor(async () => expect(await read(julian, 'firehose')).toHaveLength(1))
+    const [root] = await read(julian, 'firehose')
+    // Julian writes in Slack alone: on the board, only their agent has.
+    const claude = caller(board.fetch, await personToken('u_julian'), { 'x-board-profile': 'claude' })
+    const handle = ((await claude('GET', '/me')).body.handle as string).replace(/\/claude$/, '')
+    expect((await claude('POST', '/messages', { re: root!.id, text: `@[${JULIAN}], both are in` })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toContain('<@U_ADA>, both are in')
+
+    linked.clear()
+    await says('U_ADA', '500.2', 'thanks')
+    await vi.waitFor(async () => expect(await read(julian, 'firehose')).toHaveLength(3))
+    expect((await claude('POST', '/messages', { re: root!.id, text: `@[${JULIAN}], anything else?` })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]).toContain(`\`@${handle}\`, anything else?`)
+  })
+
+  it("doesn't mention the person's agent as the Slack user they are", async () => {
+    const { board, says, sent } = mirrored((user) => (user.id === 'slack:user:U_ADA' ? JULIAN : null))
+    const julian = await julianOn(board.fetch)
+    await says('U_ADA', '500.1', 'merge both')
+    await vi.waitFor(async () => expect(await read(julian, 'firehose')).toHaveLength(1))
+    const [root] = await read(julian, 'firehose')
+    const themself = caller(board.fetch, await personToken('u_julian'), {})
+    const { handle } = (await themself('GET', '/me')).body as { handle: string }
+    expect((await themself('POST', '/messages', { re: root!.id, text: `over to @[${JULIAN}+claude]` })).status).toBe(201)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toContain(`over to \`@${handle}/claude\``)
+    expect(sent[0]).not.toContain('<@')
+  })
 
   it('shows the person beside the Slack user, whose message stays theirs, and no one beside a user it names no one for', async () => {
     const { board, says } = mirrored((user) => (user.id === 'slack:user:U_ADA' ? JULIAN : null))
