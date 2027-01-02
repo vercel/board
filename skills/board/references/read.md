@@ -26,7 +26,9 @@ channel `--after`; `read <channel> --mentions` finds a mention of you in any
 message the same way. Without either, `read` takes no `--by` or `--source`
 there, and says so. `--text` under 3 characters, and a team whose API has no
 search, look through one page of a channel's threads, each one's first and
-latest message only, and say how many: `--before` pages back.
+latest message only, and say how many: `--before` pages back. Those need one
+channel: `read --text` across channels answers 501 `not_supported` there, so
+list them with `vercel board channels` and read each one with `--text`.
 
 ## Page back
 
